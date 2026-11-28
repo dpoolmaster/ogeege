@@ -28,9 +28,12 @@ type ServiceAPI interface {
 	StartPractice(ctx context.Context, userID uuid.UUID, in PracticeInput) (*Session, error)
 	ReviewStartData(ctx context.Context, userID uuid.UUID) (ReviewStartData, error)
 	StartReview(ctx context.Context, userID uuid.UUID) (*Session, error)
+	TrialStartData(ctx context.Context, userID uuid.UUID, examCode string) (TrialStartData, error)
+	StartTrial(ctx context.Context, userID uuid.UUID, examCode string) (*Session, error)
 	SessionKind(ctx context.Context, userID, sessionID uuid.UUID) (string, error)
 	SessionView(ctx context.Context, userID, sessionID uuid.UUID) (SessionView, error)
 	SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid.UUID, raw string) (AnswerResult, error)
+	SaveTrialAnswer(ctx context.Context, userID, sessionID, itemID uuid.UUID, raw string) (AnswerResult, error)
 	CompleteSession(ctx context.Context, userID, sessionID uuid.UUID) (*SessionResult, error)
 	Result(ctx context.Context, userID, sessionID uuid.UUID) (*ResultView, error)
 	Gaps(ctx context.Context, userID uuid.UUID) (GapMapView, error)
@@ -75,6 +78,12 @@ func (h *Handler) RegisterHTML(router gin.IRoutes) {
 	router.POST("/app/review/:id/items/:itemId", h.SubmitReviewAnswer)
 	router.POST("/app/review/:id/submit", h.SubmitReviewSession)
 	router.GET("/app/review/:id/result", h.ShowReviewResult)
+	router.GET("/app/trial", h.ShowTrial)
+	router.POST("/app/trial", h.SubmitStartTrial)
+	router.GET("/app/trial/:id", h.ShowTrialSession)
+	router.POST("/app/trial/:id/items/:itemId", h.SubmitTrialAnswer)
+	router.POST("/app/trial/:id/submit", h.SubmitTrialSession)
+	router.GET("/app/trial/:id/result", h.ShowTrialResult)
 	router.GET("/app/gaps", h.ShowGaps)
 	router.GET("/app/plan", h.ShowPlan)
 	router.POST("/app/plan/replan", h.SubmitReplan)
@@ -286,6 +295,188 @@ func (h *Handler) ShowResult(c *gin.Context) {
 	h.render(c, http.StatusOK, ResultPage(h.brand, *view))
 }
 
+// ShowTrial обрабатывает GET /app/trial.
+func (h *Handler) ShowTrial(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	data, err := h.service.TrialStartData(c.Request.Context(), user.ID, c.Query("exam"))
+	if errors.Is(err, ErrNoGoal) {
+		data = TrialStartData{Reason: "Задайте учебную цель, чтобы пройти пробник."}
+		err = nil
+	}
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	h.render(c, http.StatusOK, TrialPage(h.brand, data, h.csrfToken(c)))
+}
+
+// SubmitStartTrial обрабатывает POST /app/trial.
+func (h *Handler) SubmitStartTrial(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	session, err := h.service.StartTrial(c.Request.Context(), user.ID, c.PostForm("exam_code"))
+	if err != nil {
+		h.renderTrialStartError(c, user.ID, err)
+		return
+	}
+	c.Redirect(http.StatusSeeOther, "/app/trial/"+session.ID.String())
+}
+
+// ShowTrialSession обрабатывает GET /app/trial/:id.
+func (h *Handler) ShowTrialSession(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	view, err := h.service.SessionView(c.Request.Context(), user.ID, sessionID)
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	if view.Session.Kind != SessionKindMock {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	if itemID := strings.TrimSpace(c.Query("item")); itemID != "" {
+		if parsed, err := uuid.Parse(itemID); err == nil {
+			for index, item := range view.Items {
+				if item.Item.ID == parsed {
+					view.CurrentIndex = index
+					break
+				}
+			}
+		}
+	}
+	if view.Completed {
+		c.Redirect(http.StatusSeeOther, "/app/trial/"+sessionID.String()+"/result")
+		return
+	}
+	h.render(c, http.StatusOK, TrialSessionPage(h.brand, view, h.csrfToken(c)))
+}
+
+// SubmitTrialAnswer обрабатывает POST /app/trial/:id/items/:itemId.
+func (h *Handler) SubmitTrialAnswer(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	itemID, err := uuid.Parse(c.Param("itemId"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Задание не найдено")
+		return
+	}
+	if !h.requireKind(c, user.ID, sessionID, SessionKindMock) {
+		return
+	}
+	answer := strings.Join(c.PostFormArray("answer"), ",")
+	result, err := h.service.SaveTrialAnswer(c.Request.Context(), user.ID, sessionID, itemID, answer)
+	if errors.Is(err, ErrTrialExpired) {
+		c.Redirect(http.StatusSeeOther, "/app/trial/"+sessionID.String()+"/result")
+		return
+	}
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	if result.NextHref == "" {
+		result.NextHref = "/app/trial/" + sessionID.String()
+	}
+	c.Redirect(http.StatusSeeOther, result.NextHref)
+}
+
+// SubmitTrialSession обрабатывает POST /app/trial/:id/submit.
+func (h *Handler) SubmitTrialSession(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	if !h.requireKind(c, user.ID, sessionID, SessionKindMock) {
+		return
+	}
+	if _, err := h.service.CompleteSession(c.Request.Context(), user.ID, sessionID); err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	c.Redirect(http.StatusSeeOther, "/app/trial/"+sessionID.String()+"/result")
+}
+
+// ShowTrialResult обрабатывает GET /app/trial/:id/result.
+func (h *Handler) ShowTrialResult(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	view, err := h.service.Result(c.Request.Context(), user.ID, sessionID)
+	if errors.Is(err, ErrResultNotReady) {
+		c.Redirect(http.StatusSeeOther, "/app/trial/"+sessionID.String())
+		return
+	}
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	if view.Session.Kind != SessionKindMock {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	h.render(c, http.StatusOK, TrialResultPage(h.brand, *view))
+}
+
+func (h *Handler) renderTrialStartError(c *gin.Context, userID uuid.UUID, err error) {
+	data, dataErr := h.service.TrialStartData(c.Request.Context(), userID, c.PostForm("exam_code"))
+	if dataErr != nil {
+		h.renderPageError(c, dataErr)
+		return
+	}
+	data.Available = false
+	data.Reason = trialReason(err)
+	h.render(c, http.StatusUnprocessableEntity, TrialPage(h.brand, data, h.csrfToken(c)))
+}
+
+func trialReason(err error) string {
+	switch {
+	case errors.Is(err, ErrTrialUnavailable):
+		return "Для учебного года нет полного опубликованного пробника. Попробуйте позже."
+	case errors.Is(err, ErrScaleUnavailable):
+		return "Для учебного года не задана шкала перевода баллов. Пробник недоступен."
+	case errors.Is(err, ErrNoGoal):
+		return "Сначала задайте учебную цель."
+	default:
+		return "Не удалось начать пробник. Попробуйте ещё раз."
+	}
+}
+
 // ShowGaps обрабатывает GET /app/gaps.
 func (h *Handler) ShowGaps(c *gin.Context) {
 	user, ok := auth.CurrentUser(c)
@@ -479,6 +670,20 @@ func (h *Handler) APIAnswer(c *gin.Context) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте тело запроса")
 		return
 	}
+	kind, err := h.service.SessionKind(c.Request.Context(), user.ID, sessionID)
+	if err != nil {
+		h.apiError(c, err)
+		return
+	}
+	if kind == SessionKindMock {
+		if _, err := h.service.SaveTrialAnswer(c.Request.Context(), user.ID, sessionID, itemID, req.Answer); err != nil {
+			h.apiError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"result": gin.H{"status": "saved"}})
+		return
+	}
+
 	result, err := h.service.SaveAnswer(c.Request.Context(), user.ID, sessionID, itemID, req.Answer)
 	if err != nil {
 		h.apiError(c, err)
@@ -825,6 +1030,7 @@ func (h *Handler) APICreateSession(c *gin.Context) {
 	}
 	var req struct {
 		Kind        string  `json:"kind"`
+		ExamCode    string  `json:"exam_code"`
 		TopicID     *string `json:"topic_id"`
 		KimNumberID *string `json:"kim_number_id"`
 		PlanItemID  *string `json:"plan_item_id"`
@@ -839,6 +1045,8 @@ func (h *Handler) APICreateSession(c *gin.Context) {
 		err     error
 	)
 	switch strings.TrimSpace(req.Kind) {
+	case SessionKindMock:
+		session, err = h.service.StartTrial(c.Request.Context(), user.ID, req.ExamCode)
 	case SessionKindPractice:
 		input := PracticeInput{}
 		if input.TopicID, err = parseOptionalUUID(req.TopicID); err != nil {
@@ -857,7 +1065,7 @@ func (h *Handler) APICreateSession(c *gin.Context) {
 	case SessionKindReview:
 		session, err = h.service.StartReview(c.Request.Context(), user.ID)
 	default:
-		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "unsupported_kind", "Поддерживаются виды practice и review")
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "unsupported_kind", "Поддерживаются виды mock, practice и review")
 		return
 	}
 	if err != nil {
@@ -904,6 +1112,12 @@ func (h *Handler) apiError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusConflict, "session_completed", "Сессия уже завершена")
 	case errors.Is(err, ErrResultNotReady):
 		httpserver.AbortWithError(c, http.StatusConflict, "result_not_ready", "Результат ещё не готов")
+	case errors.Is(err, ErrTrialUnavailable):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "trial_unavailable", "Нет полного опубликованного пробника")
+	case errors.Is(err, ErrScaleUnavailable):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "scale_unavailable", "Для учебного года нет шкалы перевода")
+	case errors.Is(err, ErrTrialExpired):
+		httpserver.AbortWithError(c, http.StatusConflict, "trial_expired", "Время пробника истекло")
 	case errors.Is(err, ErrUnsupportedKind), errors.Is(err, ErrInvalidSessionKind):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "unsupported_kind", err.Error())
 	case isValidationError(err):
@@ -1063,9 +1277,8 @@ func sessionResponse(view SessionView) SessionResponse {
 		}
 		if item.Answer != nil {
 			answer := item.Answer.RawAnswer
-			correct := item.Answer.IsCorrect
 			entry.Answer = &answer
-			entry.IsCorrect = &correct
+			entry.IsCorrect = item.Answer.IsCorrect
 		}
 		response.Items = append(response.Items, entry)
 	}
@@ -1074,10 +1287,19 @@ func sessionResponse(view SessionView) SessionResponse {
 }
 
 func resultResponse(result *SessionResult) ResultResponse {
+	status := string(result.Status)
+	if status == "" {
+		status = string(ResultFinal)
+	}
+
 	return ResultResponse{
 		SessionID:    result.SessionID,
 		PrimaryScore: result.PrimaryScore,
 		MaxScore:     result.MaxScore,
+		TestScore:    result.TestScore,
+		Grade:        result.Grade,
+		Status:       status,
+		Preliminary:  result.Status == ResultPendingReview,
 		Breakdown:    result.Breakdown,
 	}
 }

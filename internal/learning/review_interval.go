@@ -60,7 +60,7 @@ func applyIntervals(
 		}
 		topicID := *snapshot.TopicID
 		answered[topicID] = true
-		if !answer.IsCorrect {
+		if !answerCorrect(answer) {
 			wrong[topicID] = true
 		}
 	}

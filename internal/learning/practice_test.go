@@ -320,11 +320,11 @@ func (r *completionRepo) ListKimMastery(context.Context, db.Querier, uuid.UUID) 
 	return r.kims, nil
 }
 
-func (r *completionRepo) CompleteSession(context.Context, db.Querier, uuid.UUID, time.Time, float64) error {
+func (r *completionRepo) CompleteSession(context.Context, db.Querier, uuid.UUID, time.Time, float64) (bool, error) {
 	r.completed++
 	r.session.Status = SessionCompleted
 
-	return nil
+	return true, nil
 }
 
 func (r *completionRepo) UpsertSessionResult(_ context.Context, _ db.Querier, result *SessionResult) error {
@@ -356,6 +356,10 @@ func (r *completionRepo) MarkItemDone(_ context.Context, _ db.Querier, itemID, _
 	return nil
 }
 
+func boolPointer(value bool) *bool {
+	return &value
+}
+
 func completionFixture(success bool) (*Service, *completionRepo, uuid.UUID, uuid.UUID) {
 	examID := uuid.New()
 	topicID := uuid.New()
@@ -371,7 +375,7 @@ func completionFixture(success bool) (*Service, *completionRepo, uuid.UUID, uuid
 		items: []SessionItem{{
 			ID: itemID, SessionID: uuid.New(), Position: 1, MaxPoints: 1, TaskSnapshot: snapshot, Status: SessionItemAnswered,
 		}},
-		answers: []Answer{{ID: uuid.New(), SessionItemID: itemID, RawAnswer: "1", IsCorrect: success, AwardedPoints: 1}},
+		answers: []Answer{{ID: uuid.New(), SessionItemID: itemID, RawAnswer: "1", Status: AnswerChecked, IsCorrect: boolPointer(success), AwardedPoints: 1}},
 	}
 	service := NewService(repo, nil, fakeTx{}, clock.New(), &fakeGoalProvider{}, &fakeContentProvider{}, nil, testLogger())
 

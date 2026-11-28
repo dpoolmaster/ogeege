@@ -32,7 +32,10 @@ import (
 	webadmin "oge-ege/web/admin"
 )
 
-const notifyInterval = 10 * time.Second
+const (
+	notifyInterval       = 10 * time.Second
+	sessionDeadlineCheck = time.Minute
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -109,6 +112,7 @@ func run() error {
 	profileHandler := profile.NewHandler(profileService, logger)
 	learningService := learning.NewService(learning.NewPgRepository(), pool, txManager, clk, profileService, contentService, nil, logger)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
+	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 
 	publicRepo := publicsite.NewPgRepository()
 	publicService := publicsite.NewService(
@@ -150,6 +154,7 @@ func run() error {
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 	go notifyWorker.Run(workerCtx)
+	go sessionWorker.Run(workerCtx)
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -201,6 +206,7 @@ func registerRoutes(
 	api := router.Group("/api", apiLimiter.Middleware(httpserver.ClientIPKey))
 
 	router.GET(render.StylesPath(), render.StylesHandler())
+	router.GET(render.TrialTimerPath(), render.TrialTimerHandler())
 	router.GET(render.FaviconPath(), render.FaviconHandler())
 	router.GET("/static/fonts/:file", render.FontsHandler())
 

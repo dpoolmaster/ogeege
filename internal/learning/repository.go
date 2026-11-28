@@ -40,7 +40,8 @@ type Repository interface {
 	ListAnswers(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]Answer, error)
 	UpsertAnswer(ctx context.Context, q db.Querier, answer *Answer) error
 	MarkSessionItemAnswered(ctx context.Context, q db.Querier, itemID uuid.UUID) error
-	CompleteSession(ctx context.Context, q db.Querier, sessionID uuid.UUID, now time.Time, score float64) error
+	CompleteSession(ctx context.Context, q db.Querier, sessionID uuid.UUID, now time.Time, score float64) (bool, error)
+	ListExpiredMockSessions(ctx context.Context, q db.Querier, now time.Time, limit int) ([]Session, error)
 
 	UpsertTopicMastery(ctx context.Context, q db.Querier, mastery *TopicMastery) error
 	ListTopicMastery(ctx context.Context, q db.Querier, userID uuid.UUID) ([]TopicMastery, error)
@@ -218,7 +219,7 @@ WHERE session_id = $1 AND id = $2
 `
 
 const listAnswersQuery = `
-SELECT a.id, a.session_item_id, a.raw_answer, a.normalized_answer, a.is_correct,
+SELECT a.id, a.session_item_id, a.raw_answer, a.normalized_answer, a.status, a.is_correct,
        a.awarded_points::float8, a.check_kind, a.checked_at, a.created_at
 FROM learning.answers a
 JOIN learning.session_items si ON si.id = a.session_item_id
@@ -228,12 +229,13 @@ ORDER BY si.position
 
 const upsertAnswerQuery = `
 INSERT INTO learning.answers (
-    id, session_item_id, raw_answer, normalized_answer, is_correct, awarded_points,
+    id, session_item_id, raw_answer, normalized_answer, status, is_correct, awarded_points,
     check_kind, checked_at, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (session_item_id) DO UPDATE SET
     raw_answer = EXCLUDED.raw_answer,
     normalized_answer = EXCLUDED.normalized_answer,
+    status = EXCLUDED.status,
     is_correct = EXCLUDED.is_correct,
     awarded_points = EXCLUDED.awarded_points,
     check_kind = EXCLUDED.check_kind,
@@ -249,7 +251,16 @@ WHERE id = $1
 const completeSessionQuery = `
 UPDATE learning.sessions
 SET status = 'completed', finished_at = $2, score_primary = $3
-WHERE id = $1
+WHERE id = $1 AND status = 'in_progress'
+`
+
+const listExpiredMockSessionsQuery = `
+SELECT ` + sessionColumns + `
+FROM learning.sessions
+WHERE status = 'in_progress' AND kind = 'mock'
+  AND deadline_at IS NOT NULL AND deadline_at <= $1
+ORDER BY deadline_at
+LIMIT $2
 `
 
 const upsertTopicMasteryQuery = `
@@ -294,18 +305,21 @@ ORDER BY kim_number_id
 
 const upsertSessionResultQuery = `
 INSERT INTO learning.session_results (
-    session_id, primary_score, max_score, test_score, grade, breakdown_json
-) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+    session_id, primary_score, max_score, test_score, grade, status, scale_snapshot, breakdown_json
+) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)
 ON CONFLICT (session_id) DO UPDATE SET
     primary_score = EXCLUDED.primary_score,
     max_score = EXCLUDED.max_score,
     test_score = EXCLUDED.test_score,
     grade = EXCLUDED.grade,
+    status = EXCLUDED.status,
+    scale_snapshot = EXCLUDED.scale_snapshot,
     breakdown_json = EXCLUDED.breakdown_json
 `
 
 const getSessionResultQuery = `
-SELECT session_id, primary_score::float8, max_score::float8, test_score, grade, breakdown_json
+SELECT session_id, primary_score::float8, max_score::float8, test_score, grade,
+       status, scale_snapshot, breakdown_json
 FROM learning.session_results
 WHERE session_id = $1
 `
@@ -615,7 +629,8 @@ func (r *PgRepository) ListAnswers(ctx context.Context, q db.Querier, sessionID 
 		var answer Answer
 		if err := rows.Scan(
 			&answer.ID, &answer.SessionItemID, &answer.RawAnswer, &answer.NormalizedAnswer,
-			&answer.IsCorrect, &answer.AwardedPoints, &answer.CheckKind, &answer.CheckedAt, &answer.CreatedAt,
+			&answer.Status, &answer.IsCorrect, &answer.AwardedPoints, &answer.CheckKind,
+			&answer.CheckedAt, &answer.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("прочитать ответ сессии: %w", err)
 		}
@@ -631,7 +646,7 @@ func (r *PgRepository) ListAnswers(ctx context.Context, q db.Querier, sessionID 
 // UpsertAnswer сохраняет или обновляет ответ.
 func (r *PgRepository) UpsertAnswer(ctx context.Context, q db.Querier, answer *Answer) error {
 	if _, err := q.Exec(ctx, upsertAnswerQuery,
-		answer.ID, answer.SessionItemID, answer.RawAnswer, answer.NormalizedAnswer,
+		answer.ID, answer.SessionItemID, answer.RawAnswer, answer.NormalizedAnswer, string(answer.Status),
 		answer.IsCorrect, answer.AwardedPoints, answer.CheckKind, answer.CheckedAt, answer.CreatedAt,
 	); err != nil {
 		return wrapWriteError("сохранить ответ", err)
@@ -649,13 +664,37 @@ func (r *PgRepository) MarkSessionItemAnswered(ctx context.Context, q db.Querier
 	return nil
 }
 
-// CompleteSession завершает сессию.
-func (r *PgRepository) CompleteSession(ctx context.Context, q db.Querier, sessionID uuid.UUID, now time.Time, score float64) error {
-	if _, err := q.Exec(ctx, completeSessionQuery, sessionID, now, score); err != nil {
-		return fmt.Errorf("завершить сессию: %w", err)
+// CompleteSession завершает незавершённую сессию и сообщает, изменена ли она.
+func (r *PgRepository) CompleteSession(ctx context.Context, q db.Querier, sessionID uuid.UUID, now time.Time, score float64) (bool, error) {
+	tag, err := q.Exec(ctx, completeSessionQuery, sessionID, now, score)
+	if err != nil {
+		return false, fmt.Errorf("завершить сессию: %w", err)
 	}
 
-	return nil
+	return tag.RowsAffected() > 0, nil
+}
+
+// ListExpiredMockSessions возвращает пробники с истёкшим дедлайном.
+func (r *PgRepository) ListExpiredMockSessions(ctx context.Context, q db.Querier, now time.Time, limit int) ([]Session, error) {
+	rows, err := q.Query(ctx, listExpiredMockSessionsQuery, now, normalizeBatchLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("выбрать истёкшие пробники: %w", err)
+	}
+	defer rows.Close()
+
+	var sessions []Session
+	for rows.Next() {
+		session, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, *session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать истёкшие пробники: %w", err)
+	}
+
+	return sessions, nil
 }
 
 // UpsertTopicMastery сохраняет освоение темы.
@@ -740,9 +779,17 @@ func (r *PgRepository) UpsertSessionResult(ctx context.Context, q db.Querier, re
 	if len(breakdown) == 0 {
 		breakdown = json.RawMessage(`{}`)
 	}
+	scale := result.ScaleSnapshot
+	if len(scale) == 0 {
+		scale = json.RawMessage(`{}`)
+	}
+	status := result.Status
+	if status == "" {
+		status = ResultFinal
+	}
 	if _, err := q.Exec(ctx, upsertSessionResultQuery,
 		result.SessionID, result.PrimaryScore, result.MaxScore, result.TestScore, result.Grade,
-		[]byte(breakdown),
+		string(status), []byte(scale), []byte(breakdown),
 	); err != nil {
 		return wrapWriteError("сохранить результат сессии", err)
 	}
@@ -754,11 +801,12 @@ func (r *PgRepository) UpsertSessionResult(ctx context.Context, q db.Querier, re
 func (r *PgRepository) GetSessionResult(ctx context.Context, q db.Querier, sessionID uuid.UUID) (*SessionResult, error) {
 	var (
 		result    SessionResult
+		scale     []byte
 		breakdown []byte
 	)
 	err := q.QueryRow(ctx, getSessionResultQuery, sessionID).Scan(
 		&result.SessionID, &result.PrimaryScore, &result.MaxScore, &result.TestScore,
-		&result.Grade, &breakdown,
+		&result.Grade, &result.Status, &scale, &breakdown,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -766,6 +814,7 @@ func (r *PgRepository) GetSessionResult(ctx context.Context, q db.Querier, sessi
 	if err != nil {
 		return nil, fmt.Errorf("прочитать результат сессии: %w", err)
 	}
+	result.ScaleSnapshot = scale
 	result.Breakdown = breakdown
 
 	return &result, nil
@@ -817,6 +866,22 @@ func scanSession(row rowScanner) (*Session, error) {
 
 type rowScanner interface {
 	Scan(dest ...any) error
+}
+
+func normalizeBatchLimit(limit int) int {
+	const (
+		defaultLimit = 50
+		maxLimit     = 500
+	)
+
+	if limit <= 0 {
+		return defaultLimit
+	}
+	if limit > maxLimit {
+		return maxLimit
+	}
+
+	return limit
 }
 
 func wrapWriteError(action string, err error) error {

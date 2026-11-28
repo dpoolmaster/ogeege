@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -105,6 +106,51 @@ func (s *Service) GenerateVariant(ctx context.Context, in GenerateVariantInput) 
 	}
 
 	return s.persistVariant(ctx, in.ExamYearID, in.Title, in.Kind, in.DurationMinutes, tasks)
+}
+
+// GenerateFullMockVariant собирает полный пробный вариант по структуре учебного года.
+// На каждый номер КИМ выбирается одно опубликованное задание, балл позиции равен
+// максимальному первичному баллу номера, длительность равна длительности года.
+func (s *Service) GenerateFullMockVariant(ctx context.Context, in FullMockVariantInput) (*Variant, error) {
+	title, err := required("title", in.Title)
+	if err != nil {
+		return nil, err
+	}
+	year, err := s.repo.GetExamYear(ctx, s.db, in.ExamYearID)
+	if err != nil {
+		return nil, invalid("exam_year_id", "учебный год не найден")
+	}
+
+	yearID := in.ExamYearID
+	numbers, err := s.repo.ListKimNumbers(ctx, s.db, KimNumberFilter{ExamYearID: &yearID, Limit: 200})
+	if err != nil {
+		return nil, err
+	}
+	if len(numbers) == 0 {
+		return nil, fmt.Errorf("учебный год без номеров КИМ: %w", ErrInsufficient)
+	}
+	sort.Slice(numbers, func(i, j int) bool { return numbers[i].Number < numbers[j].Number })
+
+	tasks := make([]VariantTask, 0, len(numbers))
+	for _, kim := range numbers {
+		candidates, err := s.repo.ListCandidateTasks(ctx, s.db, in.ExamYearID, kim.ID, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(candidates) == 0 {
+			return nil, fmt.Errorf("номер КИМ %d: %w", kim.Number, ErrInsufficient)
+		}
+		s.shuffler.Shuffle(len(candidates), func(i, j int) {
+			candidates[i], candidates[j] = candidates[j], candidates[i]
+		})
+		tasks = append(tasks, VariantTask{
+			Position: len(tasks) + 1,
+			TaskID:   candidates[0].ID,
+			Points:   kim.MaxPrimaryScore,
+		})
+	}
+
+	return s.persistVariant(ctx, in.ExamYearID, title, VariantMock, year.DurationMinutes, tasks)
 }
 
 // GetVariant возвращает вариант.

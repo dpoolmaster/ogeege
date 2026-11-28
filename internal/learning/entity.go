@@ -69,6 +69,25 @@ const (
 	SessionKindPractice = "practice"
 	// SessionKindReview — сессия работы над ошибками.
 	SessionKindReview = "review"
+	// SessionKindMock — пробник.
+	SessionKindMock = "mock"
+)
+
+// AnswerStatus — состояние проверки ответа.
+type AnswerStatus string
+
+const (
+	AnswerSubmitted AnswerStatus = "submitted"
+	AnswerChecked   AnswerStatus = "checked"
+	AnswerPending   AnswerStatus = "pending"
+)
+
+// ResultStatus — состояние результата сессии.
+type ResultStatus string
+
+const (
+	ResultFinal         ResultStatus = "final"
+	ResultPendingReview ResultStatus = "pending_review"
 )
 
 // Plan — версия учебного плана.
@@ -140,10 +159,11 @@ type Answer struct {
 	SessionItemID    uuid.UUID
 	RawAnswer        string
 	NormalizedAnswer string
-	IsCorrect        bool
+	Status           AnswerStatus
+	IsCorrect        *bool
 	AwardedPoints    float64
 	CheckKind        string
-	CheckedAt        time.Time
+	CheckedAt        *time.Time
 	CreatedAt        time.Time
 }
 
@@ -172,12 +192,23 @@ type KimMastery struct {
 
 // SessionResult — сохранённый результат сессии.
 type SessionResult struct {
-	SessionID    uuid.UUID
-	PrimaryScore float64
-	MaxScore     float64
-	TestScore    *int
-	Grade        *int
-	Breakdown    json.RawMessage
+	SessionID     uuid.UUID
+	PrimaryScore  float64
+	MaxScore      float64
+	TestScore     *int
+	Grade         *int
+	Status        ResultStatus
+	ScaleSnapshot json.RawMessage
+	Breakdown     json.RawMessage
+}
+
+// ScaleSnapshot — снимок применённой записи шкалы перевода.
+type ScaleSnapshot struct {
+	ExamYearID   uuid.UUID `json:"exam_year_id"`
+	PrimaryScore int       `json:"primary_score"`
+	TestScore    int       `json:"test_score"`
+	Grade        *int      `json:"grade,omitempty"`
+	MinThreshold *int      `json:"min_threshold,omitempty"`
 }
 
 // TaskSnapshot — неизменяемый снимок задания на момент старта сессии.
@@ -229,6 +260,9 @@ var (
 	ErrNoPlan               = errors.New("учебный план не найден")
 	ErrInvalidSessionKind   = errors.New("поддерживается только диагностическая сессия")
 	ErrResultNotReady       = errors.New("результат ещё не готов")
+	ErrTrialUnavailable     = errors.New("пробник недоступен")
+	ErrTrialExpired         = errors.New("время пробника истекло")
+	ErrScaleUnavailable     = errors.New("шкала перевода недоступна")
 )
 
 // ValidationError описывает ошибку проверки поля.

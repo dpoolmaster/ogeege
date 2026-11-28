@@ -40,6 +40,8 @@ type fakeService struct {
 	sessionErr     error
 	answerResult   AnswerResult
 	answerErr      error
+	trialData      TrialStartData
+	trialErr       error
 	completeResult *SessionResult
 	completeErr    error
 	resultView     *ResultView
@@ -98,6 +100,18 @@ func (f *fakeService) SessionView(context.Context, uuid.UUID, uuid.UUID) (Sessio
 }
 
 func (f *fakeService) SaveAnswer(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) (AnswerResult, error) {
+	return f.answerResult, f.answerErr
+}
+
+func (f *fakeService) TrialStartData(context.Context, uuid.UUID, string) (TrialStartData, error) {
+	return f.trialData, f.trialErr
+}
+
+func (f *fakeService) StartTrial(context.Context, uuid.UUID, string) (*Session, error) {
+	return f.startSession, f.startErr
+}
+
+func (f *fakeService) SaveTrialAnswer(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) (AnswerResult, error) {
 	return f.answerResult, f.answerErr
 }
 
@@ -292,7 +306,8 @@ func TestShowSessionRendersCheckedState(t *testing.T) {
 	sessionID := uuid.New()
 	itemID := uuid.New()
 	snapshot, _ := json.Marshal(TaskSnapshot{StatementMD: "Сколько будет 2+2?", AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["4"]}`), MaxPoints: 1})
-	answer := &Answer{RawAnswer: "4", IsCorrect: true, AwardedPoints: 1}
+	correct := true
+	answer := &Answer{RawAnswer: "4", Status: AnswerChecked, IsCorrect: &correct, AwardedPoints: 1}
 	handler := newTestHandler(&fakeService{sessionView: SessionView{
 		Session: Session{ID: sessionID, Status: SessionInProgress},
 		Items: []SessionItemView{{
@@ -444,7 +459,7 @@ func TestSubmitStartReviewEmptyState(t *testing.T) {
 
 func TestAPICreateSessionUnsupportedKind(t *testing.T) {
 	handler := newTestHandler(&fakeService{})
-	context, recorder := testContext(http.MethodPost, "/api/sessions", strings.NewReader(`{"kind":"mock"}`))
+	context, recorder := testContext(http.MethodPost, "/api/sessions", strings.NewReader(`{"kind":"webinar"}`))
 	withUser(context)
 
 	handler.APICreateSession(context)
@@ -467,5 +482,167 @@ func TestSubmitStartPracticeNoContentShowsReason(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "нет опубликованных заданий") {
 		t.Fatal("должно отображаться объяснение причины")
+	}
+}
+
+func TestShowTrialRendersStart(t *testing.T) {
+	handler := newTestHandler(&fakeService{trialData: TrialStartData{
+		Available: true, Year: 2027, VariantTitle: "Пробник", DurationMinutes: 180, TaskCount: 3,
+	}})
+	context, recorder := testContext(http.MethodGet, "/app/trial", nil)
+	withUser(context)
+
+	handler.ShowTrial(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), "Начать пробник") {
+		t.Fatal("нет действия старта пробника")
+	}
+}
+
+func TestShowTrialUnavailable(t *testing.T) {
+	handler := newTestHandler(&fakeService{trialData: TrialStartData{Reason: "Нет полного пробника"}})
+	context, recorder := testContext(http.MethodGet, "/app/trial", nil)
+	withUser(context)
+
+	handler.ShowTrial(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), "Пробник недоступен") {
+		t.Fatal("нет состояния недоступности")
+	}
+}
+
+func TestShowTrialSessionForeignNotFound(t *testing.T) {
+	handler := newTestHandler(&fakeService{sessionErr: ErrNotFound})
+	context, recorder := testContext(http.MethodGet, "/app/trial/"+uuid.New().String(), nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: uuid.New().String()}}
+
+	handler.ShowTrialSession(context)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+}
+
+func TestSubmitTrialAnswerExpiredRedirectsToResult(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{sessionKind: SessionKindMock, answerErr: ErrTrialExpired})
+	body := strings.NewReader("answer=1")
+	context, recorder := testContext(http.MethodPost, "/app/trial/"+sessionID.String()+"/items/"+uuid.New().String(), body)
+	withUser(context)
+	context.Params = gin.Params{
+		{Key: "id", Value: sessionID.String()},
+		{Key: "itemId", Value: uuid.New().String()},
+	}
+
+	handler.SubmitTrialAnswer(context)
+	context.Writer.WriteHeaderNow()
+
+	if recorder.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	if recorder.Header().Get("Location") != "/app/trial/"+sessionID.String()+"/result" {
+		t.Fatalf("редирект = %q", recorder.Header().Get("Location"))
+	}
+}
+
+func TestAPICreateSessionMock(t *testing.T) {
+	handler := newTestHandler(&fakeService{startSession: &Session{ID: uuid.New(), Kind: SessionKindMock, Status: SessionInProgress}})
+	context, recorder := testContext(http.MethodPost, "/api/sessions", strings.NewReader(`{"kind":"mock"}`))
+	withUser(context)
+
+	handler.APICreateSession(context)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("статус = %d, тело = %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"kind":"mock"`) {
+		t.Fatalf("тело = %s", recorder.Body.String())
+	}
+}
+
+func TestAPIResultIncludesScale(t *testing.T) {
+	testScore := 42
+	grade := 4
+	handler := newTestHandler(&fakeService{resultView: &ResultView{
+		Session: Session{ID: uuid.New(), Kind: SessionKindMock, Status: SessionCompleted},
+		Result: SessionResult{
+			SessionID: uuid.New(), PrimaryScore: 10, MaxScore: 20,
+			TestScore: &testScore, Grade: &grade, Status: ResultPendingReview,
+		},
+	}})
+	context, recorder := testContext(http.MethodGet, "/api/sessions/"+uuid.New().String()+"/result", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: uuid.New().String()}}
+
+	handler.APIResult(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{`"test_score":42`, `"grade":4`, `"status":"pending_review"`, `"preliminary":true`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("в ответе нет %s: %s", want, body)
+		}
+	}
+}
+
+func TestShowTrialSessionRendersTimerWithoutVerdict(t *testing.T) {
+	sessionID := uuid.New()
+	itemID := uuid.New()
+	deadline := time.Now().Add(time.Hour)
+	snapshot, _ := json.Marshal(TaskSnapshot{StatementMD: "Задание", AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["1"]}`), MaxPoints: 1})
+	handler := newTestHandler(&fakeService{sessionView: SessionView{
+		Session: Session{ID: sessionID, Kind: SessionKindMock, Status: SessionInProgress, DeadlineAt: &deadline},
+		Items: []SessionItemView{{
+			Item:     SessionItem{ID: itemID, Position: 1, TaskSnapshot: snapshot},
+			Snapshot: TaskSnapshot{StatementMD: "Задание", AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["1"]}`), MaxPoints: 1},
+			Answer:   &Answer{RawAnswer: "1", Status: AnswerSubmitted},
+		}},
+		RemainingSeconds: 3600,
+	}})
+	context, recorder := testContext(http.MethodGet, "/app/trial/"+sessionID.String(), nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.ShowTrialSession(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "/static/trial-timer.js") {
+		t.Fatal("нет self-hosted таймера")
+	}
+	if !strings.Contains(body, "data-deadline") {
+		t.Fatal("нет дедлайна для таймера")
+	}
+	if strings.Contains(body, "Ответ проверен") {
+		t.Fatal("экран пробника раскрывает правильность")
+	}
+	if strings.Count(body, "<h1") != 1 {
+		t.Fatalf("на экране должен быть один H1: %d", strings.Count(body, "<h1"))
+	}
+	if strings.Contains(body, "<script>") {
+		t.Fatal("inline-скрипт запрещён CSP")
+	}
+}
+
+func TestTrialRoutesRequireAuth(t *testing.T) {
+	handler := newTestHandler(&fakeService{})
+	context, recorder := testContext(http.MethodGet, "/app/trial", nil)
+
+	handler.ShowTrial(context)
+	context.Writer.WriteHeaderNow()
+
+	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "/login" {
+		t.Fatalf("статус = %d, редирект = %q", recorder.Code, recorder.Header().Get("Location"))
 	}
 }

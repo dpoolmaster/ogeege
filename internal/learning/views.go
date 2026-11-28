@@ -27,6 +27,7 @@ func cabinetNav(active string) []ui.NavGroup {
 		Items: []ui.NavItem{
 			{Label: "Сегодня", Href: "/app", Active: active == "today"},
 			{Label: "Диагностика", Href: "/app/diagnostics", Active: active == "diagnostics"},
+			{Label: "Пробник", Href: "/app/trial", Active: active == "trial"},
 			{Label: "Практика", Href: "/app/practice", Active: active == "practice"},
 			{Label: "Повторение", Href: "/app/review", Active: active == "review"},
 			{Label: "Карта пробелов", Href: "/app/gaps", Active: active == "gaps"},
@@ -221,4 +222,81 @@ func answerHasOption(answer *Answer, optionID uuid.UUID) bool {
 	}
 
 	return false
+}
+
+func deadlineText(value *time.Time) string {
+	if value == nil {
+		return "—"
+	}
+
+	return value.Format("02.01.2006 15:04")
+}
+
+func deadlineRFC(value *time.Time) string {
+	if value == nil {
+		return ""
+	}
+
+	return value.Format(time.RFC3339)
+}
+
+func remainingText(seconds int) string {
+	if seconds <= 0 {
+		return "Время истекло"
+	}
+	hours := seconds / 3600
+	minutes := (seconds % 3600) / 60
+	if hours > 0 {
+		return strconv.Itoa(hours) + " ч " + strconv.Itoa(minutes) + " мин"
+	}
+
+	return strconv.Itoa(minutes) + " мин"
+}
+
+func answerStatusLabel(status AnswerStatus) string {
+	switch status {
+	case AnswerPending:
+		return "ожидает проверки"
+	case AnswerSubmitted:
+		return "сохранён"
+	case AnswerChecked:
+		return "проверен"
+	default:
+		return string(status)
+	}
+}
+
+func resultStatusLabel(status ResultStatus) string {
+	if status == ResultPendingReview {
+		return "ожидает проверки части 2"
+	}
+
+	return "итоговый"
+}
+
+func trialResultRows(view ResultView) [][]string {
+	rows := make([][]string, 0, len(view.Items))
+	for _, item := range view.Items {
+		result := answerStatusLabel(item.Status)
+		switch item.Status {
+		case AnswerChecked:
+			if item.Correct {
+				result = "верно"
+			} else {
+				result = "неверно"
+			}
+		case AnswerSubmitted:
+			result = item.Reason
+		}
+		rows = append(rows, []string{
+			strconv.Itoa(item.Position),
+			strconv.Itoa(item.KimNumber),
+			item.TopicTitle,
+			result,
+			scoreText(item.Awarded) + " из " + scoreText(item.MaxPoints),
+			item.Reason,
+		})
+	}
+
+	return rows
 }

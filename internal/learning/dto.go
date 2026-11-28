@@ -99,13 +99,14 @@ type SessionItemView struct {
 	Answer   *Answer
 }
 
-// SessionView описывает прохождение диагностики.
+// SessionView описывает прохождение сессии.
 type SessionView struct {
-	Session      Session
-	Items        []SessionItemView
-	CurrentIndex int
-	Completed    bool
-	Result       *SessionResult
+	Session          Session
+	Items            []SessionItemView
+	CurrentIndex     int
+	Completed        bool
+	RemainingSeconds int
+	Result           *SessionResult
 }
 
 // AnswerResult описывает результат проверки ответа.
@@ -134,13 +135,14 @@ type KimBreakdown struct {
 	Total       int
 }
 
-// ResultView описывает экран результата диагностики.
+// ResultView описывает экран результата сессии.
 type ResultView struct {
-	Session Session
-	Result  SessionResult
-	Items   []BreakdownItem
-	Topics  []TopicBreakdown
-	Kims    []KimBreakdown
+	Session     Session
+	Result      SessionResult
+	Items       []BreakdownItem
+	Topics      []TopicBreakdown
+	Kims        []KimBreakdown
+	Preliminary bool
 }
 
 // BreakdownItem — строка разбивки результата.
@@ -151,6 +153,7 @@ type BreakdownItem struct {
 	Correct    bool
 	Awarded    float64
 	MaxPoints  float64
+	Status     AnswerStatus
 	Reason     string
 	RawAnswer  string
 }
@@ -196,15 +199,16 @@ type breakdownPayload struct {
 }
 
 type breakdownEntry struct {
-	Position    int        `json:"position"`
-	TaskID      uuid.UUID  `json:"task_id"`
-	KimNumberID uuid.UUID  `json:"kim_number_id"`
-	TopicID     *uuid.UUID `json:"topic_id,omitempty"`
-	Correct     bool       `json:"correct"`
-	Awarded     float64    `json:"awarded"`
-	MaxPoints   float64    `json:"max_points"`
-	Reason      string     `json:"reason"`
-	RawAnswer   string     `json:"raw_answer"`
+	Position    int          `json:"position"`
+	TaskID      uuid.UUID    `json:"task_id"`
+	KimNumberID uuid.UUID    `json:"kim_number_id"`
+	TopicID     *uuid.UUID   `json:"topic_id,omitempty"`
+	Correct     bool         `json:"correct"`
+	Awarded     float64      `json:"awarded"`
+	MaxPoints   float64      `json:"max_points"`
+	Status      AnswerStatus `json:"status"`
+	Reason      string       `json:"reason"`
+	RawAnswer   string       `json:"raw_answer"`
 }
 
 type topicEntry struct {
@@ -281,5 +285,9 @@ type ResultResponse struct {
 	SessionID    uuid.UUID       `json:"session_id"`
 	PrimaryScore float64         `json:"primary_score"`
 	MaxScore     float64         `json:"max_score"`
+	TestScore    *int            `json:"test_score,omitempty"`
+	Grade        *int            `json:"grade,omitempty"`
+	Status       string          `json:"status"`
+	Preliminary  bool            `json:"preliminary"`
 	Breakdown    json.RawMessage `json:"breakdown"`
 }

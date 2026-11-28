@@ -118,6 +118,11 @@ type generateVariantRequest struct {
 	Rules           []generationRuleRequest `json:"rules"`
 }
 
+type generateFullMockVariantRequest struct {
+	ExamYearID string `json:"exam_year_id"`
+	Title      string `json:"title"`
+}
+
 type rubricRequest struct {
 	KimNumberID string                    `json:"kim_number_id"`
 	ExamYearID  string                    `json:"exam_year_id"`

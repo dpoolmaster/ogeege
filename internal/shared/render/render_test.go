@@ -65,6 +65,29 @@ func TestStylesHandler(t *testing.T) {
 	}
 }
 
+func TestTrialTimerHandler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+	router.GET(TrialTimerPath(), TrialTimerHandler())
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, TrialTimerPath(), nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/javascript") {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got == "" {
+		t.Fatal("нет Cache-Control")
+	}
+	if !strings.Contains(rec.Body.String(), "data-trial-remaining") {
+		t.Fatalf("скрипт не обновляет таймер: %s", rec.Body.String())
+	}
+}
+
 var tokenPattern = regexp.MustCompile(`--v-([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;`)
 
 func TestTokenContrast(t *testing.T) {

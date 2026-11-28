@@ -72,6 +72,7 @@ type ContentAdmin interface {
 	GetVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
 	CreateVariant(ctx context.Context, in content.VariantInput) (*content.Variant, error)
 	GenerateVariant(ctx context.Context, in content.GenerateVariantInput) (*content.Variant, error)
+	GenerateFullMockVariant(ctx context.Context, in content.FullMockVariantInput) (*content.Variant, error)
 	PublishVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
 
 	ListRubrics(ctx context.Context, filter content.RubricFilter) ([]content.Rubric, error)
@@ -646,6 +647,21 @@ func (s *Service) GenerateVariant(ctx context.Context, actor Actor, in content.G
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "generate", "variant", &variant.ID, nil, variant)
+
+	return variant, nil
+}
+
+// GenerateFullMockVariant собирает полный пробник и пишет аудит.
+func (s *Service) GenerateFullMockVariant(ctx context.Context, actor Actor, in content.FullMockVariantInput) (*content.Variant, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	variant, err := s.content.GenerateFullMockVariant(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "generate_full", "variant", &variant.ID, nil, variant)
 
 	return variant, nil
 }

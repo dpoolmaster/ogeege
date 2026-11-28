@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	stylesPath   = "/static/app.css"
-	fontsPrefix  = "/static/fonts/"
-	faviconPath  = "/favicon.svg"
-	fontsDirName = "fonts"
+	stylesPath     = "/static/app.css"
+	trialTimerPath = "/static/trial-timer.js"
+	fontsPrefix    = "/static/fonts/"
+	faviconPath    = "/favicon.svg"
+	fontsDirName   = "fonts"
 )
 
 //go:embed assets
@@ -30,6 +31,19 @@ func StylesHandler() gin.HandlerFunc {
 		}
 		c.Header("Cache-Control", "public, max-age=86400")
 		c.Data(http.StatusOK, "text/css; charset=utf-8", data)
+	}
+}
+
+// TrialTimerHandler отдаёт информационный таймер пробника.
+func TrialTimerHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		data, err := assetsFS.ReadFile("assets/trial-timer.js")
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		c.Header("Cache-Control", "public, max-age=86400")
+		c.Data(http.StatusOK, "text/javascript; charset=utf-8", data)
 	}
 }
 
@@ -73,6 +87,11 @@ func FaviconHandler() gin.HandlerFunc {
 // StylesPath возвращает путь к общему CSS для подключения в layout.
 func StylesPath() string {
 	return stylesPath
+}
+
+// TrialTimerPath возвращает путь к скрипту таймера пробника.
+func TrialTimerPath() string {
+	return trialTimerPath
 }
 
 // FontsPath возвращает путь к self-hosted шрифту.

@@ -239,6 +239,44 @@ templ ReviewPage(brand string, data ReviewStartData, csrf string) {
 	}
 }
 
+templ TrialPage(brand string, data TrialStartData, csrf string) {
+	@CabinetLayout(brand, "Пробник") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     brand,
+			PageTitle: "Пробник",
+			Nav:       cabinetNav("trial"),
+		}) {
+			if data.HasActive {
+				@ui.Card(ui.CardProps{Title: "Незавершённый пробник", Meta: "Можно продолжить"}) {
+					<p>У вас есть незавершённый пробник. Ответы сохранены.</p>
+					if data.ActiveDeadline != nil {
+						<p>Дедлайн: { deadlineText(data.ActiveDeadline) }.</p>
+					}
+					@ui.Button(ui.ButtonProps{Label: "Продолжить", Href: "/app/trial/" + data.ActiveSessionID.String(), Variant: ui.ButtonPrimary})
+				}
+			} else if !data.Available {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Пробник недоступен",
+					Text:        data.Reason,
+					ActionLabel: "Открыть план",
+					ActionHref:  "/app/plan",
+					Error:       true,
+				})
+			} else {
+				@ui.Card(ui.CardProps{Title: "Экзаменационная симуляция", Meta: "Серверный дедлайн"}) {
+					<p>Учебный год: { strconv.Itoa(data.Year) }. Вариант: { data.VariantTitle }.</p>
+					<p>Заданий: { strconv.Itoa(data.TaskCount) }. Длительность: { strconv.Itoa(data.DurationMinutes) } мин.</p>
+					<p>Ответы проверяются после завершения. Правильность во время прохождения не показывается.</p>
+					<form method="post" action="/app/trial" class="v-form">
+						<input type="hidden" name="csrf_token" value={ csrf }/>
+						@ui.Button(ui.ButtonProps{Label: "Начать пробник", Type: "submit", Variant: ui.ButtonPrimary})
+					</form>
+				}
+			}
+		}
+	}
+}
+
 templ SessionPage(brand string, view SessionView, csrf string) {
 	@CabinetLayout(brand, sessionTitle(view.Session.Kind)) {
 		@ui.AppShell(ui.AppShellProps{
@@ -257,9 +295,9 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 						for _, attachment := range item.Snapshot.Attachments {
 							<img src={ attachment.URL } alt={ attachment.Alt } class="v-task__image"/>
 						}
-						if item.Answer != nil {
+						if item.Answer != nil && item.Answer.Status == AnswerChecked {
 							@ui.ResultPanel(ui.ResultPanelProps{
-								Correct: item.Answer.IsCorrect,
+								Correct: answerCorrect(*item.Answer),
 								Title:   "Ответ проверен",
 								Text:    "Ваш ответ: " + item.Answer.RawAnswer,
 							})
@@ -310,6 +348,77 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 	}
 }
 
+templ TrialSessionPage(brand string, view SessionView, csrf string) {
+	@CabinetLayout(brand, "Пробник") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     brand,
+			PageTitle: "Пробник",
+			Nav:       cabinetNav("trial"),
+		}) {
+			if len(view.Items) == 0 {
+				@ui.EmptyState(ui.EmptyStateProps{Title: "Заданий нет", Text: "В пробнике нет заданий.", ActionLabel: "К пробнику", ActionHref: "/app/trial"})
+			} else {
+				@ui.Card(ui.CardProps{Title: "Ход пробника", Meta: "Время и дедлайн"}) {
+					<p>Дедлайн: { deadlineText(view.Session.DeadlineAt) }.</p>
+					<p class="v-trial-timer" data-deadline={ deadlineRFC(view.Session.DeadlineAt) }>
+						Осталось: <span data-trial-remaining>{ remainingText(view.RemainingSeconds) }</span>
+					</p>
+				}
+				@ui.Progress(ui.ProgressProps{Value: view.CurrentIndex + 1, Max: len(view.Items), Label: "Задание"})
+				if view.CurrentIndex >= 0 && view.CurrentIndex < len(view.Items) {
+					{{ item := view.Items[view.CurrentIndex] }}
+					@ui.Card(ui.CardProps{Title: "Задание " + strconv.Itoa(item.Item.Position), Meta: "Пробник"}) {
+						<p class="v-task__statement">{ item.Snapshot.StatementMD }</p>
+						for _, attachment := range item.Snapshot.Attachments {
+							<img src={ attachment.URL } alt={ attachment.Alt } class="v-task__image"/>
+						}
+						<form method="post" action={ "/app/trial/" + view.Session.ID.String() + "/items/" + item.Item.ID.String() } class="v-form">
+							<input type="hidden" name="csrf_token" value={ csrf }/>
+							if len(item.Snapshot.Options) > 0 {
+								<fieldset class="v-field">
+									<legend>Выберите ответ</legend>
+									for _, option := range item.Snapshot.Options {
+										<label class="v-choice">
+											<input
+												type={ choiceInputType(item.Snapshot.AnswerSpec) }
+												name="answer"
+												value={ option.ID.String() }
+												checked?={ answerHasOption(item.Answer, option.ID) }
+											/>
+											<span>{ option.ContentMD }</span>
+										</label>
+									}
+								</fieldset>
+							} else {
+								@ui.Field(ui.FieldProps{
+									Label:    "Ответ",
+									Name:     "answer",
+									Value:    answerText(item.Answer),
+									Required: true,
+								})
+							}
+							@ui.Button(ui.ButtonProps{Label: "Сохранить ответ", Type: "submit", Variant: ui.ButtonPrimary})
+						</form>
+						<nav class="v-actions" aria-label="Навигация по заданиям">
+							if view.CurrentIndex > 0 {
+								@ui.Button(ui.ButtonProps{Label: "Предыдущее", Href: "/app/trial/" + view.Session.ID.String() + "?item=" + view.Items[view.CurrentIndex-1].Item.ID.String(), Variant: ui.ButtonSecondary})
+							}
+							if view.CurrentIndex+1 < len(view.Items) {
+								@ui.Button(ui.ButtonProps{Label: "Следующее", Href: "/app/trial/" + view.Session.ID.String() + "?item=" + view.Items[view.CurrentIndex+1].Item.ID.String(), Variant: ui.ButtonSecondary})
+							}
+						</nav>
+					}
+				}
+				<form method="post" action={ "/app/trial/" + view.Session.ID.String() + "/submit" } class="v-form">
+					<input type="hidden" name="csrf_token" value={ csrf }/>
+					@ui.Button(ui.ButtonProps{Label: "Завершить пробник", Type: "submit", Variant: ui.ButtonDanger})
+				</form>
+				<script src={ render.TrialTimerPath() } defer></script>
+			}
+		}
+	}
+}
+
 templ ResultPage(brand string, view ResultView) {
 	@CabinetLayout(brand, sessionResultTitle(view.Session.Kind)) {
 		@ui.AppShell(ui.AppShellProps{
@@ -350,6 +459,42 @@ templ ResultPage(brand string, view ResultView) {
 					@ui.Button(ui.ButtonProps{Label: "Карта пробелов", Href: "/app/gaps", Variant: ui.ButtonPrimary})
 					@ui.Button(ui.ButtonProps{Label: "План подготовки", Href: "/app/plan", Variant: ui.ButtonSecondary})
 				}
+			</nav>
+		}
+	}
+}
+
+templ TrialResultPage(brand string, view ResultView) {
+	@CabinetLayout(brand, "Результат: пробник") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     brand,
+			PageTitle: "Результат: пробник",
+			Nav:       cabinetNav("trial"),
+		}) {
+			if view.Preliminary {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Балл предварительный: часть 2 ожидает проверки. Итоговый балл будет обновлён после проверки."})
+			}
+			@ui.Card(ui.CardProps{Title: "Итог", Meta: "Первичный и переведённый балл"}) {
+				<p class="v-score">{ scoreText(view.Result.PrimaryScore) } из { scoreText(view.Result.MaxScore) }</p>
+				if view.Result.TestScore != nil {
+					<p>Тестовый балл: { strconv.Itoa(*view.Result.TestScore) }.</p>
+				}
+				if view.Result.Grade != nil {
+					<p>Оценка: { strconv.Itoa(*view.Result.Grade) }.</p>
+				}
+				<p>Статус результата: { resultStatusLabel(view.Result.Status) }.</p>
+				@ui.Progress(ui.ProgressProps{Value: resultPercent(view.Result.PrimaryScore, view.Result.MaxScore), Max: 100, Label: "Выполнено"})
+			}
+			@ui.Card(ui.CardProps{Title: "Разбивка по номерам КИМ", Meta: "Состояние каждого задания"}) {
+				@ui.Table(ui.TableProps{
+					Head:    []string{"№", "КИМ", "Тема", "Результат", "Баллы", "Причина"},
+					Caption: "Разбивка результата пробника",
+					Rows:    trialResultRows(view),
+				})
+			}
+			<nav class="v-actions" aria-label="Дальнейшие действия">
+				@ui.Button(ui.ButtonProps{Label: "Карта пробелов", Href: "/app/gaps", Variant: ui.ButtonPrimary})
+				@ui.Button(ui.ButtonProps{Label: "План подготовки", Href: "/app/plan", Variant: ui.ButtonSecondary})
 			</nav>
 		}
 	}

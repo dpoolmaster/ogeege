@@ -190,6 +190,11 @@ func TestDemoStepFlowIntegration(t *testing.T) {
 	ctx, tx, cleanup := openIntegrationTx(t)
 	defer cleanup()
 
+	var sessionsBefore int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM learning.sessions`).Scan(&sessionsBefore); err != nil {
+		t.Fatalf("посчитать учебные сессии до демо: %v", err)
+	}
+
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	clk := clock.New()
 	contentService := content.NewService(content.NewPgRepository(), tx, integrationTx{tx: tx}, clk, nil, logger)
@@ -297,17 +302,11 @@ func TestDemoStepFlowIntegration(t *testing.T) {
 		t.Fatalf("демо изменило задания: %d", taskCount)
 	}
 
-	var sessionTable *string
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('learning.sessions')::text`).Scan(&sessionTable); err != nil {
-		t.Fatalf("проверить таблицу сессий: %v", err)
+	var sessions int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM learning.sessions`).Scan(&sessions); err != nil {
+		t.Fatalf("посчитать учебные сессии: %v", err)
 	}
-	if sessionTable != nil {
-		var sessions int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM learning.sessions`).Scan(&sessions); err != nil {
-			t.Fatalf("посчитать учебные сессии: %v", err)
-		}
-		if sessions != 0 {
-			t.Fatalf("демо создало учебные сессии: %d", sessions)
-		}
+	if sessions != sessionsBefore {
+		t.Fatalf("демо создало учебные сессии: %d -> %d", sessionsBefore, sessions)
 	}
 }

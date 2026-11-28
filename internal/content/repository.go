@@ -500,6 +500,14 @@ func nullableStatus(status *Status) any {
 	return string(*status)
 }
 
+func nullableVariantKind(kind *VariantKind) any {
+	if kind == nil {
+		return nil
+	}
+
+	return string(*kind)
+}
+
 func marshalJSON(value any) ([]byte, error) {
 	data, err := json.Marshal(value)
 	if err != nil {

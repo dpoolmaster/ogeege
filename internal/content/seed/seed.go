@@ -118,7 +118,7 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		return err
 	}
 
-	if err := ensureVariant(ctx, service, examYear, published); err != nil {
+	if err := ensureVariant(ctx, service, examYear, kimNumbers); err != nil {
 		return err
 	}
 
@@ -325,50 +325,83 @@ func ensureRubrics(ctx context.Context, service *content.Service, examYearID uui
 	return nil
 }
 
-func ensureVariant(ctx context.Context, service *content.Service, examYear *content.ExamYear, published []content.Task) error {
-	count, err := service.CountVariants(ctx, examYear.ID)
+func ensureVariant(ctx context.Context, service *content.Service, examYear *content.ExamYear, kimNumbers []content.KimNumber) error {
+	full, err := hasFullPublishedMock(ctx, service, examYear, kimNumbers)
 	if err != nil {
 		return err
 	}
-	if count > 0 || len(published) == 0 {
+	if full {
 		return nil
 	}
 
-	selected := make([]content.Task, 0, len(published))
-	for _, task := range published {
-		kim, err := service.GetKimNumber(ctx, task.KimNumberID)
-		if err != nil {
-			return err
-		}
-		if kim.Part == 2 {
-			selected = append(selected, task)
-		}
-	}
-	if len(selected) == 0 {
-		limit := len(published)
-		if limit > 10 {
-			limit = 10
-		}
-		selected = published[:limit]
-	}
-
-	tasks := make([]content.VariantTaskInput, 0, len(selected))
-	for _, task := range selected {
-		tasks = append(tasks, content.VariantTaskInput{TaskID: task.ID, Points: 1})
-	}
-
-	variant, err := service.CreateVariant(ctx, content.VariantInput{
-		ExamYearID: examYear.ID, Title: "Демонстрационный вариант",
-		Kind: content.VariantMock, DurationMinutes: examYear.DurationMinutes, Tasks: tasks,
+	variant, err := service.GenerateFullMockVariant(ctx, content.FullMockVariantInput{
+		ExamYearID: examYear.ID, Title: "Демонстрационный пробник",
 	})
 	if err != nil {
-		return fmt.Errorf("создать вариант: %w", err)
+		return fmt.Errorf("создать полный пробник: %w", err)
 	}
 	if _, err := service.PublishVariant(ctx, variant.ID); err != nil {
-		return fmt.Errorf("опубликовать вариант: %w", err)
+		return fmt.Errorf("опубликовать пробник: %w", err)
 	}
 
 	return nil
+}
+
+func hasFullPublishedMock(ctx context.Context, service *content.Service, examYear *content.ExamYear, kimNumbers []content.KimNumber) (bool, error) {
+	yearID := examYear.ID
+	published := content.StatusPublished
+	kind := content.VariantMock
+	variants, err := service.ListVariants(ctx, content.VariantFilter{
+		ExamYearID: &yearID, Status: &published, Kind: &kind, Limit: 200,
+	})
+	if err != nil {
+		return false, err
+	}
+
+	for _, variant := range variants {
+		detailed, err := service.GetVariant(ctx, variant.ID)
+		if err != nil {
+			return false, err
+		}
+		ok, err := isFullMock(ctx, service, detailed, examYear, kimNumbers)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func isFullMock(ctx context.Context, service *content.Service, variant *content.Variant, examYear *content.ExamYear, kimNumbers []content.KimNumber) (bool, error) {
+	if variant.Kind != content.VariantMock || variant.DurationMinutes != examYear.DurationMinutes {
+		return false, nil
+	}
+	if len(variant.Tasks) != len(kimNumbers) {
+		return false, nil
+	}
+
+	pointsByKim := make(map[uuid.UUID]int, len(variant.Tasks))
+	for _, position := range variant.Tasks {
+		task, err := service.GetTask(ctx, position.TaskID)
+		if err != nil {
+			return false, err
+		}
+		if task.Status != content.StatusPublished {
+			return false, nil
+		}
+		pointsByKim[task.KimNumberID] = position.Points
+	}
+	for _, kim := range kimNumbers {
+		points, ok := pointsByKim[kim.ID]
+		if !ok || points != kim.MaxPrimaryScore {
+			return false, nil
+		}
+	}
+
+	return true, nil
 }
 
 func ensureScoreScale(ctx context.Context, service *content.Service, examYear *content.ExamYear, kimNumbers []content.KimNumber, scoreMode string) error {

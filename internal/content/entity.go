@@ -403,6 +403,12 @@ type GenerateVariantInput struct {
 	Rules           []GenerationRule
 }
 
+// FullMockVariantInput содержит данные генерации полного пробника.
+type FullMockVariantInput struct {
+	ExamYearID uuid.UUID
+	Title      string
+}
+
 // RubricInput содержит новую версию рубрики.
 type RubricInput struct {
 	KimNumberID uuid.UUID
@@ -517,6 +523,7 @@ type VariantFilter struct {
 	Limit      int
 	ExamYearID *uuid.UUID
 	Status     *Status
+	Kind       *VariantKind
 }
 
 // RubricFilter — фильтр списка рубрик.

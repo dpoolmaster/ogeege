@@ -1,0 +1,147 @@
+package seed
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"math/rand"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"oge-ege/internal/content"
+	"oge-ege/internal/shared/clock"
+	"oge-ege/internal/shared/db"
+)
+
+type txOnly struct {
+	tx pgx.Tx
+}
+
+func (m txOnly) WithTx(_ context.Context, fn func(q db.Querier) error) error {
+	return fn(m.tx)
+}
+
+func TestEnsureVariantIntegration(t *testing.T) {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+
+	ctx := context.Background()
+	pool, err := db.Open(ctx, databaseURL, 0, 2)
+	if err != nil {
+		t.Fatalf("открыть пул: %v", err)
+	}
+	defer pool.Close()
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	service := content.NewService(content.NewPgRepository(), tx, txOnly{tx: tx}, clock.New(), rand.New(rand.NewSource(1)), logger)
+
+	exam, err := service.CreateExam(ctx, content.ExamInput{
+		Code: "seed_it_" + uuid.Must(uuid.NewV7()).String(), Title: "Seed", Subject: "math",
+	})
+	if err != nil {
+		t.Fatalf("создать трек: %v", err)
+	}
+	if _, err := service.PublishExam(ctx, exam.ID); err != nil {
+		t.Fatalf("опубликовать трек: %v", err)
+	}
+	year, err := service.CreateExamYear(ctx, content.ExamYearInput{ExamID: exam.ID, Year: 2027, DurationMinutes: 180})
+	if err != nil {
+		t.Fatalf("создать учебный год: %v", err)
+	}
+	if _, err := service.PublishExamYear(ctx, year.ID); err != nil {
+		t.Fatalf("опубликовать учебный год: %v", err)
+	}
+	topic, err := service.CreateTopic(ctx, content.TopicInput{ExamID: exam.ID, Code: "t", Title: "Тема", OrderIndex: 1})
+	if err != nil {
+		t.Fatalf("создать тему: %v", err)
+	}
+
+	kims := make([]content.KimNumber, 0, 3)
+	var firstTaskID uuid.UUID
+	for number := 1; number <= 3; number++ {
+		kim, err := service.CreateKimNumber(ctx, content.KimNumberInput{
+			ExamYearID: year.ID, Number: number, Part: 1,
+			AnswerType: content.AnswerTypeShort, MaxPrimaryScore: number,
+		})
+		if err != nil {
+			t.Fatalf("создать номер КИМ: %v", err)
+		}
+		if _, err := service.SetKimTopics(ctx, kim.ID, []content.KimTopicInput{{TopicID: topic.ID, Weight: 1}}); err != nil {
+			t.Fatalf("связать тему: %v", err)
+		}
+		task, err := service.CreateTask(ctx, content.TaskInput{
+			ExamYearID: year.ID, KimNumberID: kim.ID, TopicID: &topic.ID,
+			Difficulty:  content.DifficultyEasy,
+			StatementMD: "Задание " + uuid.Must(uuid.NewV7()).String(),
+			AnswerSpec:  json.RawMessage(`{"kind":"number","accepted":["1"]}`), Source: "seed",
+		})
+		if err != nil {
+			t.Fatalf("создать задание: %v", err)
+		}
+		if _, err := service.PublishTask(ctx, task.ID); err != nil {
+			t.Fatalf("опубликовать задание: %v", err)
+		}
+		if firstTaskID == uuid.Nil {
+			firstTaskID = task.ID
+		}
+		kims = append(kims, *kim)
+	}
+
+	incomplete, err := service.CreateVariant(ctx, content.VariantInput{
+		ExamYearID: year.ID, Title: "Неполный", Kind: content.VariantMock, DurationMinutes: 60,
+		Tasks: []content.VariantTaskInput{{TaskID: firstTaskID, Points: 1}},
+	})
+	if err != nil {
+		t.Fatalf("создать неполный вариант: %v", err)
+	}
+	if _, err := service.PublishVariant(ctx, incomplete.ID); err != nil {
+		t.Fatalf("опубликовать неполный вариант: %v", err)
+	}
+
+	if err := ensureVariant(ctx, service, year, kims); err != nil {
+		t.Fatalf("создать полный пробник: %v", err)
+	}
+	if err := ensureVariant(ctx, service, year, kims); err != nil {
+		t.Fatalf("повторный запуск seed: %v", err)
+	}
+
+	published := content.StatusPublished
+	kind := content.VariantMock
+	variants, err := service.ListVariants(ctx, content.VariantFilter{ExamYearID: &year.ID, Status: &published, Kind: &kind})
+	if err != nil {
+		t.Fatalf("список вариантов: %v", err)
+	}
+
+	full := 0
+	incompleteFound := false
+	for _, variant := range variants {
+		if variant.ID == incomplete.ID {
+			incompleteFound = true
+		}
+		detailed, err := service.GetVariant(ctx, variant.ID)
+		if err != nil {
+			t.Fatalf("получить вариант: %v", err)
+		}
+		if len(detailed.Tasks) == len(kims) && detailed.DurationMinutes == year.DurationMinutes {
+			full++
+		}
+	}
+	if !incompleteFound {
+		t.Fatal("старый неполный вариант удалён")
+	}
+	if full != 1 {
+		t.Fatalf("полных опубликованных пробников = %d", full)
+	}
+}

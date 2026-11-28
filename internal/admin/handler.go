@@ -82,6 +82,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/variants", h.listVariants)
 	group.POST("/variants", h.createVariant)
 	group.POST("/variants/generate", h.generateVariant)
+	group.POST("/variants/generate-full", h.generateFullMockVariant)
 	group.GET("/variants/:id", h.getVariant)
 	group.POST("/variants/:id/publish", h.publishVariant)
 
@@ -912,6 +913,10 @@ func (h *Handler) listVariants(c *gin.Context) {
 	if status := parseStatus(c.Query("status")); status != nil {
 		filter.Status = status
 	}
+	if kind := strings.TrimSpace(c.Query("kind")); kind != "" {
+		value := content.VariantKind(kind)
+		filter.Kind = &value
+	}
 
 	items, err := h.content.ListVariants(c.Request.Context(), filter)
 	if err != nil {
@@ -996,6 +1001,29 @@ func (h *Handler) generateVariant(c *gin.Context) {
 	variant, err := h.service.GenerateVariant(c.Request.Context(), actor, content.GenerateVariantInput{
 		ExamYearID: examYearID, Title: req.Title, Kind: content.VariantKind(req.Kind),
 		DurationMinutes: req.DurationMinutes, Rules: rules,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, toVariantResponse(variant))
+}
+
+func (h *Handler) generateFullMockVariant(c *gin.Context) {
+	var req generateFullMockVariantRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := h.parseUUIDField(c, "exam_year_id", req.ExamYearID)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	variant, err := h.service.GenerateFullMockVariant(c.Request.Context(), actor, content.FullMockVariantInput{
+		ExamYearID: examYearID, Title: req.Title,
 	})
 	if err != nil {
 		h.writeError(c, err)

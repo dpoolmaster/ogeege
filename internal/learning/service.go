@@ -42,7 +42,11 @@ type ContentProvider interface {
 	GetExam(ctx context.Context, id uuid.UUID) (*content.Exam, error)
 	GetExamByCode(ctx context.Context, code string) (*content.Exam, error)
 	ListPublishedExams(ctx context.Context) ([]content.Exam, error)
+	GetExamYear(ctx context.Context, id uuid.UUID) (*content.ExamYear, error)
 	GetLatestPublishedExamYear(ctx context.Context, examID uuid.UUID) (*content.ExamYear, error)
+	GetVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
+	ListVariants(ctx context.Context, filter content.VariantFilter) ([]content.Variant, error)
+	ListScoreScales(ctx context.Context, examYearID uuid.UUID) ([]content.ScoreScale, error)
 	ListKimNumbers(ctx context.Context, filter content.KimNumberFilter) ([]content.KimNumber, error)
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
 	ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.UUID) ([]content.KimTopic, error)
@@ -441,6 +445,18 @@ func (s *Service) SessionView(ctx context.Context, userID, sessionID uuid.UUID) 
 	if err != nil {
 		return SessionView{}, err
 	}
+	if session.Kind == SessionKindMock {
+		expired, err := s.completeIfExpired(ctx, session)
+		if err != nil {
+			return SessionView{}, err
+		}
+		if expired {
+			session, err = s.repo.GetSessionByUser(ctx, s.db, sessionID, userID)
+			if err != nil {
+				return SessionView{}, err
+			}
+		}
+	}
 	items, err := s.repo.ListSessionItems(ctx, s.db, sessionID)
 	if err != nil {
 		return SessionView{}, err
@@ -477,6 +493,13 @@ func (s *Service) SessionView(ctx context.Context, userID, sessionID uuid.UUID) 
 	}
 	view.CurrentIndex = current
 	view.Completed = session.Status == SessionCompleted
+	if session.DeadlineAt != nil {
+		remaining := session.DeadlineAt.Sub(s.clock.Now())
+		if remaining < 0 {
+			remaining = 0
+		}
+		view.RemainingSeconds = int(remaining.Seconds())
+	}
 	if view.Completed {
 		result, err := s.repo.GetSessionResult(ctx, s.db, sessionID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -522,14 +545,16 @@ func (s *Service) SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid
 		return AnswerResult{}, err
 	}
 	now := s.clock.Now()
+	isCorrect := checked.Correct
 	answer := &Answer{
 		SessionItemID:    item.ID,
 		RawAnswer:        strings.TrimSpace(raw),
 		NormalizedAnswer: checked.NormalizedAnswer,
-		IsCorrect:        checked.Correct,
+		Status:           AnswerChecked,
+		IsCorrect:        &isCorrect,
 		AwardedPoints:    awarded,
 		CheckKind:        snapshotDifficultyKind(snapshot.AnswerSpec),
-		CheckedAt:        now,
+		CheckedAt:        &now,
 		CreatedAt:        now,
 	}
 	answer.ID, err = newID()
@@ -564,13 +589,15 @@ func (s *Service) CompleteSession(ctx context.Context, userID, sessionID uuid.UU
 	if err != nil {
 		return nil, err
 	}
-	if session.Status == SessionCompleted {
-		result, err := s.repo.GetSessionResult(ctx, s.db, sessionID)
-		if err != nil {
-			return nil, err
-		}
 
-		return result, nil
+	return s.completeSession(ctx, session)
+}
+
+func (s *Service) completeSession(ctx context.Context, session *Session) (*SessionResult, error) {
+	sessionID := session.ID
+	userID := session.UserID
+	if session.Status == SessionCompleted {
+		return s.repo.GetSessionResult(ctx, s.db, sessionID)
 	}
 
 	items, err := s.repo.ListSessionItems(ctx, s.db, sessionID)
@@ -587,7 +614,19 @@ func (s *Service) CompleteSession(ctx context.Context, userID, sessionID uuid.UU
 	}
 
 	now := s.clock.Now()
+	if session.Kind == SessionKindMock {
+		answerByItem, err = checkTrialAnswers(items, answerByItem, now)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	result, payload, touchedTopics, touchedKims := buildResult(sessionID, items, answerByItem)
+	if session.Kind == SessionKindMock {
+		if err := s.applyScale(ctx, session, items, result); err != nil {
+			return nil, err
+		}
+	}
 
 	topicMastery, kimMastery, err := s.loadMastery(ctx, userID)
 	if err != nil {
@@ -603,12 +642,19 @@ func (s *Service) CompleteSession(ctx context.Context, userID, sessionID uuid.UU
 		weeks     []Week
 		planItems []PlanItem
 	)
-	if session.Kind == SessionKindDiagnostic {
+	if session.Kind == SessionKindDiagnostic || session.Kind == SessionKindMock {
 		structure, err := s.loadStructure(ctx, session.ExamID)
 		if err != nil {
 			return nil, err
 		}
 		priorities := BuildPriorities(structure.Topics, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
+		diagnosticDone := true
+		if session.Kind == SessionKindMock {
+			diagnosticDone, err = s.repo.HasCompletedDiagnostic(ctx, s.db, userID, session.ExamID)
+			if err != nil {
+				return nil, err
+			}
+		}
 
 		activePlan, err := s.repo.GetActivePlan(ctx, s.db, userID)
 		hasPlan := true
@@ -626,7 +672,7 @@ func (s *Service) CompleteSession(ctx context.Context, userID, sessionID uuid.UU
 			if err != nil {
 				return nil, err
 			}
-			blueprints := BuildWeekBlueprints(now, newPlan.ExamDate, newPlan.WeeklyMinutes, priorities, true)
+			blueprints := BuildWeekBlueprints(now, newPlan.ExamDate, newPlan.WeeklyMinutes, priorities, diagnosticDone)
 			weeks, planItems, err = s.materializePlan(*newPlan, oldWeeks, oldItems, blueprints)
 			if err != nil {
 				return nil, err
@@ -634,9 +680,23 @@ func (s *Service) CompleteSession(ctx context.Context, userID, sessionID uuid.UU
 		}
 	}
 
+	completed := false
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
-		if err := s.repo.CompleteSession(ctx, q, sessionID, now, result.PrimaryScore); err != nil {
+		changed, err := s.repo.CompleteSession(ctx, q, sessionID, now, result.PrimaryScore)
+		if err != nil {
 			return err
+		}
+		if !changed {
+			return nil
+		}
+		completed = true
+		if session.Kind == SessionKindMock {
+			for _, answer := range answerByItem {
+				copied := answer
+				if err := s.repo.UpsertAnswer(ctx, q, &copied); err != nil {
+					return err
+				}
+			}
 		}
 		if err := s.repo.UpsertSessionResult(ctx, q, result); err != nil {
 			return err
@@ -674,6 +734,9 @@ func (s *Service) CompleteSession(ctx context.Context, userID, sessionID uuid.UU
 		return s.repo.CreateItems(ctx, q, planItems)
 	}); err != nil {
 		return nil, err
+	}
+	if !completed {
+		return s.repo.GetSessionResult(ctx, s.db, sessionID)
 	}
 
 	result.Breakdown = payload
@@ -713,7 +776,11 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 		kimNumbers[kim.ID] = kim.Number
 	}
 
-	view := &ResultView{Session: *session, Result: *result}
+	view := &ResultView{
+		Session:     *session,
+		Result:      *result,
+		Preliminary: result.Status == ResultPendingReview,
+	}
 	view.Items = make([]BreakdownItem, 0, len(payload.Items))
 	for _, entry := range payload.Items {
 		title := ""
@@ -727,6 +794,7 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 			Correct:    entry.Correct,
 			Awarded:    entry.Awarded,
 			MaxPoints:  entry.MaxPoints,
+			Status:     entry.Status,
 			Reason:     entry.Reason,
 			RawAnswer:  entry.RawAnswer,
 		})
@@ -1180,14 +1248,26 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 		var snapshot TaskSnapshot
 		_ = json.Unmarshal(item.TaskSnapshot, &snapshot)
 		answer, answered := answers[item.ID]
-		correct := answered && answer.IsCorrect
+		correct := answered && answerCorrect(answer)
 		awarded := 0.0
 		raw := ""
+		status := AnswerSubmitted
+		if snapshotDifficultyKind(snapshot.AnswerSpec) == string(content.AnswerTypeExtended) {
+			status = AnswerPending
+		}
 		reason := "нет ответа"
 		if answered {
-			awarded = answer.AwardedPoints
+			status = answer.Status
 			raw = answer.RawAnswer
-			reason = reasonLabel(answer.IsCorrect)
+			switch answer.Status {
+			case AnswerPending:
+				reason = "ожидает проверки"
+			case AnswerChecked:
+				awarded = answer.AwardedPoints
+				reason = reasonLabel(correct)
+			default:
+				reason = "не проверено"
+			}
 		}
 		primary += awarded
 		maxScore += item.MaxPoints
@@ -1200,6 +1280,7 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 			Correct:     correct,
 			Awarded:     awarded,
 			MaxPoints:   item.MaxPoints,
+			Status:      status,
 			Reason:      reason,
 			RawAnswer:   raw,
 		})
@@ -1245,6 +1326,7 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 		SessionID:    sessionID,
 		PrimaryScore: primary,
 		MaxScore:     maxScore,
+		Status:       ResultFinal,
 		Breakdown:    breakdown,
 	}
 
@@ -1261,13 +1343,14 @@ func applyMastery(
 ) {
 	for _, item := range items {
 		answer, ok := answers[item.ID]
-		if !ok {
+		if !ok || answer.Status != AnswerChecked || answer.IsCorrect == nil {
 			continue
 		}
 		var snapshot TaskSnapshot
 		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
 			continue
 		}
+		correct := *answer.IsCorrect
 
 		if snapshot.TopicID != nil {
 			record := topicMastery[*snapshot.TopicID]
@@ -1279,9 +1362,9 @@ func applyMastery(
 			if record.Ease == 0 {
 				record.Ease = defaultEase
 			}
-			record.Mastery = NextMastery(record.Mastery, answer.IsCorrect, snapshot.Difficulty)
+			record.Mastery = NextMastery(record.Mastery, correct, snapshot.Difficulty)
 			record.Attempts++
-			if answer.IsCorrect {
+			if correct {
 				record.Correct++
 			}
 			record.LastPracticedAt = &now
@@ -1291,9 +1374,9 @@ func applyMastery(
 		record := kimMastery[snapshot.KimNumberID]
 		record.UserID = userID
 		record.KimNumberID = snapshot.KimNumberID
-		record.Mastery = NextMastery(record.Mastery, answer.IsCorrect, snapshot.Difficulty)
+		record.Mastery = NextMastery(record.Mastery, correct, snapshot.Difficulty)
 		record.Attempts++
-		if answer.IsCorrect {
+		if correct {
 			record.Correct++
 		}
 		record.LastPracticedAt = &now
@@ -1460,6 +1543,10 @@ func doneCount(items []PlanItem) (int, int) {
 	}
 
 	return done, len(items)
+}
+
+func answerCorrect(answer Answer) bool {
+	return answer.IsCorrect != nil && *answer.IsCorrect
 }
 
 func reasonLabel(correct bool) string {

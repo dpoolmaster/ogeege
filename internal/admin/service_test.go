@@ -19,13 +19,26 @@ import (
 
 type fakeContent struct {
 	ContentAdmin
-	created []content.ExamInput
-	theory  *content.Theory
+	created     []content.ExamInput
+	theory      *content.Theory
+	fullMockErr error
 }
 
 func (f *fakeContent) CreateExam(_ context.Context, in content.ExamInput) (*content.Exam, error) {
 	f.created = append(f.created, in)
 	return &content.Exam{ID: uuid.Must(uuid.NewV7()), Code: in.Code, Title: in.Title, Subject: in.Subject, Status: content.StatusDraft}, nil
+}
+
+func (f *fakeContent) GenerateFullMockVariant(_ context.Context, in content.FullMockVariantInput) (*content.Variant, error) {
+	if f.fullMockErr != nil {
+		return nil, f.fullMockErr
+	}
+
+	return &content.Variant{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: in.ExamYearID, Title: in.Title,
+		Kind: content.VariantMock, Status: content.StatusDraft,
+		Tasks: []content.VariantTask{{Position: 1, TaskID: uuid.Must(uuid.NewV7()), Points: 1}},
+	}, nil
 }
 
 func (f *fakeContent) GetTheory(_ context.Context, id uuid.UUID) (*content.Theory, error) {

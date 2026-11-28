@@ -59,12 +59,15 @@ func (f *fakeGoalProvider) SaveGoal(_ context.Context, userID uuid.UUID, in prof
 }
 
 type fakeContentProvider struct {
-	exam   content.Exam
-	year   content.ExamYear
-	topics []content.Topic
-	kims   []content.KimNumber
-	links  []content.KimTopic
-	tasks  []content.Task
+	exam     content.Exam
+	year     content.ExamYear
+	topics   []content.Topic
+	kims     []content.KimNumber
+	links    []content.KimTopic
+	tasks    []content.Task
+	variants []content.Variant
+	scales   []content.ScoreScale
+	yearErr  error
 }
 
 func (f *fakeContentProvider) GetExam(context.Context, uuid.UUID) (*content.Exam, error) {
@@ -79,8 +82,34 @@ func (f *fakeContentProvider) ListPublishedExams(context.Context) ([]content.Exa
 	return []content.Exam{f.exam}, nil
 }
 
-func (f *fakeContentProvider) GetLatestPublishedExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
+func (f *fakeContentProvider) GetExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
 	return &f.year, nil
+}
+
+func (f *fakeContentProvider) GetLatestPublishedExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
+	if f.yearErr != nil {
+		return nil, f.yearErr
+	}
+
+	return &f.year, nil
+}
+
+func (f *fakeContentProvider) GetVariant(_ context.Context, id uuid.UUID) (*content.Variant, error) {
+	for i := range f.variants {
+		if f.variants[i].ID == id {
+			return &f.variants[i], nil
+		}
+	}
+
+	return nil, content.ErrNotFound
+}
+
+func (f *fakeContentProvider) ListVariants(context.Context, content.VariantFilter) ([]content.Variant, error) {
+	return f.variants, nil
+}
+
+func (f *fakeContentProvider) ListScoreScales(context.Context, uuid.UUID) ([]content.ScoreScale, error) {
+	return f.scales, nil
 }
 
 func (f *fakeContentProvider) ListKimNumbers(context.Context, content.KimNumberFilter) ([]content.KimNumber, error) {
@@ -99,7 +128,13 @@ func (f *fakeContentProvider) ListPublicTasks(context.Context, content.TaskFilte
 	return f.tasks, nil
 }
 
-func (f *fakeContentProvider) GetTask(context.Context, uuid.UUID) (*content.Task, error) {
+func (f *fakeContentProvider) GetTask(_ context.Context, id uuid.UUID) (*content.Task, error) {
+	for i := range f.tasks {
+		if f.tasks[i].ID == id {
+			return &f.tasks[i], nil
+		}
+	}
+
 	return nil, content.ErrNotFound
 }
 

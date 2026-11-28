@@ -9,6 +9,7 @@ const error = ref('')
 const manualTasks = ref('[]')
 const rules = ref('[]')
 const form = reactive({ exam_year_id: '', title: 'Вариант', kind: 'mock', duration_minutes: 235 })
+const fullForm = reactive({ exam_year_id: '', title: 'Полный пробник' })
 const details = ref(null)
 const detailTasks = ref([])
 const detailLoading = ref(false)
@@ -37,6 +38,7 @@ async function loadRefs() {
     examYears.value = years.items || []
     exams.value = examList.items || []
     if (!form.exam_year_id && examYears.value.length > 0) form.exam_year_id = examYears.value[0].id
+    if (!fullForm.exam_year_id && examYears.value.length > 0) fullForm.exam_year_id = examYears.value[0].id
   } catch (err) {
     error.value = err.message
   }
@@ -70,6 +72,19 @@ async function generate() {
     await api('/admin/variants/generate', {
       method: 'POST',
       body: JSON.stringify({ ...form, rules: JSON.parse(rules.value) })
+    })
+    await load()
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
+async function generateFull() {
+  error.value = ''
+  try {
+    await api('/admin/variants/generate-full', {
+      method: 'POST',
+      body: JSON.stringify({ exam_year_id: fullForm.exam_year_id, title: fullForm.title })
     })
     await load()
   } catch (err) {
@@ -159,6 +174,20 @@ onMounted(() => {
       <textarea v-model="rules" placeholder='[{"kim_number_id":"...","count":1,"difficulty":"easy","topic_id":null}]'></textarea>
     </label>
     <button type="submit">Сгенерировать</button>
+  </form>
+  <form class="admin-form" @submit.prevent="generateFull">
+    <label>
+      Учебный год
+      <select v-model="fullForm.exam_year_id" required>
+        <option value="" disabled>Выберите год</option>
+        <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
+      </select>
+    </label>
+    <label>
+      Название
+      <input v-model="fullForm.title" placeholder="Например, Полный пробник" required />
+    </label>
+    <button type="submit">Сгенерировать полный пробник</button>
   </form>
   <table>
     <thead><tr><th>Название</th><th>Вид</th><th>Статус</th><th></th></tr></thead>

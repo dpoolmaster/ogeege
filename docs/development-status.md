@@ -23,7 +23,7 @@
 | 3.6  | Вовлечение публичного контура        | `public-site-engagement`                  | реализован |
 | 4    | Диагностика, карта пробелов, план    | `stage-4-diagnostics-gap-map-plan`        | реализован |
 | 5    | Практика и автопроверка              | `stage-5-practice-autocheck`              | реализован |
-| 6    | Пробники, таймер, шкалы              | `stage-6-trial-exam-scales`               | не начат   |
+| 6    | Пробники, таймер, шкалы              | `stage-6-trial-exam-scales`               | готов к архивации |
 | 7    | AI-контур и проверка части 2         | `stage-7-ai-extended-answers`             | не начат   |
 | 8    | Прогресс, прогноз, родитель          | `stage-8-progress-forecast-parent`        | не начат   |
 | 9    | Freemium, подписки, YooKassa         | `stage-9-freemium-subscriptions-yookassa` | не начат   |
@@ -31,12 +31,12 @@
 
 ## Следующий шаг
 
-**Реализовать этап 6 — Пробники, таймер, шкалы.**
+**Заархивировать этап 6, затем спланировать и реализовать этап 7 — AI-контур и проверка части 2.**
 
-- Этап 5 завершён: все 60 задач change `stage-5-practice-autocheck` выполнены, `templ generate`, `go build ./...`, `go test ./...` и `golangci-lint run ./...` зелёные.
-- Ключевые решения: реестр `grading` с `Kinds/CheckableKinds/PublicKinds/Validate/Check`; `choice` end-to-end через `content.task_options`; практика — 10 заданий по теме/КИМ или `task_count` плана (до 20); повторение — по должным темам и ранее неверным заданиям; интервалы обновляются один раз на тему за сессию; `plan_item_id` связывает сессию с планом.
-- Миграция `000011_learning_practice`: `review` в `sessions.kind` и nullable `plan_item_id`; проверено `up → down 1 → up`.
-- Конфликт ТЗ: `FR-GRADE-09` (часть 2) исключён из этапа 5 и перенесён на этап 7.
+- Change `stage-6-trial-exam-scales` готов к архивации: все 31 задача выполнены, артефакты валидны.
+- Реализовано: генерация полного пробника в `content` и seed, административный маршрут и действие SPA, миграция `000012_learning_trial`, сессии `mock` с серверным дедлайном, сохранение ответов без раскрытия правильности, проверка части 1 при завершении, перевод по шкале со снимком, `pending_review` для части 2, воркер `session_deadline`, экраны `/app/trial`, JSON-контракт, self-hosted таймер.
+- Проверки: `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные), `golangci-lint run ./...`, сборка SPA и миграции `up → down 1 → up` — зелёные.
+- Конфликт ТЗ: `FR-GRADE-20…26` и `FR-GRADE-09` (проверка части 2, AI, рубрики, апелляции) остаются на этапе 7; этап 6 реализует только контракт `pending_review` и предварительный результат.
 - Этапы 4, 5 и 6 нельзя менять местами.
 
 ## Детали по этапам
@@ -165,11 +165,18 @@ Change: `stage-5-practice-autocheck` (заархивирован как `2026-11
 
 ### Этап 6. Пробники, таймер, шкалы — M
 
-Change: `stage-6-trial-exam-scales` (не создан).
+Change: `stage-6-trial-exam-scales` (готов к архивации).
 
-- Capability: `learning` (trial, deadline, results), `content` (score scales, variants).
-- Ключевые требования ТЗ: FR-LEARN-07, 10, FR-GRADE-20…26, раздел 11.4–11.5.
-- Зависимости: этап 5.
+- Capability: `learning` (6 новых и 2 изменённых требования), `content` (1 новое требование).
+- Ключевые требования ТЗ: FR-LEARN-05, 07, 10, 11, FR-CONT-05, 06, 08, 09, FR-GRADE-10, разделы 4.4, 5.5, 7.4, 11.4–11.5, SEC-RBAC-01…05, NFR-20, NFR-21.
+- Зависимости: этап 5 (реализован).
+- Артефакты: `proposal.md`, `specs/{learning,content}/spec.md`, `design.md`, `tasks.md` — готовы, `openspec validate --strict` проходит.
+- Задачи: 6 групп, 31 задача — выполнены.
+- Реализовано: `content.GenerateFullMockVariant` и фильтр вариантов по `kind`, административный маршрут `POST /variants/generate-full` с аудитом, действие SPA «Сгенерировать полный пробник», seed полного опубликованного пробника, миграция `000012_learning_trial`, `learning.StartTrial`/`TrialStartData`/`SaveTrialAnswer`/`CompleteExpiredTrials`, завершение пробника с проверкой части 1, переводом по шкале и снимком, `pending_review` при части 2, экраны `/app/trial*`, JSON-контракт `POST /api/sessions` с `kind: "mock"` и результат с тестовым баллом, оценкой и статусом, self-hosted `/static/trial-timer.js`.
+- Решения дизайна: вид `mock` переиспользуется; полный пробный вариант генерируется `content` по структуре года; `learning` выбирает последний полный опубликованный вариант и фиксирует снимок с баллами позиций; ответы пробника сохраняются без проверки, часть 1 проверяется при завершении, часть 2 остаётся `pending`; первичный балл переводится по шкале года, в результате хранится снимок применённой записи; при части 2 результат `pending_review` с предварительным баллом; дедлайн проверяется на каждом запросе и воркером `session_deadline` раз в минуту; после пробника обновляются освоение и план.
+- Миграция: `000012_learning_trial` — `answers.status`, nullable `is_correct`/`checked_at`, `session_results.status` и `scale_snapshot`, частичный индекс по `deadline_at`.
+- Конфликт ТЗ: `FR-GRADE-20…26` и `FR-GRADE-09` относятся к проверке части 2 и остаются на этапе 7; этап 6 реализует только контракт `pending_review`.
+- Вне этапа: AI-проверка части 2, рубрики и апелляции (этап 7), прогресс и родитель (этап 8), freemium (этап 9), уведомления (этап 10), отметка заданий флажком и черновик ответа.
 
 ### Этап 7. AI-контур и проверка части 2 — XL
 
@@ -237,3 +244,5 @@ Change: `stage-10-notifications-hardening` (не создан).
 | 2026-11-28 | Этап 4 заархивирован как `2026-11-28-stage-4-diagnostics-gap-map-plan`; capability `learning` (11 требований, 35 сценариев) синхронизирована в `openspec/specs/learning`. В том же change выполнена группа 13 (60/60 задач): «онбординг» переименован в «учебную цель» (`/app/goal`, `GoalInput`, `GoalPageData`, `SetupGoal`, `ShowGoal`/`SubmitGoal`, `GoalPage`), обновлены ТЗ, `AGENTS.md` и справка. Исправлены левое меню кабинета (перекрытие правил Pico, тест `TestShellNavOverridesPico`) и CTA результата демо для вошедшего пользователя. `templ generate`, `go build`, `go test`, интеграционные тесты `learning`, `golangci-lint` — зелёные. |
 | 2026-11-28 | Этап 5 спланирован: change `stage-5-practice-autocheck`, capabilities `grading` (8 требований, новая), `learning` (6 требований), `content` (3 требования); 11 групп и 60 задач. Артефакты готовы, `openspec validate --strict` проходит. Зафиксированы решения: `choice` end-to-end через `content.task_options`, публичный банк без `choice`; практика и повторение без жёсткого таймера; интервалы обновляются один раз на тему за сессию; `FR-GRADE-09` перенесён на этап 7. Следующий шаг — реализовать этап 5. |
 | 2026-11-28 | Этап 5 реализован: задачи 60/60, миграция `000011_learning_practice`, реестр `grading`, `choice` end-to-end, практика и работа над ошибками, интервальное повторение, экраны `/app/practice` и `/app/review`. `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные), `golangci-lint run ./...`, сборка SPA и миграции `up → down 1 → up` — зелёные. Change заархивирован как `2026-11-28-stage-5-practice-autocheck`; delta-спеки `grading`, `content`, `learning` синхронизированы в `openspec/specs`. Следующий шаг — этап 6. |
+| 2026-11-28 | Этап 6 спланирован: change `stage-6-trial-exam-scales`, capabilities `learning` (6 новых и 2 изменённых требования) и `content` (1 новое требование); 6 групп и 31 задача. Артефакты готовы, `openspec validate --strict` проходит. Зафиксированы решения: вид `mock`, полный пробный вариант по структуре года, ответы без раскрытия правильности, серверный дедлайн и воркер `session_deadline`, перевод по шкале со снимком, `pending_review` при части 2, миграция `000012_learning_trial`. `FR-GRADE-20…26` и `FR-GRADE-09` оставлены на этапе 7. Следующий шаг — реализовать этап 6. |
+| 2026-11-28 | Этап 6 реализован: задачи 31/31, миграция `000012_learning_trial`, генерация полного пробника в `content` и seed, админ-маршрут и SPA, сессии `mock` с серверным дедлайном и воркером `session_deadline`, ответы без раскрытия правильности, перевод по шкале со снимком, `pending_review`, экраны `/app/trial*` и JSON-контракт. `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные), `golangci-lint run ./...`, сборка SPA и миграции `up → down 1 → up` — зелёные. Change готов к архивации. Следующий шаг — архивировать этап 6 и перейти к этапу 7. |

@@ -52,8 +52,9 @@ FROM content.variants
 WHERE ($1::uuid IS NULL OR id > $1)
   AND ($2::uuid IS NULL OR exam_year_id = $2)
   AND ($3::text IS NULL OR status = $3)
+  AND ($4::text IS NULL OR kind = $4)
 ORDER BY id
-LIMIT $4
+LIMIT $5
 `
 
 const setVariantStatusQuery = `
@@ -130,7 +131,8 @@ func (r *PgRepository) ListVariantTasks(ctx context.Context, q db.Querier, varia
 // ListVariants возвращает страницу вариантов.
 func (r *PgRepository) ListVariants(ctx context.Context, q db.Querier, filter VariantFilter) ([]Variant, error) {
 	rows, err := q.Query(ctx, listVariantsQuery,
-		nullableUUID(filter.Cursor), nullableUUIDPtr(filter.ExamYearID), nullableStatus(filter.Status), normalizeLimit(filter.Limit),
+		nullableUUID(filter.Cursor), nullableUUIDPtr(filter.ExamYearID), nullableStatus(filter.Status),
+		nullableVariantKind(filter.Kind), normalizeLimit(filter.Limit),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать варианты: %w", err)

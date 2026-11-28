@@ -67,6 +67,54 @@ func TestAdminHandlerContentAccess(t *testing.T) {
 		}
 	})
 
+	t.Run("генерация полного пробника методистом", func(t *testing.T) {
+		repo := &fakeAuditRepo{}
+		contentAdmin := &fakeContent{}
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		router := newAdminRouter(methodist, contentAdmin, service)
+		yearID := uuid.Must(uuid.NewV7())
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/variants/generate-full",
+			`{"exam_year_id":"`+yearID.String()+`","title":"Полный пробник"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var body variantResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if body.ExamYearID != yearID || body.Kind != string(content.VariantMock) {
+			t.Fatalf("вариант = %+v", body)
+		}
+		if len(repo.entries) != 1 || repo.entries[0].Action != "generate_full" {
+			t.Fatalf("аудит = %+v", repo.entries)
+		}
+	})
+
+	t.Run("генерация полного пробника учеником", func(t *testing.T) {
+		contentAdmin := &fakeContent{}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouter(student, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/variants/generate-full",
+			`{"exam_year_id":"`+uuid.Must(uuid.NewV7()).String()+`","title":"Полный пробник"}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("генерация полного пробника без заданий", func(t *testing.T) {
+		contentAdmin := &fakeContent{fullMockErr: content.ErrInsufficient}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/variants/generate-full",
+			`{"exam_year_id":"`+uuid.Must(uuid.NewV7()).String()+`","title":"Полный пробник"}`)
+		if rec.Code == http.StatusCreated {
+			t.Fatalf("ожидался отказ, тело = %s", rec.Body.String())
+		}
+	})
+
 	t.Run("создание трека учеником", func(t *testing.T) {
 		contentAdmin := &fakeContent{}
 		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
