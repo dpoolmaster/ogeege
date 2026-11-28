@@ -27,7 +27,7 @@ func TestBuildTaskSnapshot(t *testing.T) {
 	}
 	attachments := []content.TaskAttachment{{Kind: "image", URL: "/media/a.png", Alt: "Рисунок"}}
 
-	snapshot := buildTaskSnapshot(task, kim, attachments, nil)
+	snapshot := buildTaskSnapshot(task, kim, attachments, nil, nil)
 	if snapshot.TaskID != taskID || snapshot.Version != 3 || snapshot.StatementMD != "Условие" {
 		t.Fatalf("снимок задания = %+v", snapshot)
 	}
@@ -36,6 +36,26 @@ func TestBuildTaskSnapshot(t *testing.T) {
 	}
 	if len(snapshot.Attachments) != 1 || snapshot.Attachments[0].URL != "/media/a.png" {
 		t.Fatalf("вложения снимка = %+v", snapshot.Attachments)
+	}
+}
+
+func TestBuildTaskSnapshotAutoCheckable(t *testing.T) {
+	kim := content.KimNumber{ID: uuid.New(), MaxPrimaryScore: 2}
+	rubric := &content.Rubric{Criteria: content.RubricCriteria{{Code: "C1", Description: "Решение", MaxPoints: 2}}}
+	task := content.Task{
+		ID: uuid.New(), KimNumberID: kim.ID, AnswerSpec: json.RawMessage(`{"kind":"extended"}`),
+		ReferenceSolutionMD: "## Эталон",
+	}
+
+	snapshot := buildTaskSnapshot(task, kim, nil, nil, rubric)
+	if !snapshot.AutoCheckable || snapshot.ReferenceSolutionMD != "## Эталон" || len(snapshot.Rubric) != 1 {
+		t.Fatalf("снимок = %+v", snapshot)
+	}
+
+	task.ReferenceSolutionMD = ""
+	snapshot = buildTaskSnapshot(task, kim, nil, nil, rubric)
+	if snapshot.AutoCheckable {
+		t.Fatal("без эталона автоматическая проверка недоступна")
 	}
 }
 
@@ -80,7 +100,7 @@ func TestBuildTaskSnapshotOptionsWithoutCorrectness(t *testing.T) {
 		{ID: uuid.New(), Position: 2, ContentMD: "Неверный"},
 	}
 
-	snapshot := buildTaskSnapshot(task, kim, nil, options)
+	snapshot := buildTaskSnapshot(task, kim, nil, options, nil)
 	if len(snapshot.Options) != 2 || snapshot.Options[0].ContentMD != "Верный" {
 		t.Fatalf("варианты снимка = %+v", snapshot.Options)
 	}

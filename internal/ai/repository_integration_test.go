@@ -1,0 +1,84 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"oge-ege/internal/shared/db"
+)
+
+func TestRepositoryIntegration(t *testing.T) {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, databaseURL, 0, 2)
+	if err != nil {
+		t.Fatalf("открыть пул: %v", err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
+	}
+	defer func() {
+		_ = tx.Rollback(context.Background())
+	}()
+
+	repo := NewPgRepository()
+	now := time.Now().UTC()
+	template := &Template{
+		ID: uuid.Must(uuid.NewV7()), Code: "it_" + uuid.Must(uuid.NewV7()).String(),
+		Version: 1, SystemPrompt: "system", UserPrompt: "user",
+		ResponseSchema: json.RawMessage(`{}`), Status: TemplateDraft, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := repo.CreateTemplate(ctx, tx, template); err != nil {
+		t.Fatalf("создать шаблон: %v", err)
+	}
+	if err := repo.SetTemplateStatus(ctx, tx, template.ID, TemplateActive, now); err != nil {
+		t.Fatalf("активировать шаблон: %v", err)
+	}
+	active, err := repo.GetActiveTemplate(ctx, tx, template.Code, "", "")
+	if err != nil || active.ID != template.ID {
+		t.Fatalf("активный шаблон = %+v, ошибка = %v", active, err)
+	}
+
+	request := &Request{
+		ID: uuid.Must(uuid.NewV7()), Kind: TemplateCheckExtended, TemplateID: &template.ID,
+		TemplateVersion: 1, Model: "test", Payload: json.RawMessage(`[]`), Status: RequestSuccess,
+		CreatedAt: now,
+	}
+	if err := repo.CreateRequest(ctx, tx, request); err != nil {
+		t.Fatalf("создать запрос: %v", err)
+	}
+
+	answerID := uuid.Must(uuid.NewV7())
+	review := &Review{
+		ID: uuid.Must(uuid.NewV7()), AnswerID: answerID, RequestID: &request.ID,
+		TemplateID: &template.ID, TemplateVersion: 1, Model: "test", Verdict: "correct",
+		AwardedPoints: 2, MaxPoints: 2, Confidence: 0.9, Criteria: []CriterionScore{{Code: "C1", Points: 2}},
+		CreatedAt: now,
+	}
+	if err := repo.CreateReview(ctx, tx, review); err != nil {
+		t.Fatalf("создать черновик: %v", err)
+	}
+	loaded, err := repo.GetReviewByAnswer(ctx, tx, answerID)
+	if err != nil || loaded.ID != review.ID || len(loaded.Criteria) != 1 {
+		t.Fatalf("черновик = %+v, ошибка = %v", loaded, err)
+	}
+
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if err := repo.UpsertUsage(ctx, tx, day, 10, 5, 0.5, false); err != nil {
+		t.Fatalf("обновить статистику: %v", err)
+	}
+	usage, err := repo.GetUsage(ctx, tx, day)
+	if err != nil || usage.Requests != 1 || usage.TokensIn != 10 {
+		t.Fatalf("статистика = %+v, ошибка = %v", usage, err)
+	}
+}

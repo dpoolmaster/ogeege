@@ -29,6 +29,8 @@ var sections = []Section{
 	{ID: "admin-variants", Title: "Варианты", File: "docs/admin-variants.md", Roles: contentRoles()},
 	{ID: "admin-rubrics", Title: "Рубрики", File: "docs/admin-rubrics.md", Roles: contentRoles()},
 	{ID: "admin-score-scales", Title: "Шкалы", File: "docs/admin-score-scales.md", Roles: contentRoles()},
+	{ID: "admin-prompts", Title: "Промпты", File: "docs/admin-prompts.md", Roles: contentRoles()},
+	{ID: "admin-reviews", Title: "Очередь проверки", File: "docs/admin-reviews.md", Roles: contentRoles()},
 	{ID: "admin-users", Title: "Пользователи", File: "docs/admin-users.md", Roles: adminRoles()},
 	{ID: "admin-audit", Title: "Аудит", File: "docs/admin-audit.md", Roles: adminRoles()},
 }

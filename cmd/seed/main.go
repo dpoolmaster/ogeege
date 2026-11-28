@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
 	contentseed "oge-ege/internal/content/seed"
 	"oge-ege/internal/publicsite"
@@ -49,6 +50,11 @@ func run() error {
 		publicsite.NewPgRepository(), pool, txManager, clk, service, nil, nil, logger,
 	)
 	if err := publicseed.Run(ctx, publicService, logger); err != nil {
+		return err
+	}
+
+	aiService := ai.NewService(ai.NewPgRepository(), pool, txManager, clk, nil, cfg.AI, logger)
+	if err := ai.Seed(ctx, aiService, logger); err != nil {
 		return err
 	}
 

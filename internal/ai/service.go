@@ -1,0 +1,454 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"oge-ege/internal/shared/clock"
+	"oge-ege/internal/shared/config"
+	"oge-ege/internal/shared/db"
+	"oge-ege/internal/shared/ids"
+)
+
+// TxManager выполняет функцию в транзакции.
+type TxManager interface {
+	WithTx(ctx context.Context, fn func(q db.Querier) error) error
+}
+
+// Service реализует сценарии AI-проверки и управления шаблонами.
+type Service struct {
+	repo   Repository
+	db     db.Querier
+	tx     TxManager
+	clock  clock.Clock
+	client *Client
+	cfg    config.AIConfig
+	logger *slog.Logger
+}
+
+// NewService создаёт сервис ai.
+func NewService(repo Repository, database db.Querier, tx TxManager, clk clock.Clock, client *Client, cfg config.AIConfig, logger *slog.Logger) *Service {
+	return &Service{repo: repo, db: database, tx: tx, clock: clk, client: client, cfg: cfg, logger: logger}
+}
+
+// Enabled сообщает, включён ли AI.
+func (s *Service) Enabled() bool {
+	return s.cfg.Enabled && s.client != nil
+}
+
+// CheckExtended проверяет развёрнутый ответ и возвращает черновик или признак ручной проверки.
+func (s *Service) CheckExtended(ctx context.Context, in ExtendedCheckInput) (*ExtendedCheckResult, error) {
+	result := &ExtendedCheckResult{MaxPoints: in.MaxPoints, Model: s.cfg.Model}
+	if !s.Enabled() {
+		return degraded(result, DegradeDisabled), nil
+	}
+	if strings.TrimSpace(in.ReferenceSolutionMD) == "" || len(in.Criteria) == 0 {
+		return degraded(result, DegradeNoReference), nil
+	}
+	if s.overBudget(ctx) {
+		return degraded(result, DegradeBudget), nil
+	}
+	if existing, err := s.repo.GetReviewByAnswer(ctx, s.db, in.AnswerID); err == nil {
+		return reviewResult(existing), nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	template, err := s.repo.GetActiveTemplate(ctx, s.db, TemplateCheckExtended, in.Subject, in.AnswerKind)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return degraded(result, DegradeTemplate), nil
+		}
+		return nil, err
+	}
+	result.TemplateID = &template.ID
+	result.TemplateVersion = template.Version
+
+	messages := checkMessages(*template, in)
+	parsed, chat, requestID, reason := s.runJSON(ctx, TemplateCheckExtended, in.UserID, *template, messages, in.MaxPoints, in.Criteria)
+	if reason != "" {
+		return degraded(result, reason), nil
+	}
+
+	review := &Review{
+		AnswerID:        in.AnswerID,
+		RequestID:       requestID,
+		TemplateID:      &template.ID,
+		TemplateVersion: template.Version,
+		Model:           chat.Model,
+		Verdict:         parsed.Verdict,
+		AwardedPoints:   parsed.AwardedPoints,
+		MaxPoints:       in.MaxPoints,
+		Confidence:      parsed.Confidence,
+		NeedsHuman:      parsed.NeedsHuman,
+		Criteria:        parsed.Criteria,
+		Comment:         parsed.Comment,
+		Recommendations: parsed.Recommendations,
+		RawResponse:     chat.Content,
+		CreatedAt:       s.clock.Now(),
+	}
+	review.ID, err = ids.New()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.CreateReview(ctx, s.db, review); err != nil {
+		if errors.Is(err, ErrConflict) {
+			existing, getErr := s.repo.GetReviewByAnswer(ctx, s.db, in.AnswerID)
+			if getErr != nil {
+				return nil, getErr
+			}
+			return reviewResult(existing), nil
+		}
+		return nil, err
+	}
+
+	return reviewResult(review), nil
+}
+
+// ExplainError формирует объяснение ошибки; при деградации возвращает пустую строку.
+func (s *Service) ExplainError(ctx context.Context, in ExplainInput) (string, error) {
+	return s.optionalText(ctx, TemplateExplainError, in.UserID, in.Subject, "", map[string]string{
+		"statement":      in.StatementMD,
+		"answer":         in.Answer,
+		"correct_answer": in.CorrectAnswer,
+	})
+}
+
+// SessionSummary формирует разбор сессии; при деградации возвращает пустую строку.
+func (s *Service) SessionSummary(ctx context.Context, in SummaryInput) (string, error) {
+	return s.optionalText(ctx, TemplateSessionSummary, in.UserID, in.Subject, "", map[string]string{
+		"primary_score": fmt.Sprintf("%g", in.PrimaryScore),
+		"max_score":     fmt.Sprintf("%g", in.MaxScore),
+		"weak_topics":   strings.Join(in.WeakTopics, ", "),
+		"strong_topics": strings.Join(in.StrongTopics, ", "),
+	})
+}
+
+func (s *Service) optionalText(ctx context.Context, code string, userID uuid.UUID, subject, answerKind string, values map[string]string) (string, error) {
+	if !s.Enabled() || s.overBudget(ctx) {
+		return "", nil
+	}
+	for key, value := range values {
+		values[key] = redactPII(value)
+	}
+	template, err := s.repo.GetActiveTemplate(ctx, s.db, code, subject, answerKind)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	messages := []Message{
+		{Role: "system", Content: renderPrompt(template.SystemPrompt, values)},
+		{Role: "user", Content: renderPrompt(template.UserPrompt, values)},
+	}
+	payload, err := json.Marshal(messages)
+	if err != nil {
+		return "", err
+	}
+
+	started := s.clock.Now()
+	chat, callErr := s.client.Chat(ctx, messages, false)
+	latency := int(s.clock.Now().Sub(started).Milliseconds())
+	status := RequestSuccess
+	errorText := ""
+	if callErr != nil {
+		status = RequestError
+		errorText = callErr.Error()
+	}
+	s.saveRequest(ctx, code, userID, template, payload, chat.Content, status, errorText, chat, latency)
+	if callErr != nil {
+		s.logger.Warn("AI-объяснение недоступно", "code", code, "error", callErr)
+		return "", nil
+	}
+
+	return strings.TrimSpace(chat.Content), nil
+}
+
+// ListTemplates возвращает шаблоны с версиями.
+func (s *Service) ListTemplates(ctx context.Context, filter TemplateFilter) ([]Template, error) {
+	return s.repo.ListTemplates(ctx, s.db, filter)
+}
+
+// GetTemplate возвращает шаблон по идентификатору.
+func (s *Service) GetTemplate(ctx context.Context, id uuid.UUID) (*Template, error) {
+	return s.repo.GetTemplate(ctx, s.db, id)
+}
+
+// CreateTemplateVersion создаёт черновик новой версии шаблона.
+func (s *Service) CreateTemplateVersion(ctx context.Context, in TemplateInput) (*Template, error) {
+	code := strings.TrimSpace(in.Code)
+	if code == "" {
+		return nil, fmt.Errorf("%w: код шаблона обязателен", ErrInvalid)
+	}
+	if strings.TrimSpace(in.SystemPrompt) == "" || strings.TrimSpace(in.UserPrompt) == "" {
+		return nil, fmt.Errorf("%w: системная и пользовательская части промпта обязательны", ErrInvalid)
+	}
+	schema := in.ResponseSchema
+	if len(schema) > 0 && !json.Valid(schema) {
+		return nil, fmt.Errorf("%w: схема ответа должна быть корректным JSON", ErrInvalid)
+	}
+	if len(schema) == 0 {
+		schema = json.RawMessage(`{}`)
+	}
+
+	latest, err := s.repo.LatestTemplateVersion(ctx, s.db, code)
+	if err != nil {
+		return nil, err
+	}
+	id, err := ids.New()
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	template := &Template{
+		ID:             id,
+		Code:           code,
+		Subject:        strings.TrimSpace(in.Subject),
+		AnswerKind:     strings.TrimSpace(in.AnswerKind),
+		Version:        latest + 1,
+		SystemPrompt:   in.SystemPrompt,
+		UserPrompt:     in.UserPrompt,
+		ResponseSchema: schema,
+		Status:         TemplateDraft,
+		CreatedBy:      in.CreatedBy,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := s.repo.CreateTemplate(ctx, s.db, template); err != nil {
+		return nil, err
+	}
+
+	return template, nil
+}
+
+// ActivateTemplate делает версию единственной активной для кода.
+func (s *Service) ActivateTemplate(ctx context.Context, id uuid.UUID) (*Template, error) {
+	template, err := s.repo.GetTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.ArchiveActiveTemplates(ctx, q, template.Code, now); err != nil {
+			return err
+		}
+		return s.repo.SetTemplateStatus(ctx, q, template.ID, TemplateActive, now)
+	}); err != nil {
+		return nil, err
+	}
+	template.Status = TemplateActive
+	template.UpdatedAt = now
+
+	return template, nil
+}
+
+// TestTemplate выполняет тестовый запуск выбранной версии без изменения действующего шаблона.
+func (s *Service) TestTemplate(ctx context.Context, id uuid.UUID, in TestTemplateInput) (*ExtendedCheckResult, error) {
+	if !s.Enabled() {
+		return nil, errors.New("AI выключен: тестовый запуск недоступен")
+	}
+	template, err := s.repo.GetTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	messages := checkMessages(*template, ExtendedCheckInput{
+		StatementMD:         in.StatementMD,
+		ReferenceSolutionMD: in.ReferenceSolutionMD,
+		Answer:              in.Answer,
+		MaxPoints:           in.MaxPoints,
+		Criteria:            in.Criteria,
+	})
+	parsed, chat, _, reason := s.runJSON(ctx, "test_"+template.Code, uuid.Nil, *template, messages, in.MaxPoints, in.Criteria)
+	if reason != "" {
+		return nil, fmt.Errorf("тестовый запуск не удался: %s", reason)
+	}
+
+	return &ExtendedCheckResult{
+		Verdict:         parsed.Verdict,
+		AwardedPoints:   parsed.AwardedPoints,
+		MaxPoints:       in.MaxPoints,
+		Confidence:      parsed.Confidence,
+		NeedsHuman:      parsed.NeedsHuman,
+		Criteria:        parsed.Criteria,
+		Comment:         parsed.Comment,
+		Recommendations: parsed.Recommendations,
+		TemplateID:      &template.ID,
+		TemplateVersion: template.Version,
+		Model:           chat.Model,
+	}, nil
+}
+
+// Usage возвращает суточную статистику.
+func (s *Service) Usage(ctx context.Context) (*UsageDaily, error) {
+	return s.repo.GetUsage(ctx, s.db, dayOf(s.clock.Now()))
+}
+
+func (s *Service) runJSON(ctx context.Context, kind string, userID uuid.UUID, template Template, messages []Message, maxPoints float64, criteria []RubricCriterion) (modelResponse, ChatResult, *uuid.UUID, DegradeReason) {
+	started := s.clock.Now()
+	jsonMode := true
+	fallbackTried := false
+	var (
+		lastResponse string
+		lastResult   ChatResult
+		lastErr      error
+	)
+	const attempts = 3
+
+	for attempt := 0; attempt < attempts; attempt++ {
+		chat, err := s.client.Chat(ctx, messages, jsonMode)
+		if err != nil {
+			var clientErr *ClientError
+			if errors.As(err, &clientErr) && clientErr.UnsupportedJSON && !fallbackTried {
+				fallbackTried = true
+				jsonMode = false
+				messages[0].Content += "\n\nВерни только JSON без пояснений и без markdown."
+				continue
+			}
+			lastErr = err
+			break
+		}
+		lastResult = chat
+		lastResponse = chat.Content
+
+		parsed, parseErr := parseModelResponse(chat.Content, maxPoints, criteria)
+		if parseErr == nil {
+			payload := marshalMessages(messages)
+			requestID := s.saveRequest(ctx, kind, userID, &template, payload, chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()))
+			return parsed, chat, requestID, ""
+		}
+		lastErr = parseErr
+		if attempt+1 < attempts {
+			continue
+		}
+	}
+
+	payload := marshalMessages(messages)
+	errorText := "неизвестная ошибка"
+	reason := DegradeInvalid
+	if lastErr != nil {
+		errorText = lastErr.Error()
+		var clientErr *ClientError
+		if errors.As(lastErr, &clientErr) {
+			reason = DegradeProvider
+		}
+	}
+	s.saveRequest(ctx, kind, userID, &template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
+
+	return modelResponse{}, lastResult, nil, reason
+}
+
+func (s *Service) saveRequest(ctx context.Context, kind string, userID uuid.UUID, template *Template, payload []byte, response string, status RequestStatus, errorText string, chat ChatResult, latency int) *uuid.UUID {
+	id, err := ids.New()
+	if err != nil {
+		s.logger.Error("не удалось создать идентификатор запроса AI", "error", err)
+		return nil
+	}
+	var user *uuid.UUID
+	if userID != uuid.Nil {
+		user = &userID
+	}
+	cost := float64(chat.TokensIn+chat.TokensOut) / 1000 * s.cfg.CostPer1KTokens
+	request := &Request{
+		ID:              id,
+		Kind:            kind,
+		UserID:          user,
+		TemplateID:      &template.ID,
+		TemplateVersion: template.Version,
+		Model:           s.cfg.Model,
+		Payload:         payload,
+		Response:        response,
+		Status:          status,
+		ErrorText:       errorText,
+		TokensIn:        chat.TokensIn,
+		TokensOut:       chat.TokensOut,
+		Cost:            cost,
+		LatencyMS:       latency,
+		CreatedAt:       s.clock.Now(),
+	}
+	if err := s.repo.CreateRequest(ctx, s.db, request); err != nil {
+		s.logger.Error("не удалось записать журнал AI", "error", err, "kind", kind)
+	}
+	if err := s.repo.UpsertUsage(ctx, s.db, dayOf(s.clock.Now()), chat.TokensIn, chat.TokensOut, cost, status == RequestError); err != nil {
+		s.logger.Error("не удалось обновить суточную статистику AI", "error", err)
+	}
+
+	return &id
+}
+
+func (s *Service) overBudget(ctx context.Context) bool {
+	if s.cfg.DailyBudget <= 0 {
+		return false
+	}
+	usage, err := s.repo.GetUsage(ctx, s.db, dayOf(s.clock.Now()))
+	if err != nil {
+		s.logger.Warn("не удалось прочитать суточную статистику AI", "error", err)
+		return false
+	}
+
+	return usage.Cost >= s.cfg.DailyBudget
+}
+
+func checkMessages(template Template, in ExtendedCheckInput) []Message {
+	values := map[string]string{
+		"statement":   redactPII(in.StatementMD),
+		"answer":      redactPII(in.Answer),
+		"reference":   redactPII(in.ReferenceSolutionMD),
+		"criteria":    criteriaPrompt(in.Criteria),
+		"max_points":  fmt.Sprintf("%g", in.MaxPoints),
+		"subject":     in.Subject,
+		"answer_kind": in.AnswerKind,
+	}
+
+	return []Message{
+		{Role: "system", Content: renderPrompt(template.SystemPrompt, values)},
+		{Role: "user", Content: renderPrompt(template.UserPrompt, values)},
+	}
+}
+
+func degraded(result *ExtendedCheckResult, reason DegradeReason) *ExtendedCheckResult {
+	result.NeedsHuman = true
+	result.Degraded = true
+	result.DegradeReason = reason
+
+	return result
+}
+
+func reviewResult(review *Review) *ExtendedCheckResult {
+	return &ExtendedCheckResult{
+		ReviewID:        review.ID,
+		Verdict:         review.Verdict,
+		AwardedPoints:   review.AwardedPoints,
+		MaxPoints:       review.MaxPoints,
+		Confidence:      review.Confidence,
+		NeedsHuman:      review.NeedsHuman,
+		Criteria:        review.Criteria,
+		Comment:         review.Comment,
+		Recommendations: review.Recommendations,
+		TemplateID:      review.TemplateID,
+		TemplateVersion: review.TemplateVersion,
+		Model:           review.Model,
+	}
+}
+
+func marshalMessages(messages []Message) []byte {
+	payload, err := json.Marshal(messages)
+	if err != nil {
+		return []byte(`[]`)
+	}
+
+	return payload
+}
+
+func dayOf(now time.Time) time.Time {
+	utc := now.UTC()
+
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+}

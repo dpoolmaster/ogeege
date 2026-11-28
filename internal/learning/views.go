@@ -257,12 +257,29 @@ func answerStatusLabel(status AnswerStatus) string {
 	switch status {
 	case AnswerPending:
 		return "ожидает проверки"
+	case AnswerInReview:
+		return "проверяется методистом"
+	case AnswerAIChecked:
+		return "проверен автоматически"
+	case AnswerReviewed:
+		return "проверен методистом"
 	case AnswerSubmitted:
 		return "сохранён"
 	case AnswerChecked:
 		return "проверен"
 	default:
 		return string(status)
+	}
+}
+
+func reviewStatusLabel(status string) string {
+	switch status {
+	case "pending":
+		return "часть 2 проверяется"
+	case "completed":
+		return "часть 2 проверена"
+	default:
+		return "итоговый"
 	}
 }
 
@@ -285,7 +302,7 @@ func trialResultRows(view ResultView) [][]string {
 			result = "ожидает проверки"
 			reason = "ждёт проверки методиста"
 			awarded = "— из " + scoreText(item.MaxPoints)
-		case item.Status == AnswerChecked:
+		case item.Status == AnswerChecked, item.Status == AnswerAIChecked, item.Status == AnswerReviewed:
 			if item.Correct {
 				result = "верно"
 			} else {
@@ -305,6 +322,25 @@ func trialResultRows(view ResultView) [][]string {
 	}
 
 	return rows
+}
+
+func criteriaText(criteria []CriterionAward) string {
+	parts := make([]string, 0, len(criteria))
+	for _, criterion := range criteria {
+		parts = append(parts, criterion.Code+": "+scoreText(criterion.Points))
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+func hasPart2Details(view ResultView) bool {
+	for _, item := range view.Items {
+		if item.Status == AnswerAIChecked || item.Status == AnswerReviewed || item.Status == AnswerInReview || item.Status == AnswerPending {
+			return true
+		}
+	}
+
+	return false
 }
 
 func trialResultTones(view ResultView) []ui.Tone {

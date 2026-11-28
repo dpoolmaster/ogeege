@@ -13,8 +13,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/learning"
+	"oge-ege/internal/review"
 )
 
 func (f *fakeContent) ListExams(_ context.Context, _ content.ExamFilter) ([]content.Exam, error) {
@@ -250,4 +253,114 @@ func TestAdminHandlerUsersAccess(t *testing.T) {
 			t.Fatalf("статус = %d", rec.Code)
 		}
 	})
+}
+
+type fakePrompts struct{ PromptAdmin }
+
+func (f *fakePrompts) ListTemplates(context.Context, ai.TemplateFilter) ([]ai.Template, error) {
+	return []ai.Template{}, nil
+}
+
+type fakeReviews struct{ ReviewAdmin }
+
+func (f *fakeReviews) List(context.Context, review.ListFilter) ([]review.QueueItem, error) {
+	return []review.QueueItem{}, nil
+}
+
+type fakeLearningAdmin struct{ LearningAdmin }
+
+func TestAdminPromptsAndReviewsAccess(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	student := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "student@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+
+	t.Run("методист видит промпты и очередь", func(t *testing.T) {
+		service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+		service.ConfigureIntegrations(&fakePrompts{}, &fakeReviews{}, &fakeLearningAdmin{})
+		router := newAdminRouter(methodist, &fakeContent{}, service)
+
+		if rec := perform(t, router, http.MethodGet, "/api/admin/prompts", ""); rec.Code != http.StatusOK {
+			t.Fatalf("промпты: статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if rec := perform(t, router, http.MethodGet, "/api/admin/reviews", ""); rec.Code != http.StatusOK {
+			t.Fatalf("очередь: статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("ученик не получает доступ", func(t *testing.T) {
+		service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+		service.ConfigureIntegrations(&fakePrompts{}, &fakeReviews{}, &fakeLearningAdmin{})
+		router := newAdminRouter(student, &fakeContent{}, service)
+
+		if rec := perform(t, router, http.MethodGet, "/api/admin/prompts", ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("промпты: статус = %d", rec.Code)
+		}
+		if rec := perform(t, router, http.MethodGet, "/api/admin/reviews", ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("очередь: статус = %d", rec.Code)
+		}
+	})
+}
+
+func TestAdminCreateTaskKeepsReferenceSolution(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	contentAdmin := &fakeContent{}
+	service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+	router := newAdminRouter(methodist, contentAdmin, service)
+	yearID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
+
+	body := `{"exam_year_id":"` + yearID.String() + `","kim_number_id":"` + kimID.String() + `","difficulty":"medium","statement_md":"Задание","answer_spec":{"kind":"extended"},"reference_solution_md":"## Эталон\n\n$2 + 2 = 4$","source":"seed"}`
+	rec := perform(t, router, http.MethodPost, "/api/admin/tasks", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	if contentAdmin.createdTask == nil || contentAdmin.createdTask.ReferenceSolutionMD == "" {
+		t.Fatal("эталон не передан в сервис")
+	}
+	if !strings.Contains(rec.Body.String(), "reference_solution_md") {
+		t.Fatalf("эталон не возвращён: %s", rec.Body.String())
+	}
+}
+
+type capturingLearning struct {
+	LearningAdmin
+	points   float64
+	criteria []learning.CriterionAward
+}
+
+func (c *capturingLearning) ApplyDecision(_ context.Context, _ uuid.UUID, points float64, _ string, criteria []learning.CriterionAward) error {
+	c.points = points
+	c.criteria = criteria
+	return nil
+}
+
+type decidingReviews struct {
+	ReviewAdmin
+	item *review.QueueItem
+}
+
+func (d *decidingReviews) Get(context.Context, uuid.UUID) (*review.QueueItem, error) {
+	return d.item, nil
+}
+
+func (d *decidingReviews) Decide(_ context.Context, in review.DecideInput) (*review.Decision, error) {
+	return &review.Decision{ID: uuid.Must(uuid.NewV7()), QueueID: in.QueueID, AwardedPoints: in.AwardedPoints, Comment: in.Comment}, nil
+}
+
+func TestAdminDecideReviewPassesCriteria(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	queueID := uuid.Must(uuid.NewV7())
+	learningAdmin := &capturingLearning{}
+	reviews := &decidingReviews{item: &review.QueueItem{ID: queueID, RefID: uuid.Must(uuid.NewV7()), MaxPoints: 2}}
+	service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+	service.ConfigureIntegrations(&fakePrompts{}, reviews, learningAdmin)
+	router := newAdminRouter(methodist, &fakeContent{}, service)
+
+	body := `{"awarded_points":2,"comment":"зачёт","criteria":[{"code":"C1","points":1},{"code":"C2","points":1}]}`
+	rec := perform(t, router, http.MethodPost, "/api/admin/reviews/"+queueID.String()+"/decide", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	if learningAdmin.points != 2 || len(learningAdmin.criteria) != 2 {
+		t.Fatalf("применено: points=%v criteria=%+v", learningAdmin.points, learningAdmin.criteria)
+	}
 }

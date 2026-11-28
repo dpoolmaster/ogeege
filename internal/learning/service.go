@@ -14,9 +14,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
 	"oge-ege/internal/grading"
 	"oge-ege/internal/profile"
+	"oge-ege/internal/review"
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
@@ -28,8 +30,18 @@ const (
 	defaultIntervalDays = 1
 	defaultEase         = 2.0
 	replanInterval      = 7 * 24 * time.Hour
+	appealWindow        = 7 * 24 * time.Hour
 	contentPageLimit    = 200
 )
+
+func isExtendedAnswerStatus(status AnswerStatus) bool {
+	switch status {
+	case AnswerPending, AnswerInReview, AnswerAIChecked, AnswerReviewed:
+		return true
+	default:
+		return false
+	}
+}
 
 // GoalProvider предоставляет учебную цель из модуля profile.
 type GoalProvider interface {
@@ -54,6 +66,23 @@ type ContentProvider interface {
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]content.TaskAttachment, error)
 	ListTaskOptions(ctx context.Context, taskID uuid.UUID) ([]content.TaskOption, error)
+	GetActiveRubric(ctx context.Context, kimNumberID, examYearID uuid.UUID) (*content.Rubric, error)
+}
+
+// AIProvider описывает AI-проверку развёрнутого ответа и необязательные улучшения.
+type AIProvider interface {
+	CheckExtended(ctx context.Context, in ai.ExtendedCheckInput) (*ai.ExtendedCheckResult, error)
+	ExplainError(ctx context.Context, in ai.ExplainInput) (string, error)
+	SessionSummary(ctx context.Context, in ai.SummaryInput) (string, error)
+}
+
+// ReviewProvider описывает очередь ручной проверки и апелляции.
+type ReviewProvider interface {
+	Enqueue(ctx context.Context, in review.EnqueueInput) (*review.QueueItem, bool, error)
+	EnqueueAppeal(ctx context.Context, in review.AppealInput) (*review.Appeal, *review.QueueItem, error)
+	Get(ctx context.Context, id uuid.UUID) (*review.QueueItem, error)
+	ListByRef(ctx context.Context, refID uuid.UUID) ([]review.QueueItem, error)
+	ActiveAppeal(ctx context.Context, answerID uuid.UUID) (*review.Appeal, error)
 }
 
 // Shuffler перемешивает задания; подменяется в тестах.
@@ -85,26 +114,49 @@ type Service struct {
 	clock    clock.Clock
 	goals    GoalProvider
 	content  ContentProvider
+	ai       AIProvider
+	review   ReviewProvider
 	shuffler Shuffler
 	logger   *slog.Logger
+
+	aiAutoApprove float64
+	aiHuman       float64
+	auditShare    float64
 }
 
-// NewService создаёт сервис learning.
+// NewService создаёт сервис learning без AI и очереди проверки.
 func NewService(repo Repository, database db.Querier, tx TxManager, clk clock.Clock, goals GoalProvider, contentProvider ContentProvider, shuffler Shuffler, logger *slog.Logger) *Service {
+	return NewServiceWithProviders(repo, database, tx, clk, goals, contentProvider, nil, nil, shuffler, logger)
+}
+
+// NewServiceWithProviders создаёт сервис learning с AI и очередью проверки.
+func NewServiceWithProviders(repo Repository, database db.Querier, tx TxManager, clk clock.Clock, goals GoalProvider, contentProvider ContentProvider, aiProvider AIProvider, reviewProvider ReviewProvider, shuffler Shuffler, logger *slog.Logger) *Service {
 	if shuffler == nil {
 		shuffler = &lockedShuffler{r: rand.New(rand.NewSource(time.Now().UnixNano()))}
 	}
 
 	return &Service{
-		repo:     repo,
-		db:       database,
-		tx:       tx,
-		clock:    clk,
-		goals:    goals,
-		content:  contentProvider,
-		shuffler: shuffler,
-		logger:   logger,
+		repo:          repo,
+		db:            database,
+		tx:            tx,
+		clock:         clk,
+		goals:         goals,
+		content:       contentProvider,
+		ai:            aiProvider,
+		review:        reviewProvider,
+		shuffler:      shuffler,
+		logger:        logger,
+		aiAutoApprove: 0.85,
+		aiHuman:       0.6,
+		auditShare:    0.1,
 	}
+}
+
+// ConfigureAI задаёт пороги уверенности и долю выборочного аудита.
+func (s *Service) ConfigureAI(autoApprove, human, auditShare float64) {
+	s.aiAutoApprove = autoApprove
+	s.aiHuman = human
+	s.auditShare = auditShare
 }
 
 type examStructure struct {
@@ -405,7 +457,7 @@ func (s *Service) StartDiagnostic(ctx context.Context, userID uuid.UUID, examCod
 		if err != nil {
 			return nil, err
 		}
-		snapshot := buildTaskSnapshot(task, kim, attachments, options)
+		snapshot := buildTaskSnapshot(task, kim, attachments, options, nil)
 		raw, err := json.Marshal(snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("собрать снимок задания: %w", err)
@@ -615,6 +667,10 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 
 	now := s.clock.Now()
 	if session.Kind == SessionKindMock {
+		answerByItem, err = ensureExtendedAnswers(items, answerByItem, now)
+		if err != nil {
+			return nil, err
+		}
 		answerByItem, err = checkTrialAnswers(items, answerByItem, now)
 		if err != nil {
 			return nil, err
@@ -777,19 +833,22 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 	}
 
 	view := &ResultView{
-		Session:     *session,
-		Result:      *result,
-		Preliminary: result.Status == ResultPendingReview,
+		Session:      *session,
+		Result:       *result,
+		Preliminary:  result.Status == ResultPendingReview,
+		ReviewStatus: "final",
 	}
-	var review *trialReviewPlan
+	var reviewPlan *trialReviewPlan
 	if session.Kind == SessionKindMock {
 		plan, err := s.planTrialReview(ctx, userID, session, structure)
 		if err != nil {
 			return nil, err
 		}
 		view.Review = &plan.data
-		review = &plan
+		reviewPlan = &plan
 	}
+	hasExtended := false
+	now := s.clock.Now()
 	view.Items = make([]BreakdownItem, 0, len(payload.Items))
 	for _, entry := range payload.Items {
 		title := ""
@@ -797,21 +856,55 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 			title = topicTitles[*entry.TopicID]
 		}
 		needsReview := false
-		if review != nil {
-			_, needsReview = review.pending[entry.Position]
+		if reviewPlan != nil {
+			_, needsReview = reviewPlan.pending[entry.Position]
 		}
-		view.Items = append(view.Items, BreakdownItem{
-			Position:    entry.Position,
-			KimNumber:   kimNumbers[entry.KimNumberID],
-			TopicTitle:  title,
-			Correct:     entry.Correct,
-			Awarded:     entry.Awarded,
-			MaxPoints:   entry.MaxPoints,
-			Status:      entry.Status,
-			Reason:      entry.Reason,
-			RawAnswer:   entry.RawAnswer,
-			NeedsReview: needsReview,
-		})
+		item := BreakdownItem{
+			Position:        entry.Position,
+			AnswerID:        entry.AnswerID,
+			SessionItemID:   entry.SessionItemID,
+			KimNumber:       kimNumbers[entry.KimNumberID],
+			TopicTitle:      title,
+			Correct:         entry.Correct,
+			Awarded:         entry.Awarded,
+			MaxPoints:       entry.MaxPoints,
+			Status:          entry.Status,
+			Reason:          entry.Reason,
+			RawAnswer:       entry.RawAnswer,
+			NeedsReview:     needsReview,
+			Criteria:        entry.Criteria,
+			Comment:         entry.Comment,
+			Recommendations: entry.Recommendations,
+		}
+		if isExtendedAnswerStatus(entry.Status) {
+			hasExtended = true
+			view.Part2Awarded += entry.Awarded
+			if entry.Status == AnswerPending || entry.Status == AnswerInReview {
+				view.ReviewStatus = "pending"
+			}
+		}
+		if s.review != nil && entry.AnswerID != uuid.Nil && (entry.Status == AnswerAIChecked || entry.Status == AnswerReviewed) {
+			queueItems, err := s.review.ListByRef(ctx, entry.AnswerID)
+			if err != nil {
+				return nil, err
+			}
+			for _, queueItem := range queueItems {
+				if queueItem.Kind == review.KindAppeal && queueItem.Status != review.StatusDecided {
+					item.AppealPending = true
+				}
+			}
+			reviewedAt := entry.ReviewedAt
+			if reviewedAt == nil {
+				reviewedAt = entry.CheckedAt
+			}
+			if reviewedAt != nil && now.Sub(*reviewedAt) <= appealWindow && !item.AppealPending {
+				item.CanAppeal = true
+			}
+		}
+		view.Items = append(view.Items, item)
+	}
+	if hasExtended && view.ReviewStatus != "pending" {
+		view.ReviewStatus = "completed"
 	}
 	for _, entry := range payload.Topics {
 		view.Topics = append(view.Topics, TopicBreakdown{TopicID: entry.TopicID, Title: topicTitles[entry.TopicID], Correct: entry.Correct, Total: entry.Total})
@@ -1276,7 +1369,9 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 			switch answer.Status {
 			case AnswerPending:
 				reason = "ожидает проверки"
-			case AnswerChecked:
+			case AnswerInReview:
+				reason = "проверяется методистом"
+			case AnswerChecked, AnswerAIChecked, AnswerReviewed:
 				awarded = answer.AwardedPoints
 				reason = reasonLabel(correct)
 			default:
@@ -1286,18 +1381,28 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 		primary += awarded
 		maxScore += item.MaxPoints
 
-		payload.Items = append(payload.Items, breakdownEntry{
-			Position:    item.Position,
-			TaskID:      item.TaskID,
-			KimNumberID: snapshot.KimNumberID,
-			TopicID:     snapshot.TopicID,
-			Correct:     correct,
-			Awarded:     awarded,
-			MaxPoints:   item.MaxPoints,
-			Status:      status,
-			Reason:      reason,
-			RawAnswer:   raw,
-		})
+		entry := breakdownEntry{
+			Position:      item.Position,
+			TaskID:        item.TaskID,
+			SessionItemID: item.ID,
+			KimNumberID:   snapshot.KimNumberID,
+			TopicID:       snapshot.TopicID,
+			Correct:       correct,
+			Awarded:       awarded,
+			MaxPoints:     item.MaxPoints,
+			Status:        status,
+			Reason:        reason,
+			RawAnswer:     raw,
+		}
+		if answered {
+			entry.AnswerID = answer.ID
+			entry.Criteria = answer.Criteria
+			entry.Comment = answer.ReviewComment
+			entry.Recommendations = answer.Recommendations
+			entry.CheckedAt = answer.CheckedAt
+			entry.ReviewedAt = answer.ReviewedAt
+		}
+		payload.Items = append(payload.Items, entry)
 
 		kimTotal := kimTotals[snapshot.KimNumberID]
 		if kimTotal == nil {
@@ -1426,20 +1531,40 @@ func copyItem(item PlanItem, weekID uuid.UUID) (PlanItem, error) {
 	return copied, nil
 }
 
-func buildTaskSnapshot(task content.Task, kim content.KimNumber, attachments []content.TaskAttachment, options []content.TaskOption) TaskSnapshot {
+func buildTaskSnapshot(task content.Task, kim content.KimNumber, attachments []content.TaskAttachment, options []content.TaskOption, rubric *content.Rubric) TaskSnapshot {
+	criteria := rubricSnapshots(rubric)
+	kind := snapshotDifficultyKind(task.AnswerSpec)
+
 	return TaskSnapshot{
-		TaskID:        task.ID,
-		Version:       task.Version,
-		StatementMD:   task.StatementMD,
-		AnswerSpec:    task.AnswerSpec,
-		AnswerDisplay: task.AnswerDisplay,
-		Difficulty:    string(task.Difficulty),
-		KimNumberID:   task.KimNumberID,
-		TopicID:       task.TopicID,
-		MaxPoints:     float64(kim.MaxPrimaryScore),
-		Attachments:   attachmentSnapshots(attachments),
-		Options:       optionSnapshots(options),
+		TaskID:              task.ID,
+		Version:             task.Version,
+		StatementMD:         task.StatementMD,
+		AnswerSpec:          task.AnswerSpec,
+		AnswerDisplay:       task.AnswerDisplay,
+		Difficulty:          string(task.Difficulty),
+		KimNumberID:         task.KimNumberID,
+		TopicID:             task.TopicID,
+		MaxPoints:           float64(kim.MaxPrimaryScore),
+		ReferenceSolutionMD: task.ReferenceSolutionMD,
+		Rubric:              criteria,
+		AutoCheckable:       kind == string(content.AnswerTypeExtended) && strings.TrimSpace(task.ReferenceSolutionMD) != "" && len(criteria) > 0,
+		Attachments:         attachmentSnapshots(attachments),
+		Options:             optionSnapshots(options),
 	}
+}
+
+func rubricSnapshots(rubric *content.Rubric) []RubricCriterionSnapshot {
+	if rubric == nil {
+		return nil
+	}
+	result := make([]RubricCriterionSnapshot, 0, len(rubric.Criteria))
+	for _, criterion := range rubric.Criteria {
+		result = append(result, RubricCriterionSnapshot{
+			Code: criterion.Code, Description: criterion.Description, MaxPoints: float64(criterion.MaxPoints),
+		})
+	}
+
+	return result
 }
 
 func optionSnapshots(options []content.TaskOption) []OptionSnapshot {

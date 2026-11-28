@@ -55,17 +55,18 @@ func (s *Service) ImportTasks(ctx context.Context, items []ImportItem) (*ImportR
 
 func (s *Service) importOne(ctx context.Context, item ImportItem) (*Task, error) {
 	input := TaskInput{
-		ExamYearID:    item.ExamYearID,
-		KimNumberID:   item.KimNumberID,
-		TopicID:       item.TopicID,
-		Difficulty:    item.Difficulty,
-		StatementMD:   strings.TrimSpace(item.StatementMD),
-		AnswerSpec:    item.AnswerSpec,
-		AnswerDisplay: item.AnswerDisplay,
-		Source:        item.Source,
-		SourceRef:     item.SourceRef,
-		CreatedBy:     item.CreatedBy,
-		Options:       item.Options,
+		ExamYearID:          item.ExamYearID,
+		KimNumberID:         item.KimNumberID,
+		TopicID:             item.TopicID,
+		Difficulty:          item.Difficulty,
+		StatementMD:         strings.TrimSpace(item.StatementMD),
+		AnswerSpec:          item.AnswerSpec,
+		AnswerDisplay:       item.AnswerDisplay,
+		ReferenceSolutionMD: item.ReferenceSolutionMD,
+		Source:              item.Source,
+		SourceRef:           item.SourceRef,
+		CreatedBy:           item.CreatedBy,
+		Options:             item.Options,
 	}
 
 	hash := ContentHash(input.StatementMD)

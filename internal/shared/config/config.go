@@ -23,6 +23,30 @@ type Config struct {
 	SMTP      SMTPConfig
 	S3        S3Config
 	RateLimit RateLimitConfig
+	AI        AIConfig
+	Review    ReviewConfig
+}
+
+// AIConfig содержит настройки AI-провайдера и маршрутизации черновиков.
+type AIConfig struct {
+	Enabled               bool
+	BaseURL               string
+	APIKey                string
+	Model                 string
+	Timeout               time.Duration
+	MaxRetries            int
+	Temperature           float64
+	MaxTokens             int
+	DailyBudget           float64
+	ConfidenceAutoApprove float64
+	ConfidenceHuman       float64
+	AuditShare            float64
+	CostPer1KTokens       float64
+}
+
+// ReviewConfig содержит настройки очереди ручной проверки.
+type ReviewConfig struct {
+	SLAHours int
 }
 
 // AppConfig содержит общие настройки приложения.
@@ -169,6 +193,20 @@ type rawConfig struct {
 	S3Region                string `env:"S3_REGION"`
 	RateLimitLoginPerMin    string `env:"RATE_LIMIT_LOGIN_PER_MIN"`
 	RateLimitAPIPerMin      string `env:"RATE_LIMIT_API_PER_MIN"`
+	AIEnabled               string `env:"AI_ENABLED" env-default:"false"`
+	AIBaseURL               string `env:"AI_BASE_URL"`
+	AIAPIKey                string `env:"AI_API_KEY"`
+	AIModel                 string `env:"AI_MODEL"`
+	AITimeoutSeconds        string `env:"AI_TIMEOUT_SECONDS" env-default:"30"`
+	AIMaxRetries            string `env:"AI_MAX_RETRIES" env-default:"2"`
+	AITemperature           string `env:"AI_TEMPERATURE" env-default:"0"`
+	AIMaxTokens             string `env:"AI_MAX_TOKENS" env-default:"1000"`
+	AIDailyBudget           string `env:"AI_DAILY_BUDGET" env-default:"0"`
+	AIConfidenceAutoApprove string `env:"AI_CONFIDENCE_AUTO_APPROVE" env-default:"0.85"`
+	AIConfidenceHuman       string `env:"AI_CONFIDENCE_HUMAN" env-default:"0.6"`
+	AIAuditShare            string `env:"AI_AUDIT_SHARE" env-default:"0.1"`
+	AICostPer1KTokens       string `env:"AI_COST_PER_1K_TOKENS" env-default:"0"`
+	ReviewSLAHours          string `env:"REVIEW_SLA_HOURS" env-default:"48"`
 }
 
 type validationErrors []string
@@ -237,6 +275,32 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	rateLimitLogin := parseRequiredInt(&errs, "RATE_LIMIT_LOGIN_PER_MIN", raw.RateLimitLoginPerMin, 1, 100000)
 	rateLimitAPI := parseRequiredInt(&errs, "RATE_LIMIT_API_PER_MIN", raw.RateLimitAPIPerMin, 1, 100000)
 
+	aiEnabled := parseBool(&errs, "AI_ENABLED", raw.AIEnabled)
+	aiBaseURL := optionalString(raw.AIBaseURL, "")
+	aiAPIKey := optionalString(raw.AIAPIKey, "")
+	aiModel := optionalString(raw.AIModel, "")
+	if aiEnabled {
+		aiBaseURL = requireString(&errs, "AI_BASE_URL", raw.AIBaseURL)
+		aiAPIKey = requireString(&errs, "AI_API_KEY", raw.AIAPIKey)
+		aiModel = requireString(&errs, "AI_MODEL", raw.AIModel)
+		if aiBaseURL != "" {
+			validateURL(&errs, "AI_BASE_URL", aiBaseURL)
+		}
+	}
+	aiTimeout := parseInt(&errs, "AI_TIMEOUT_SECONDS", raw.AITimeoutSeconds, 1, 600)
+	aiMaxRetries := parseInt(&errs, "AI_MAX_RETRIES", raw.AIMaxRetries, 0, 5)
+	aiTemperature := parseFloat(&errs, "AI_TEMPERATURE", raw.AITemperature, 0, 2)
+	aiMaxTokens := parseInt(&errs, "AI_MAX_TOKENS", raw.AIMaxTokens, 1, 100000)
+	aiDailyBudget := parseFloat(&errs, "AI_DAILY_BUDGET", raw.AIDailyBudget, 0, 1e9)
+	aiConfidenceAuto := parseFloat(&errs, "AI_CONFIDENCE_AUTO_APPROVE", raw.AIConfidenceAutoApprove, 0, 1)
+	aiConfidenceHuman := parseFloat(&errs, "AI_CONFIDENCE_HUMAN", raw.AIConfidenceHuman, 0, 1)
+	if aiConfidenceHuman > aiConfidenceAuto {
+		errs.addf("переменная AI_CONFIDENCE_HUMAN не может быть больше AI_CONFIDENCE_AUTO_APPROVE")
+	}
+	aiAuditShare := parseFloat(&errs, "AI_AUDIT_SHARE", raw.AIAuditShare, 0, 1)
+	aiCostPer1K := parseFloat(&errs, "AI_COST_PER_1K_TOKENS", raw.AICostPer1KTokens, 0, 1e9)
+	reviewSLAHours := parseInt(&errs, "REVIEW_SLA_HOURS", raw.ReviewSLAHours, 1, 8760)
+
 	if err := errs.err(); err != nil {
 		return nil, fmt.Errorf("некорректная конфигурация: %w", err)
 	}
@@ -283,6 +347,24 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 			LoginPerMin: rateLimitLogin,
 			APIPerMin:   rateLimitAPI,
 		},
+		AI: AIConfig{
+			Enabled:               aiEnabled,
+			BaseURL:               aiBaseURL,
+			APIKey:                aiAPIKey,
+			Model:                 aiModel,
+			Timeout:               time.Duration(aiTimeout) * time.Second,
+			MaxRetries:            aiMaxRetries,
+			Temperature:           aiTemperature,
+			MaxTokens:             aiMaxTokens,
+			DailyBudget:           aiDailyBudget,
+			ConfidenceAutoApprove: aiConfidenceAuto,
+			ConfidenceHuman:       aiConfidenceHuman,
+			AuditShare:            aiAuditShare,
+			CostPer1KTokens:       aiCostPer1K,
+		},
+		Review: ReviewConfig{
+			SLAHours: reviewSLAHours,
+		},
 	}, nil
 }
 
@@ -326,6 +408,25 @@ func parseInt(errs *validationErrors, name, value string, min, max int) int {
 	}
 	if parsed < min || parsed > max {
 		errs.addf("переменная %s должна быть в диапазоне от %d до %d, получено %d", name, min, max, parsed)
+		return 0
+	}
+
+	return parsed
+}
+
+func parseFloat(errs *validationErrors, name, value string, min, max float64) float64 {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		errs.addf("переменная %s должна быть числом, получено %q", name, value)
+		return 0
+	}
+	if parsed < min || parsed > max {
+		errs.addf("переменная %s должна быть в диапазоне от %g до %g, получено %g", name, min, max, parsed)
 		return 0
 	}
 

@@ -20,8 +20,18 @@ import (
 type fakeContent struct {
 	ContentAdmin
 	created     []content.ExamInput
+	createdTask *content.TaskInput
 	theory      *content.Theory
 	fullMockErr error
+}
+
+func (f *fakeContent) CreateTask(_ context.Context, in content.TaskInput) (*content.Task, error) {
+	f.createdTask = &in
+	return &content.Task{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: in.ExamYearID, KimNumberID: in.KimNumberID,
+		StatementMD: in.StatementMD, AnswerSpec: in.AnswerSpec, AnswerDisplay: in.AnswerDisplay,
+		ReferenceSolutionMD: in.ReferenceSolutionMD, Status: content.StatusDraft, Version: 1,
+	}, nil
 }
 
 func (f *fakeContent) CreateExam(_ context.Context, in content.ExamInput) (*content.Exam, error) {

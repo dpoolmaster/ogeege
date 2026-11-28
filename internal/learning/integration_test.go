@@ -68,6 +68,7 @@ type fakeContentProvider struct {
 	tasks    []content.Task
 	variants []content.Variant
 	scales   []content.ScoreScale
+	rubrics  []content.Rubric
 	yearErr  error
 }
 
@@ -154,6 +155,16 @@ func (f *fakeContentProvider) ListTaskAttachments(context.Context, uuid.UUID) ([
 
 func (f *fakeContentProvider) ListTaskOptions(context.Context, uuid.UUID) ([]content.TaskOption, error) {
 	return nil, nil
+}
+
+func (f *fakeContentProvider) GetActiveRubric(_ context.Context, kimNumberID, examYearID uuid.UUID) (*content.Rubric, error) {
+	for i := range f.rubrics {
+		if f.rubrics[i].KimNumberID == kimNumberID && f.rubrics[i].ExamYearID == examYearID {
+			return &f.rubrics[i], nil
+		}
+	}
+
+	return nil, content.ErrNotFound
 }
 
 func TestServiceIntegration(t *testing.T) {

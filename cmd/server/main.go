@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"oge-ege/internal/admin"
+	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
 	"oge-ege/internal/help"
@@ -20,6 +21,7 @@ import (
 	"oge-ege/internal/notify"
 	"oge-ege/internal/profile"
 	"oge-ege/internal/publicsite"
+	"oge-ege/internal/review"
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/config"
 	"oge-ege/internal/shared/db"
@@ -35,6 +37,7 @@ import (
 const (
 	notifyInterval       = 10 * time.Second
 	sessionDeadlineCheck = time.Minute
+	reviewEscalation     = time.Minute
 )
 
 func main() {
@@ -86,6 +89,22 @@ func run() error {
 	contentRepo := content.NewPgRepository()
 	contentService := content.NewService(contentRepo, pool, txManager, clk, nil, logger)
 
+	var aiClient *ai.Client
+	if cfg.AI.Enabled {
+		aiClient = ai.NewClient(ai.ClientOptions{
+			BaseURL:     cfg.AI.BaseURL,
+			APIKey:      cfg.AI.APIKey,
+			Model:       cfg.AI.Model,
+			Temperature: cfg.AI.Temperature,
+			MaxTokens:   cfg.AI.MaxTokens,
+			Timeout:     cfg.AI.Timeout,
+			MaxRetries:  cfg.AI.MaxRetries,
+		})
+	}
+	aiService := ai.NewService(ai.NewPgRepository(), pool, txManager, clk, aiClient, cfg.AI, logger)
+	reviewService := review.NewService(review.NewPgRepository(), pool, txManager, clk, cfg.Review.SLAHours, logger)
+	reviewWorker := review.NewWorker(reviewService, reviewEscalation, logger)
+
 	profileRepo := profile.NewPgRepository()
 	profileService := profile.NewService(profileRepo, pool, txManager, clk, authService, logger, contentService)
 
@@ -110,7 +129,12 @@ func run() error {
 	csrf := httpserver.NewCSRF(cfg.App.SessionSecret, cfg.App.Env == "production", auth.SessionTokenFromRequest)
 	authHandler := auth.NewHandler(authService, csrf, profileService, logger, cfg.App.BrandName)
 	profileHandler := profile.NewHandler(profileService, logger)
-	learningService := learning.NewService(learning.NewPgRepository(), pool, txManager, clk, profileService, contentService, nil, logger)
+	learningService := learning.NewServiceWithProviders(
+		learning.NewPgRepository(), pool, txManager, clk, profileService, contentService,
+		aiService, reviewService, nil, logger,
+	)
+	learningService.ConfigureAI(cfg.AI.ConfidenceAutoApprove, cfg.AI.ConfidenceHuman, cfg.AI.AuditShare)
+	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 
@@ -155,6 +179,7 @@ func run() error {
 	defer stopWorker()
 	go notifyWorker.Run(workerCtx)
 	go sessionWorker.Run(workerCtx)
+	go reviewWorker.Run(workerCtx)
 
 	serverErr := make(chan error, 1)
 	go func() {

@@ -80,7 +80,16 @@ const (
 	AnswerSubmitted AnswerStatus = "submitted"
 	AnswerChecked   AnswerStatus = "checked"
 	AnswerPending   AnswerStatus = "pending"
+	AnswerInReview  AnswerStatus = "in_review"
+	AnswerAIChecked AnswerStatus = "ai_checked"
+	AnswerReviewed  AnswerStatus = "reviewed"
 )
+
+// CriterionAward — балл по критерию рубрики в ответе ученика.
+type CriterionAward struct {
+	Code   string  `json:"code"`
+	Points float64 `json:"points"`
+}
 
 // ResultStatus — состояние результата сессии.
 type ResultStatus string
@@ -164,7 +173,18 @@ type Answer struct {
 	AwardedPoints    float64
 	CheckKind        string
 	CheckedAt        *time.Time
+	Criteria         []CriterionAward
+	ReviewComment    string
+	Recommendations  string
+	ReviewedAt       *time.Time
 	CreatedAt        time.Time
+}
+
+// PendingExtendedAnswer объединяет ответ, элемент сессии и сессию для проверки части 2.
+type PendingExtendedAnswer struct {
+	Answer  Answer
+	Item    SessionItem
+	Session Session
 }
 
 // TopicMastery — освоение темы.
@@ -225,17 +245,27 @@ type ScaleSnapshot struct {
 
 // TaskSnapshot — неизменяемый снимок задания на момент старта сессии.
 type TaskSnapshot struct {
-	TaskID        uuid.UUID            `json:"task_id"`
-	Version       int                  `json:"version"`
-	StatementMD   string               `json:"statement_md"`
-	AnswerSpec    json.RawMessage      `json:"answer_spec"`
-	AnswerDisplay string               `json:"answer_display"`
-	Difficulty    string               `json:"difficulty"`
-	KimNumberID   uuid.UUID            `json:"kim_number_id"`
-	TopicID       *uuid.UUID           `json:"topic_id,omitempty"`
-	MaxPoints     float64              `json:"max_points"`
-	Attachments   []AttachmentSnapshot `json:"attachments"`
-	Options       []OptionSnapshot     `json:"options,omitempty"`
+	TaskID              uuid.UUID                 `json:"task_id"`
+	Version             int                       `json:"version"`
+	StatementMD         string                    `json:"statement_md"`
+	AnswerSpec          json.RawMessage           `json:"answer_spec"`
+	AnswerDisplay       string                    `json:"answer_display"`
+	Difficulty          string                    `json:"difficulty"`
+	KimNumberID         uuid.UUID                 `json:"kim_number_id"`
+	TopicID             *uuid.UUID                `json:"topic_id,omitempty"`
+	MaxPoints           float64                   `json:"max_points"`
+	ReferenceSolutionMD string                    `json:"reference_solution_md,omitempty"`
+	Rubric              []RubricCriterionSnapshot `json:"rubric,omitempty"`
+	AutoCheckable       bool                      `json:"auto_checkable"`
+	Attachments         []AttachmentSnapshot      `json:"attachments"`
+	Options             []OptionSnapshot          `json:"options,omitempty"`
+}
+
+// RubricCriterionSnapshot — критерий рубрики в снимке задания.
+type RubricCriterionSnapshot struct {
+	Code        string  `json:"code"`
+	Description string  `json:"description"`
+	MaxPoints   float64 `json:"max_points"`
 }
 
 // OptionSnapshot — вариант ответа в снимке задания.
@@ -275,6 +305,10 @@ var (
 	ErrTrialUnavailable     = errors.New("пробник недоступен")
 	ErrTrialExpired         = errors.New("время пробника истекло")
 	ErrScaleUnavailable     = errors.New("шкала перевода недоступна")
+	ErrAppealWindowClosed   = errors.New("срок апелляции истёк")
+	ErrAppealExists         = errors.New("активная апелляция уже подана")
+	ErrAnswerNotReviewed    = errors.New("ответ ещё не проверен")
+	ErrInvalidCriteria      = errors.New("некорректная разбивка по критериям")
 )
 
 // ValidationError описывает ошибку проверки поля.

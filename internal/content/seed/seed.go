@@ -207,6 +207,7 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 	for _, kim := range kimNumbers {
 		statement := fmt.Sprintf("Демонстрационное задание трека %s №%d. Вычислите $%d + %d$.", code, kim.Number, kim.Number, kim.Number)
 		hash := content.ContentHash(statement)
+		reference := referenceSolution(kim)
 
 		task, err := service.GetTaskByHash(ctx, hash)
 		if errors.Is(err, content.ErrNotFound) {
@@ -214,7 +215,8 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 				ExamYearID: examYearID, KimNumberID: kim.ID, TopicID: &topicID,
 				Difficulty: content.DifficultyEasy, StatementMD: statement,
 				AnswerSpec: answerSpec(kim.AnswerType), AnswerDisplay: "1",
-				Source: "seed", SourceRef: "https://fipi.ru",
+				ReferenceSolutionMD: reference,
+				Source:              "seed", SourceRef: "https://fipi.ru",
 			})
 			if err != nil {
 				if errors.Is(err, content.ErrConflict) {
@@ -230,6 +232,12 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 			task, err = service.PublishTask(ctx, task.ID)
 			if err != nil {
 				return nil, fmt.Errorf("опубликовать задание №%d: %w", kim.Number, err)
+			}
+		}
+		if reference != "" && task.ReferenceSolutionMD == "" {
+			task, err = service.UpdateTask(ctx, task.ID, taskInput(*task, reference))
+			if err != nil {
+				return nil, fmt.Errorf("добавить эталон заданию №%d: %w", kim.Number, err)
 			}
 		}
 		published = append(published, *task)
@@ -284,6 +292,30 @@ func ensureChoiceTask(ctx context.Context, service *content.Service, examYearID 
 	}
 
 	return task, nil
+}
+
+func referenceSolution(kim content.KimNumber) string {
+	if kim.AnswerType != content.AnswerTypeExtended {
+		return ""
+	}
+
+	return fmt.Sprintf("## Эталонное решение\n\nСумма чисел: $%d + %d = %d$.\n", kim.Number, kim.Number, kim.Number*2)
+}
+
+func taskInput(task content.Task, reference string) content.TaskInput {
+	options := make([]content.TaskOptionInput, 0, len(task.Options))
+	for _, option := range task.Options {
+		options = append(options, content.TaskOptionInput{
+			ID: option.ID, Position: option.Position, ContentMD: option.ContentMD, IsCorrect: option.IsCorrect,
+		})
+	}
+
+	return content.TaskInput{
+		ExamYearID: task.ExamYearID, KimNumberID: task.KimNumberID, TopicID: task.TopicID,
+		Difficulty: task.Difficulty, StatementMD: task.StatementMD, AnswerSpec: task.AnswerSpec,
+		AnswerDisplay: task.AnswerDisplay, ReferenceSolutionMD: reference, Source: task.Source,
+		SourceRef: task.SourceRef, CreatedBy: task.CreatedBy, Options: options,
+	}
 }
 
 func answerSpec(answerType content.AnswerType) json.RawMessage {

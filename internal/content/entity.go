@@ -181,24 +181,25 @@ type Theory struct {
 
 // Task — активная версия задания.
 type Task struct {
-	ID            uuid.UUID
-	ExamYearID    uuid.UUID
-	KimNumberID   uuid.UUID
-	TopicID       *uuid.UUID
-	Difficulty    Difficulty
-	StatementMD   string
-	AnswerSpec    json.RawMessage
-	AnswerDisplay string
-	Source        string
-	SourceRef     string
-	Status        Status
-	IsPublic      bool
-	ContentHash   []byte
-	Version       int
-	CreatedBy     *uuid.UUID
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Options       []TaskOption
+	ID                  uuid.UUID
+	ExamYearID          uuid.UUID
+	KimNumberID         uuid.UUID
+	TopicID             *uuid.UUID
+	Difficulty          Difficulty
+	StatementMD         string
+	AnswerSpec          json.RawMessage
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+	Source              string
+	SourceRef           string
+	Status              Status
+	IsPublic            bool
+	ContentHash         []byte
+	Version             int
+	CreatedBy           *uuid.UUID
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	Options             []TaskOption
 }
 
 // TaskOption — вариант ответа задания.
@@ -212,19 +213,20 @@ type TaskOption struct {
 
 // TaskVersion — сохранённая версия задания.
 type TaskVersion struct {
-	ID            uuid.UUID
-	TaskID        uuid.UUID
-	Version       int
-	StatementMD   string
-	AnswerSpec    json.RawMessage
-	AnswerDisplay string
-	Difficulty    Difficulty
-	KimNumberID   uuid.UUID
-	TopicID       *uuid.UUID
-	Source        string
-	SourceRef     string
-	CreatedBy     *uuid.UUID
-	CreatedAt     time.Time
+	ID                  uuid.UUID
+	TaskID              uuid.UUID
+	Version             int
+	StatementMD         string
+	AnswerSpec          json.RawMessage
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+	Difficulty          Difficulty
+	KimNumberID         uuid.UUID
+	TopicID             *uuid.UUID
+	Source              string
+	SourceRef           string
+	CreatedBy           *uuid.UUID
+	CreatedAt           time.Time
 }
 
 // TaskAttachment — изображение задания.
@@ -342,17 +344,18 @@ type TheoryInput struct {
 
 // TaskInput содержит данные задания.
 type TaskInput struct {
-	ExamYearID    uuid.UUID
-	KimNumberID   uuid.UUID
-	TopicID       *uuid.UUID
-	Difficulty    Difficulty
-	StatementMD   string
-	AnswerSpec    json.RawMessage
-	AnswerDisplay string
-	Source        string
-	SourceRef     string
-	CreatedBy     *uuid.UUID
-	Options       []TaskOptionInput
+	ExamYearID          uuid.UUID
+	KimNumberID         uuid.UUID
+	TopicID             *uuid.UUID
+	Difficulty          Difficulty
+	StatementMD         string
+	AnswerSpec          json.RawMessage
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+	Source              string
+	SourceRef           string
+	CreatedBy           *uuid.UUID
+	Options             []TaskOptionInput
 }
 
 // TaskOptionInput содержит данные варианта ответа.
@@ -432,17 +435,18 @@ type ScoreScaleInput struct {
 
 // ImportItem — элемент импорта задания.
 type ImportItem struct {
-	ExamYearID    uuid.UUID
-	KimNumberID   uuid.UUID
-	TopicID       *uuid.UUID
-	Difficulty    Difficulty
-	StatementMD   string
-	AnswerSpec    json.RawMessage
-	AnswerDisplay string
-	Source        string
-	SourceRef     string
-	CreatedBy     *uuid.UUID
-	Options       []TaskOptionInput
+	ExamYearID          uuid.UUID
+	KimNumberID         uuid.UUID
+	TopicID             *uuid.UUID
+	Difficulty          Difficulty
+	StatementMD         string
+	AnswerSpec          json.RawMessage
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+	Source              string
+	SourceRef           string
+	CreatedBy           *uuid.UUID
+	Options             []TaskOptionInput
 }
 
 // ImportCreated описывает созданное задание.

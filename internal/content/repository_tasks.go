@@ -21,6 +21,7 @@ const taskColumns = `
     statement_md,
     answer_spec,
     COALESCE(answer_display, ''),
+    COALESCE(reference_solution_md, ''),
     source,
     COALESCE(source_ref, ''),
     status,
@@ -35,12 +36,12 @@ const taskColumns = `
 const createTaskQuery = `
 INSERT INTO content.tasks (
     id, exam_year_id, kim_number_id, topic_id, difficulty, statement_md, answer_spec,
-    answer_display, source, source_ref, status, is_public, content_hash, version, created_by,
-    created_at, updated_at
+    answer_display, reference_solution_md, source, source_ref, status, is_public, content_hash,
+    version, created_by, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7::jsonb,
-    NULLIF($8, ''), $9, NULLIF($10, ''), $11, $12, $13, $14, $15,
-    $16, $16
+    NULLIF($8, ''), NULLIF($9, ''), $10, NULLIF($11, ''), $12, $13, $14,
+    $15, $16, $17, $17
 )
 `
 
@@ -52,13 +53,14 @@ SET kim_number_id = $2,
     statement_md = $5,
     answer_spec = $6::jsonb,
     answer_display = NULLIF($7, ''),
-    source = $8,
-    source_ref = NULLIF($9, ''),
-    status = $10,
-    is_public = $11,
-    content_hash = $12,
-    version = $13,
-    updated_at = $14
+    reference_solution_md = NULLIF($8, ''),
+    source = $9,
+    source_ref = NULLIF($10, ''),
+    status = $11,
+    is_public = $12,
+    content_hash = $13,
+    version = $14,
+    updated_at = $15
 WHERE id = $1
 `
 
@@ -122,9 +124,9 @@ const deleteTaskQuery = `DELETE FROM content.tasks WHERE id = $1`
 
 const createTaskVersionQuery = `
 INSERT INTO content.task_versions (
-    id, task_id, version, statement_md, answer_spec, answer_display, difficulty,
-    kim_number_id, topic_id, source, source_ref, created_by, created_at
-) VALUES ($1, $2, $3, $4, $5::jsonb, NULLIF($6, ''), $7, $8, $9, $10, NULLIF($11, ''), $12, $13)
+    id, task_id, version, statement_md, answer_spec, answer_display, reference_solution_md,
+    difficulty, kim_number_id, topic_id, source, source_ref, created_by, created_at
+) VALUES ($1, $2, $3, $4, $5::jsonb, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, NULLIF($12, ''), $13, $14)
 `
 
 const taskVersionColumns = `
@@ -134,6 +136,7 @@ const taskVersionColumns = `
     statement_md,
     answer_spec,
     COALESCE(answer_display, ''),
+    COALESCE(reference_solution_md, ''),
     difficulty,
     kim_number_id,
     topic_id,
@@ -191,8 +194,9 @@ VALUES ($1, $2, $3, $4, $5)
 func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, createTaskQuery,
 		task.ID, task.ExamYearID, task.KimNumberID, task.TopicID, string(task.Difficulty),
-		task.StatementMD, []byte(task.AnswerSpec), task.AnswerDisplay, task.Source, task.SourceRef,
-		string(task.Status), task.IsPublic, task.ContentHash, task.Version, task.CreatedBy, task.CreatedAt,
+		task.StatementMD, []byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD,
+		task.Source, task.SourceRef, string(task.Status), task.IsPublic, task.ContentHash, task.Version,
+		task.CreatedBy, task.CreatedAt,
 	); err != nil {
 		return wrapWriteError("создать задание", err)
 	}
@@ -204,8 +208,8 @@ func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task)
 func (r *PgRepository) UpdateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, updateTaskQuery,
 		task.ID, task.KimNumberID, task.TopicID, string(task.Difficulty), task.StatementMD,
-		[]byte(task.AnswerSpec), task.AnswerDisplay, task.Source, task.SourceRef, string(task.Status),
-		task.IsPublic, task.ContentHash, task.Version, task.UpdatedAt,
+		[]byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD, task.Source,
+		task.SourceRef, string(task.Status), task.IsPublic, task.ContentHash, task.Version, task.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить задание", err)
 	}
@@ -274,8 +278,8 @@ func (r *PgRepository) DeleteTask(ctx context.Context, q db.Querier, id uuid.UUI
 func (r *PgRepository) CreateTaskVersion(ctx context.Context, q db.Querier, version *TaskVersion) error {
 	if _, err := q.Exec(ctx, createTaskVersionQuery,
 		version.ID, version.TaskID, version.Version, version.StatementMD, []byte(version.AnswerSpec),
-		version.AnswerDisplay, string(version.Difficulty), version.KimNumberID, version.TopicID,
-		version.Source, version.SourceRef, version.CreatedBy, version.CreatedAt,
+		version.AnswerDisplay, version.ReferenceSolutionMD, string(version.Difficulty), version.KimNumberID,
+		version.TopicID, version.Source, version.SourceRef, version.CreatedBy, version.CreatedAt,
 	); err != nil {
 		return wrapWriteError("сохранить версию задания", err)
 	}
@@ -426,6 +430,7 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.StatementMD,
 		&answerSpec,
 		&task.AnswerDisplay,
+		&task.ReferenceSolutionMD,
 		&task.Source,
 		&task.SourceRef,
 		&task.Status,
@@ -459,6 +464,7 @@ func scanTaskVersion(row rowScanner) (*TaskVersion, error) {
 		&version.StatementMD,
 		&answerSpec,
 		&version.AnswerDisplay,
+		&version.ReferenceSolutionMD,
 		&version.Difficulty,
 		&version.KimNumberID,
 		&version.TopicID,

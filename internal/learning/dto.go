@@ -160,27 +160,38 @@ type KimBreakdown struct {
 
 // ResultView описывает экран результата сессии.
 type ResultView struct {
-	Session     Session
-	Result      SessionResult
-	Items       []BreakdownItem
-	Topics      []TopicBreakdown
-	Kims        []KimBreakdown
-	Preliminary bool
-	Review      *TrialReviewData
+	Session       Session
+	Result        SessionResult
+	Items         []BreakdownItem
+	Topics        []TopicBreakdown
+	Kims          []KimBreakdown
+	Preliminary   bool
+	Review        *TrialReviewData
+	ReviewStatus  string
+	Part2Awarded  float64
+	AppealMessage string
+	AppealError   string
 }
 
 // BreakdownItem — строка разбивки результата.
 type BreakdownItem struct {
-	Position    int
-	KimNumber   int
-	TopicTitle  string
-	Correct     bool
-	Awarded     float64
-	MaxPoints   float64
-	Status      AnswerStatus
-	Reason      string
-	RawAnswer   string
-	NeedsReview bool
+	Position        int
+	AnswerID        uuid.UUID
+	SessionItemID   uuid.UUID
+	KimNumber       int
+	TopicTitle      string
+	Correct         bool
+	Awarded         float64
+	MaxPoints       float64
+	Status          AnswerStatus
+	Reason          string
+	RawAnswer       string
+	NeedsReview     bool
+	Criteria        []CriterionAward
+	Comment         string
+	Recommendations string
+	CanAppeal       bool
+	AppealPending   bool
 }
 
 // GapMapView описывает карту пробелов.
@@ -224,16 +235,23 @@ type breakdownPayload struct {
 }
 
 type breakdownEntry struct {
-	Position    int          `json:"position"`
-	TaskID      uuid.UUID    `json:"task_id"`
-	KimNumberID uuid.UUID    `json:"kim_number_id"`
-	TopicID     *uuid.UUID   `json:"topic_id,omitempty"`
-	Correct     bool         `json:"correct"`
-	Awarded     float64      `json:"awarded"`
-	MaxPoints   float64      `json:"max_points"`
-	Status      AnswerStatus `json:"status"`
-	Reason      string       `json:"reason"`
-	RawAnswer   string       `json:"raw_answer"`
+	Position        int              `json:"position"`
+	TaskID          uuid.UUID        `json:"task_id"`
+	AnswerID        uuid.UUID        `json:"answer_id,omitempty"`
+	SessionItemID   uuid.UUID        `json:"session_item_id,omitempty"`
+	KimNumberID     uuid.UUID        `json:"kim_number_id"`
+	TopicID         *uuid.UUID       `json:"topic_id,omitempty"`
+	Correct         bool             `json:"correct"`
+	Awarded         float64          `json:"awarded"`
+	MaxPoints       float64          `json:"max_points"`
+	Status          AnswerStatus     `json:"status"`
+	Reason          string           `json:"reason"`
+	RawAnswer       string           `json:"raw_answer"`
+	Criteria        []CriterionAward `json:"criteria,omitempty"`
+	Comment         string           `json:"comment,omitempty"`
+	Recommendations string           `json:"recommendations,omitempty"`
+	CheckedAt       *time.Time       `json:"checked_at,omitempty"`
+	ReviewedAt      *time.Time       `json:"reviewed_at,omitempty"`
 }
 
 type topicEntry struct {
@@ -314,5 +332,7 @@ type ResultResponse struct {
 	Grade        *int            `json:"grade,omitempty"`
 	Status       string          `json:"status"`
 	Preliminary  bool            `json:"preliminary"`
+	ReviewStatus string          `json:"review_status"`
+	Part2Awarded float64         `json:"part2_awarded"`
 	Breakdown    json.RawMessage `json:"breakdown"`
 }

@@ -164,7 +164,14 @@ func (s *Service) StartTrial(ctx context.Context, userID uuid.UUID, examCode str
 		if err != nil {
 			return nil, err
 		}
-		snapshot := buildTaskSnapshot(*task, kim, attachments, options)
+		var rubric *content.Rubric
+		if kim.AnswerType == content.AnswerTypeExtended {
+			rubric, err = s.content.GetActiveRubric(ctx, task.KimNumberID, year.ID)
+			if err != nil && !errors.Is(err, content.ErrNotFound) {
+				return nil, err
+			}
+		}
+		snapshot := buildTaskSnapshot(*task, kim, attachments, options, rubric)
 		snapshot.MaxPoints = float64(position.Points)
 		raw, err := json.Marshal(snapshot)
 		if err != nil {
@@ -454,6 +461,37 @@ func hasExtendedItems(items []SessionItem) bool {
 	}
 
 	return false
+}
+
+func ensureExtendedAnswers(items []SessionItem, answers map[uuid.UUID]Answer, now time.Time) (map[uuid.UUID]Answer, error) {
+	for _, item := range items {
+		if _, ok := answers[item.ID]; ok {
+			continue
+		}
+		var snapshot TaskSnapshot
+		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
+			continue
+		}
+		if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
+			continue
+		}
+		id, err := newID()
+		if err != nil {
+			return nil, err
+		}
+		answers[item.ID] = Answer{
+			ID:               id,
+			SessionItemID:    item.ID,
+			RawAnswer:        "",
+			NormalizedAnswer: "",
+			Status:           AnswerPending,
+			AwardedPoints:    0,
+			CheckKind:        string(content.AnswerTypeExtended),
+			CreatedAt:        now,
+		}
+	}
+
+	return answers, nil
 }
 
 func checkTrialAnswers(items []SessionItem, answers map[uuid.UUID]Answer, now time.Time) (map[uuid.UUID]Answer, error) {

@@ -44,4 +44,13 @@ func (w *Worker) process(ctx context.Context) {
 	if completed > 0 {
 		w.logger.Info("завершены пробники по дедлайну", "count", completed)
 	}
+
+	processed, err := w.service.ProcessPendingExtended(ctx)
+	if err != nil {
+		w.logger.Error("ошибка проверки части 2", "error", err)
+		return
+	}
+	if processed > 0 {
+		w.logger.Info("обработаны ответы части 2", "count", processed)
+	}
 }

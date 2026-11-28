@@ -6,8 +6,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/review"
 )
 
 type examRequest struct {
@@ -54,16 +56,17 @@ type theoryRequest struct {
 }
 
 type taskRequest struct {
-	ExamYearID    string              `json:"exam_year_id" form:"exam_year_id"`
-	KimNumberID   string              `json:"kim_number_id" form:"kim_number_id"`
-	TopicID       *string             `json:"topic_id" form:"topic_id"`
-	Difficulty    string              `json:"difficulty" form:"difficulty"`
-	StatementMD   string              `json:"statement_md" form:"statement_md"`
-	AnswerSpec    json.RawMessage     `json:"answer_spec"`
-	AnswerDisplay string              `json:"answer_display" form:"answer_display"`
-	Source        string              `json:"source" form:"source"`
-	SourceRef     string              `json:"source_ref" form:"source_ref"`
-	Options       []taskOptionRequest `json:"options"`
+	ExamYearID          string              `json:"exam_year_id" form:"exam_year_id"`
+	KimNumberID         string              `json:"kim_number_id" form:"kim_number_id"`
+	TopicID             *string             `json:"topic_id" form:"topic_id"`
+	Difficulty          string              `json:"difficulty" form:"difficulty"`
+	StatementMD         string              `json:"statement_md" form:"statement_md"`
+	AnswerSpec          json.RawMessage     `json:"answer_spec"`
+	AnswerDisplay       string              `json:"answer_display" form:"answer_display"`
+	ReferenceSolutionMD string              `json:"reference_solution_md" form:"reference_solution_md"`
+	Source              string              `json:"source" form:"source"`
+	SourceRef           string              `json:"source_ref" form:"source_ref"`
+	Options             []taskOptionRequest `json:"options"`
 }
 
 type taskOptionRequest struct {
@@ -74,16 +77,17 @@ type taskOptionRequest struct {
 }
 
 type importItemRequest struct {
-	ExamYearID    string              `json:"exam_year_id"`
-	KimNumberID   string              `json:"kim_number_id"`
-	TopicID       *string             `json:"topic_id"`
-	Difficulty    string              `json:"difficulty"`
-	StatementMD   string              `json:"statement_md"`
-	AnswerSpec    json.RawMessage     `json:"answer_spec"`
-	AnswerDisplay string              `json:"answer_display"`
-	Source        string              `json:"source"`
-	SourceRef     string              `json:"source_ref"`
-	Options       []taskOptionRequest `json:"options"`
+	ExamYearID          string              `json:"exam_year_id"`
+	KimNumberID         string              `json:"kim_number_id"`
+	TopicID             *string             `json:"topic_id"`
+	Difficulty          string              `json:"difficulty"`
+	StatementMD         string              `json:"statement_md"`
+	AnswerSpec          json.RawMessage     `json:"answer_spec"`
+	AnswerDisplay       string              `json:"answer_display"`
+	ReferenceSolutionMD string              `json:"reference_solution_md"`
+	Source              string              `json:"source"`
+	SourceRef           string              `json:"source_ref"`
+	Options             []taskOptionRequest `json:"options"`
 }
 
 type importRequest struct {
@@ -209,22 +213,23 @@ type theoryResponse struct {
 }
 
 type taskResponse struct {
-	ID            uuid.UUID            `json:"id"`
-	ExamYearID    uuid.UUID            `json:"exam_year_id"`
-	KimNumberID   uuid.UUID            `json:"kim_number_id"`
-	TopicID       *uuid.UUID           `json:"topic_id"`
-	Difficulty    string               `json:"difficulty"`
-	StatementMD   string               `json:"statement_md"`
-	AnswerSpec    json.RawMessage      `json:"answer_spec"`
-	AnswerDisplay string               `json:"answer_display"`
-	Source        string               `json:"source"`
-	SourceRef     string               `json:"source_ref"`
-	Status        string               `json:"status"`
-	IsPublic      bool                 `json:"is_public"`
-	Version       int                  `json:"version"`
-	CreatedAt     time.Time            `json:"created_at"`
-	UpdatedAt     time.Time            `json:"updated_at"`
-	Options       []taskOptionResponse `json:"options"`
+	ID                  uuid.UUID            `json:"id"`
+	ExamYearID          uuid.UUID            `json:"exam_year_id"`
+	KimNumberID         uuid.UUID            `json:"kim_number_id"`
+	TopicID             *uuid.UUID           `json:"topic_id"`
+	Difficulty          string               `json:"difficulty"`
+	StatementMD         string               `json:"statement_md"`
+	AnswerSpec          json.RawMessage      `json:"answer_spec"`
+	AnswerDisplay       string               `json:"answer_display"`
+	ReferenceSolutionMD string               `json:"reference_solution_md"`
+	Source              string               `json:"source"`
+	SourceRef           string               `json:"source_ref"`
+	Status              string               `json:"status"`
+	IsPublic            bool                 `json:"is_public"`
+	Version             int                  `json:"version"`
+	CreatedAt           time.Time            `json:"created_at"`
+	UpdatedAt           time.Time            `json:"updated_at"`
+	Options             []taskOptionResponse `json:"options"`
 }
 
 type taskOptionResponse struct {
@@ -235,18 +240,19 @@ type taskOptionResponse struct {
 }
 
 type taskVersionResponse struct {
-	ID            uuid.UUID       `json:"id"`
-	TaskID        uuid.UUID       `json:"task_id"`
-	Version       int             `json:"version"`
-	StatementMD   string          `json:"statement_md"`
-	AnswerSpec    json.RawMessage `json:"answer_spec"`
-	AnswerDisplay string          `json:"answer_display"`
-	Difficulty    string          `json:"difficulty"`
-	KimNumberID   uuid.UUID       `json:"kim_number_id"`
-	TopicID       *uuid.UUID      `json:"topic_id"`
-	Source        string          `json:"source"`
-	SourceRef     string          `json:"source_ref"`
-	CreatedAt     time.Time       `json:"created_at"`
+	ID                  uuid.UUID       `json:"id"`
+	TaskID              uuid.UUID       `json:"task_id"`
+	Version             int             `json:"version"`
+	StatementMD         string          `json:"statement_md"`
+	AnswerSpec          json.RawMessage `json:"answer_spec"`
+	AnswerDisplay       string          `json:"answer_display"`
+	ReferenceSolutionMD string          `json:"reference_solution_md"`
+	Difficulty          string          `json:"difficulty"`
+	KimNumberID         uuid.UUID       `json:"kim_number_id"`
+	TopicID             *uuid.UUID      `json:"topic_id"`
+	Source              string          `json:"source"`
+	SourceRef           string          `json:"source_ref"`
+	CreatedAt           time.Time       `json:"created_at"`
 }
 
 type taskAttachmentResponse struct {
@@ -433,7 +439,8 @@ func toTaskResponse(task *content.Task) taskResponse {
 	response := taskResponse{
 		ID: task.ID, ExamYearID: task.ExamYearID, KimNumberID: task.KimNumberID, TopicID: task.TopicID,
 		Difficulty: string(task.Difficulty), StatementMD: task.StatementMD, AnswerSpec: task.AnswerSpec,
-		AnswerDisplay: task.AnswerDisplay, Source: task.Source, SourceRef: task.SourceRef,
+		AnswerDisplay: task.AnswerDisplay, ReferenceSolutionMD: task.ReferenceSolutionMD,
+		Source: task.Source, SourceRef: task.SourceRef,
 		Status: string(task.Status), IsPublic: task.IsPublic, Version: task.Version,
 		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
 		Options: make([]taskOptionResponse, 0, len(task.Options)),
@@ -461,7 +468,8 @@ func toTaskVersionResponses(versions []content.TaskVersion) []taskVersionRespons
 	for _, version := range versions {
 		response = append(response, taskVersionResponse{
 			ID: version.ID, TaskID: version.TaskID, Version: version.Version, StatementMD: version.StatementMD,
-			AnswerSpec: version.AnswerSpec, AnswerDisplay: version.AnswerDisplay, Difficulty: string(version.Difficulty),
+			AnswerSpec: version.AnswerSpec, AnswerDisplay: version.AnswerDisplay,
+			ReferenceSolutionMD: version.ReferenceSolutionMD, Difficulty: string(version.Difficulty),
 			KimNumberID: version.KimNumberID, TopicID: version.TopicID, Source: version.Source,
 			SourceRef: version.SourceRef, CreatedAt: version.CreatedAt,
 		})
@@ -575,6 +583,135 @@ func toAuditResponses(entries []AuditEntry) []auditResponse {
 	response := make([]auditResponse, 0, len(entries))
 	for _, entry := range entries {
 		response = append(response, auditResponse(entry))
+	}
+
+	return response
+}
+
+type promptRequest struct {
+	Code           string          `json:"code" form:"code"`
+	Subject        string          `json:"subject" form:"subject"`
+	AnswerKind     string          `json:"answer_kind" form:"answer_kind"`
+	SystemPrompt   string          `json:"system_prompt" form:"system_prompt"`
+	UserPrompt     string          `json:"user_prompt" form:"user_prompt"`
+	ResponseSchema json.RawMessage `json:"response_schema" form:"response_schema"`
+}
+
+type promptCriterionRequest struct {
+	Code        string  `json:"code"`
+	Description string  `json:"description"`
+	MaxPoints   float64 `json:"max_points"`
+}
+
+type promptTestRequest struct {
+	StatementMD         string                   `json:"statement_md" form:"statement_md"`
+	ReferenceSolutionMD string                   `json:"reference_solution_md" form:"reference_solution_md"`
+	Answer              string                   `json:"answer" form:"answer"`
+	MaxPoints           float64                  `json:"max_points" form:"max_points"`
+	Criteria            []promptCriterionRequest `json:"criteria"`
+}
+
+type reviewCriterionRequest struct {
+	Code   string  `json:"code"`
+	Points float64 `json:"points"`
+}
+
+type reviewDecideRequest struct {
+	AwardedPoints float64                  `json:"awarded_points" form:"awarded_points"`
+	Comment       string                   `json:"comment" form:"comment"`
+	Criteria      []reviewCriterionRequest `json:"criteria"`
+}
+
+type promptResponse struct {
+	ID             uuid.UUID       `json:"id"`
+	Code           string          `json:"code"`
+	Subject        string          `json:"subject"`
+	AnswerKind     string          `json:"answer_kind"`
+	Version        int             `json:"version"`
+	SystemPrompt   string          `json:"system_prompt"`
+	UserPrompt     string          `json:"user_prompt"`
+	ResponseSchema json.RawMessage `json:"response_schema"`
+	Status         string          `json:"status"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+type promptTestResponse struct {
+	Verdict         string          `json:"verdict"`
+	AwardedPoints   float64         `json:"awarded_points"`
+	MaxPoints       float64         `json:"max_points"`
+	Confidence      float64         `json:"confidence"`
+	NeedsHuman      bool            `json:"needs_human"`
+	Criteria        json.RawMessage `json:"criteria"`
+	Comment         string          `json:"comment"`
+	Recommendations string          `json:"recommendations"`
+	TemplateVersion int             `json:"template_version"`
+	Model           string          `json:"model"`
+}
+
+type reviewResponse struct {
+	ID         uuid.UUID       `json:"id"`
+	Kind       string          `json:"kind"`
+	RefID      uuid.UUID       `json:"ref_id"`
+	Priority   int             `json:"priority"`
+	Status     string          `json:"status"`
+	AssigneeID *uuid.UUID      `json:"assignee_id"`
+	Snapshot   json.RawMessage `json:"snapshot"`
+	AIDraft    json.RawMessage `json:"ai_draft"`
+	MaxPoints  float64         `json:"max_points"`
+	SLAAt      *time.Time      `json:"sla_at"`
+	Overdue    bool            `json:"overdue"`
+	AssignedAt *time.Time      `json:"assigned_at"`
+	DecidedAt  *time.Time      `json:"decided_at"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+}
+
+func toPromptResponse(template *ai.Template) promptResponse {
+	return promptResponse{
+		ID: template.ID, Code: template.Code, Subject: template.Subject, AnswerKind: template.AnswerKind,
+		Version: template.Version, SystemPrompt: template.SystemPrompt, UserPrompt: template.UserPrompt,
+		ResponseSchema: template.ResponseSchema, Status: string(template.Status),
+		CreatedAt: template.CreatedAt, UpdatedAt: template.UpdatedAt,
+	}
+}
+
+func toPromptResponses(templates []ai.Template) []promptResponse {
+	response := make([]promptResponse, 0, len(templates))
+	for i := range templates {
+		response = append(response, toPromptResponse(&templates[i]))
+	}
+
+	return response
+}
+
+func toPromptTestResponse(result *ai.ExtendedCheckResult) promptTestResponse {
+	criteria, _ := json.Marshal(result.Criteria)
+
+	return promptTestResponse{
+		Verdict: result.Verdict, AwardedPoints: result.AwardedPoints, MaxPoints: result.MaxPoints,
+		Confidence: result.Confidence, NeedsHuman: result.NeedsHuman, Criteria: criteria,
+		Comment: result.Comment, Recommendations: result.Recommendations,
+		TemplateVersion: result.TemplateVersion, Model: result.Model,
+	}
+}
+
+func toReviewResponse(item *review.QueueItem) reviewResponse {
+	overdue := item.SLAAt != nil && item.Status != review.StatusDecided && item.SLAAt.Before(time.Now())
+
+	return reviewResponse{
+		ID: item.ID, Kind: string(item.Kind), RefID: item.RefID, Priority: item.Priority,
+		Status: string(item.Status), AssigneeID: item.AssigneeID, Snapshot: item.Snapshot,
+		AIDraft: item.AIDraft, MaxPoints: item.MaxPoints, SLAAt: item.SLAAt, Overdue: overdue,
+		AssignedAt: item.AssignedAt, DecidedAt: item.DecidedAt, CreatedAt: item.CreatedAt,
+		UpdatedAt: item.UpdatedAt,
+	}
+}
+
+func toReviewResponses(items []review.QueueItem) []reviewResponse {
+	response := make([]reviewResponse, 0, len(items))
+	for i := range items {
+		response = append(response, toReviewResponse(&items[i]))
 	}
 
 	return response

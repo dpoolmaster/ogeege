@@ -514,6 +514,49 @@ templ TrialResultPage(brand string, view ResultView, csrf string) {
 					RowTones: trialResultTones(view),
 				})
 			}
+			if hasPart2Details(view) {
+				@ui.Card(ui.CardProps{Title: "Проверка части 2", Meta: "Баллы после проверки, критерии и комментарий"}) {
+					if view.AppealMessage != "" {
+						@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: view.AppealMessage})
+					}
+					if view.AppealError != "" {
+						@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: view.AppealError})
+					}
+					<p>Баллы части 2: { scoreText(view.Part2Awarded) }. Статус проверки: { reviewStatusLabel(view.ReviewStatus) }.</p>
+					for _, item := range view.Items {
+						if item.Status != AnswerPending && item.Status != AnswerInReview && item.Status != AnswerAIChecked && item.Status != AnswerReviewed {
+							continue
+						}
+						<section class="v-part2">
+							<h3>Задание { strconv.Itoa(item.Position) } (КИМ { strconv.Itoa(item.KimNumber) })</h3>
+							<p>{ answerStatusLabel(item.Status) }: { scoreText(item.Awarded) } из { scoreText(item.MaxPoints) }.</p>
+							if item.Status == AnswerPending || item.Status == AnswerInReview {
+								<p>Итоговый балл будет обновлён после проверки. Обучение доступно без ожидания.</p>
+							}
+							if len(item.Criteria) > 0 {
+								<p>Критерии: { criteriaText(item.Criteria) }.</p>
+							}
+							if item.Comment != "" {
+								<p>Комментарий: { item.Comment }</p>
+							}
+							if item.Recommendations != "" {
+								<p>Рекомендации: { item.Recommendations }</p>
+							}
+							if item.AppealPending {
+								<p>Апелляция рассматривается. Итоговый балл остаётся прежним до решения.</p>
+							}
+							if item.CanAppeal {
+								<form method="post" action={ "/app/trial/" + view.Session.ID.String() + "/items/" + item.SessionItemID.String() + "/appeal" } class="v-form">
+									<input type="hidden" name="csrf_token" value={ csrf }/>
+									<label for={ "appeal-" + item.SessionItemID.String() }>Комментарий к апелляции</label>
+									<textarea id={ "appeal-" + item.SessionItemID.String() } name="comment" required></textarea>
+									@ui.Button(ui.ButtonProps{Label: "Подать апелляцию", Type: "submit", Variant: ui.ButtonSecondary})
+								</form>
+							}
+						</section>
+					}
+				}
+			}
 			if view.Review != nil {
 				@ui.Card(ui.CardProps{Title: "Разбор ошибок", Meta: "Только ошибки этого пробника"}) {
 					<p>Проверенных ошибок части 1: { strconv.Itoa(view.Review.ErrorCount) }.</p>

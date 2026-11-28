@@ -26,23 +26,24 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 	}
 	now := s.clock.Now()
 	task := &Task{
-		ID:            id,
-		ExamYearID:    in.ExamYearID,
-		KimNumberID:   in.KimNumberID,
-		TopicID:       in.TopicID,
-		Difficulty:    in.Difficulty,
-		StatementMD:   strings.TrimSpace(in.StatementMD),
-		AnswerSpec:    in.AnswerSpec,
-		AnswerDisplay: strings.TrimSpace(in.AnswerDisplay),
-		Source:        strings.TrimSpace(in.Source),
-		SourceRef:     strings.TrimSpace(in.SourceRef),
-		Status:        StatusDraft,
-		IsPublic:      false,
-		ContentHash:   ContentHash(in.StatementMD),
-		Version:       1,
-		CreatedBy:     in.CreatedBy,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:                  id,
+		ExamYearID:          in.ExamYearID,
+		KimNumberID:         in.KimNumberID,
+		TopicID:             in.TopicID,
+		Difficulty:          in.Difficulty,
+		StatementMD:         strings.TrimSpace(in.StatementMD),
+		AnswerSpec:          in.AnswerSpec,
+		AnswerDisplay:       strings.TrimSpace(in.AnswerDisplay),
+		ReferenceSolutionMD: strings.TrimSpace(in.ReferenceSolutionMD),
+		Source:              strings.TrimSpace(in.Source),
+		SourceRef:           strings.TrimSpace(in.SourceRef),
+		Status:              StatusDraft,
+		IsPublic:            false,
+		ContentHash:         ContentHash(in.StatementMD),
+		Version:             1,
+		CreatedBy:           in.CreatedBy,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 
 	options, err := buildTaskOptions(task.ID, in.Options)
@@ -82,6 +83,7 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 	updated.StatementMD = strings.TrimSpace(in.StatementMD)
 	updated.AnswerSpec = in.AnswerSpec
 	updated.AnswerDisplay = strings.TrimSpace(in.AnswerDisplay)
+	updated.ReferenceSolutionMD = strings.TrimSpace(in.ReferenceSolutionMD)
 	updated.Source = strings.TrimSpace(in.Source)
 	updated.SourceRef = strings.TrimSpace(in.SourceRef)
 	updated.ContentHash = ContentHash(in.StatementMD)
@@ -101,19 +103,20 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 
 		err = s.tx.WithTx(ctx, func(q db.Querier) error {
 			if err := s.repo.CreateTaskVersion(ctx, q, &TaskVersion{
-				ID:            versionID,
-				TaskID:        task.ID,
-				Version:       task.Version,
-				StatementMD:   task.StatementMD,
-				AnswerSpec:    task.AnswerSpec,
-				AnswerDisplay: task.AnswerDisplay,
-				Difficulty:    task.Difficulty,
-				KimNumberID:   task.KimNumberID,
-				TopicID:       task.TopicID,
-				Source:        task.Source,
-				SourceRef:     task.SourceRef,
-				CreatedBy:     task.CreatedBy,
-				CreatedAt:     now,
+				ID:                  versionID,
+				TaskID:              task.ID,
+				Version:             task.Version,
+				StatementMD:         task.StatementMD,
+				AnswerSpec:          task.AnswerSpec,
+				AnswerDisplay:       task.AnswerDisplay,
+				ReferenceSolutionMD: task.ReferenceSolutionMD,
+				Difficulty:          task.Difficulty,
+				KimNumberID:         task.KimNumberID,
+				TopicID:             task.TopicID,
+				Source:              task.Source,
+				SourceRef:           task.SourceRef,
+				CreatedBy:           task.CreatedBy,
+				CreatedAt:           now,
 			}); err != nil {
 				return err
 			}
@@ -243,17 +246,18 @@ func (s *Service) PublishTask(ctx context.Context, id uuid.UUID) (*Task, error) 
 	}
 	task.Options = options
 	in := TaskInput{
-		ExamYearID:    task.ExamYearID,
-		KimNumberID:   task.KimNumberID,
-		TopicID:       task.TopicID,
-		Difficulty:    task.Difficulty,
-		StatementMD:   task.StatementMD,
-		AnswerSpec:    task.AnswerSpec,
-		AnswerDisplay: task.AnswerDisplay,
-		Source:        task.Source,
-		SourceRef:     task.SourceRef,
-		CreatedBy:     task.CreatedBy,
-		Options:       taskOptionsInput(task.Options),
+		ExamYearID:          task.ExamYearID,
+		KimNumberID:         task.KimNumberID,
+		TopicID:             task.TopicID,
+		Difficulty:          task.Difficulty,
+		StatementMD:         task.StatementMD,
+		AnswerSpec:          task.AnswerSpec,
+		AnswerDisplay:       task.AnswerDisplay,
+		ReferenceSolutionMD: task.ReferenceSolutionMD,
+		Source:              task.Source,
+		SourceRef:           task.SourceRef,
+		CreatedBy:           task.CreatedBy,
+		Options:             taskOptionsInput(task.Options),
 	}
 	if err := s.validateTask(ctx, in, true); err != nil {
 		return nil, err
@@ -374,6 +378,9 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 		return err
 	}
 	if err := validateLaTeX(in.StatementMD); err != nil {
+		return err
+	}
+	if err := validateReferenceSolution(in.ReferenceSolutionMD); err != nil {
 		return err
 	}
 

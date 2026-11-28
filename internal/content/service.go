@@ -639,3 +639,14 @@ func validateLaTeX(source string) error {
 
 	return nil
 }
+
+func validateReferenceSolution(source string) error {
+	if strings.TrimSpace(source) == "" {
+		return nil
+	}
+	if err := markdown.ValidateFormulas(source); err != nil {
+		return invalid("reference_solution_md", err.Error())
+	}
+
+	return nil
+}

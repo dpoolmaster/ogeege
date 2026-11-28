@@ -461,3 +461,27 @@ func TestValidateTaskOptionsRejectsOtherKinds(t *testing.T) {
 		t.Fatal("варианты для number должны отклоняться")
 	}
 }
+
+func TestValidateReferenceSolution(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr bool
+	}{
+		{name: "пусто", source: ""},
+		{name: "markdown с формулой", source: "## Решение\n\n$2 + 2 = 4$"},
+		{name: "незакрытая скобка", source: "Решение $2 + {3$", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateReferenceSolution(tt.source)
+			if tt.wantErr && err == nil {
+				t.Fatal("ожидалась ошибка")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+		})
+	}
+}

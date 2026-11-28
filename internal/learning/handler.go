@@ -14,6 +14,7 @@ import (
 
 	"oge-ege/internal/auth"
 	"oge-ege/internal/profile"
+	"oge-ege/internal/review"
 	"oge-ege/internal/shared/httpserver"
 )
 
@@ -37,6 +38,8 @@ type ServiceAPI interface {
 	SaveTrialAnswer(ctx context.Context, userID, sessionID, itemID uuid.UUID, raw string) (AnswerResult, error)
 	CompleteSession(ctx context.Context, userID, sessionID uuid.UUID) (*SessionResult, error)
 	Result(ctx context.Context, userID, sessionID uuid.UUID) (*ResultView, error)
+	SubmitAppeal(ctx context.Context, userID, sessionID, itemID uuid.UUID, comment string) (*review.Appeal, error)
+	ReviewByID(ctx context.Context, userID, reviewID uuid.UUID) (*review.QueueItem, error)
 	Gaps(ctx context.Context, userID uuid.UUID) (GapMapView, error)
 	PlanView(ctx context.Context, userID uuid.UUID) (PlanView, error)
 	Replan(ctx context.Context, userID uuid.UUID) (*Plan, error)
@@ -85,6 +88,7 @@ func (h *Handler) RegisterHTML(router gin.IRoutes) {
 	router.POST("/app/trial/:id/items/:itemId", h.SubmitTrialAnswer)
 	router.POST("/app/trial/:id/submit", h.SubmitTrialSession)
 	router.GET("/app/trial/:id/result", h.ShowTrialResult)
+	router.POST("/app/trial/:id/items/:itemId/appeal", h.SubmitTrialAppeal)
 	router.POST("/app/trial/:id/review", h.SubmitStartTrialReview)
 	router.GET("/app/gaps", h.ShowGaps)
 	router.GET("/app/plan", h.ShowPlan)
@@ -103,6 +107,8 @@ func (h *Handler) RegisterJSON(router gin.IRoutes) {
 	router.PATCH("/sessions/:id/items/:itemId", h.APIAnswer)
 	router.POST("/sessions/:id/submit", h.APISubmit)
 	router.GET("/sessions/:id/result", h.APIResult)
+	router.POST("/sessions/:id/items/:itemId/appeal", h.APIAppeal)
+	router.GET("/reviews/:id", h.APIReview)
 }
 
 // ShowToday обрабатывает GET /app.
@@ -456,6 +462,53 @@ func (h *Handler) ShowTrialResult(c *gin.Context) {
 	h.render(c, http.StatusOK, TrialResultPage(h.brand, *view, h.csrfToken(c)))
 }
 
+// SubmitTrialAppeal обрабатывает POST /app/trial/:id/items/:itemId/appeal.
+func (h *Handler) SubmitTrialAppeal(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	itemID, err := uuid.Parse(c.Param("itemId"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Задание не найдено")
+		return
+	}
+	_, appealErr := h.service.SubmitAppeal(c.Request.Context(), user.ID, sessionID, itemID, c.PostForm("comment"))
+	view, err := h.service.Result(c.Request.Context(), user.ID, sessionID)
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	if view.Session.Kind != SessionKindMock {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	status := http.StatusOK
+	switch {
+	case appealErr == nil:
+		view.AppealMessage = "Апелляция принята. Итоговый балл обновится после решения методиста."
+	case errors.Is(appealErr, ErrAppealWindowClosed):
+		status = http.StatusUnprocessableEntity
+		view.AppealError = "Срок апелляции истёк: подать её можно в течение семи дней после проверки."
+	case errors.Is(appealErr, ErrAppealExists):
+		status = http.StatusUnprocessableEntity
+		view.AppealError = "По этому ответу уже есть активная апелляция."
+	case errors.Is(appealErr, ErrAnswerNotReviewed):
+		status = http.StatusUnprocessableEntity
+		view.AppealError = "Апелляция доступна только после проверки ответа."
+	default:
+		h.renderPageError(c, appealErr)
+		return
+	}
+	h.render(c, status, TrialResultPage(h.brand, *view, h.csrfToken(c)))
+}
+
 // SubmitStartTrialReview обрабатывает POST /app/trial/:id/review.
 func (h *Handler) SubmitStartTrialReview(c *gin.Context) {
 	user, ok := auth.CurrentUser(c)
@@ -761,7 +814,65 @@ func (h *Handler) APIResult(c *gin.Context) {
 		h.apiError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"result": resultResponse(&view.Result)})
+	response := resultResponse(&view.Result)
+	response.ReviewStatus = view.ReviewStatus
+	response.Part2Awarded = view.Part2Awarded
+	c.JSON(http.StatusOK, gin.H{"result": response})
+}
+
+// APIAppeal обрабатывает POST /api/sessions/:id/items/:itemId/appeal.
+func (h *Handler) APIAppeal(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		httpserver.AbortWithError(c, http.StatusUnauthorized, "unauthorized", "Требуется вход в систему")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Сессия не найдена")
+		return
+	}
+	itemID, err := uuid.Parse(c.Param("itemId"))
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Задание не найдено")
+		return
+	}
+	var req struct {
+		Comment string `json:"comment"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте комментарий апелляции")
+		return
+	}
+	appeal, err := h.service.SubmitAppeal(c.Request.Context(), user.ID, sessionID, itemID, req.Comment)
+	if err != nil {
+		h.apiError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"appeal": gin.H{"id": appeal.ID, "status": appeal.Status}})
+}
+
+// APIReview обрабатывает GET /api/reviews/:id.
+func (h *Handler) APIReview(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		httpserver.AbortWithError(c, http.StatusUnauthorized, "unauthorized", "Требуется вход в систему")
+		return
+	}
+	reviewID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Работа не найдена")
+		return
+	}
+	item, err := h.service.ReviewByID(c.Request.Context(), user.ID, reviewID)
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Работа не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id": item.ID, "kind": item.Kind, "status": item.Status, "max_points": item.MaxPoints,
+		"snapshot": item.Snapshot, "ai_draft": item.AIDraft, "sla_at": item.SLAAt,
+	})
 }
 
 // ShowPractice обрабатывает GET /app/practice.
@@ -1145,6 +1256,12 @@ func (h *Handler) apiError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "scale_unavailable", "Для учебного года нет шкалы перевода")
 	case errors.Is(err, ErrTrialExpired):
 		httpserver.AbortWithError(c, http.StatusConflict, "trial_expired", "Время пробника истекло")
+	case errors.Is(err, ErrAppealWindowClosed):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "appeal_window_closed", "Срок апелляции истёк")
+	case errors.Is(err, ErrAppealExists):
+		httpserver.AbortWithError(c, http.StatusConflict, "appeal_exists", "Активная апелляция уже подана")
+	case errors.Is(err, ErrAnswerNotReviewed):
+		httpserver.AbortWithError(c, http.StatusConflict, "answer_not_reviewed", "Ответ ещё не проверен")
 	case errors.Is(err, ErrUnsupportedKind), errors.Is(err, ErrInvalidSessionKind):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "unsupported_kind", err.Error())
 	case isValidationError(err):

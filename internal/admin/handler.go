@@ -11,8 +11,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/learning"
+	"oge-ege/internal/review"
 	"oge-ege/internal/shared/httpserver"
 	"oge-ege/internal/shared/storage"
 )
@@ -94,6 +97,18 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 
 	group.GET("/score-scales", h.listScoreScales)
 	group.PUT("/score-scales/:examYearId", h.replaceScoreScales)
+
+	group.GET("/prompts", h.listPrompts)
+	group.POST("/prompts", h.createPrompt)
+	group.GET("/prompts/:id", h.getPrompt)
+	group.POST("/prompts/:id/activate", h.activatePrompt)
+	group.POST("/prompts/:id/test", h.testPrompt)
+
+	group.GET("/reviews", h.listReviews)
+	group.GET("/reviews/:id", h.getReview)
+	group.POST("/reviews/:id/assign", h.assignReview)
+	group.POST("/reviews/:id/return", h.returnReview)
+	group.POST("/reviews/:id/decide", h.decideReview)
 }
 
 // RegisterAdminOnly регистрирует маршруты, доступные только администратору.
@@ -824,7 +839,8 @@ func (h *Handler) importTasks(c *gin.Context) {
 			ExamYearID: examYearID, KimNumberID: kimNumberID, TopicID: topicID,
 			Difficulty: content.Difficulty(item.Difficulty), StatementMD: item.StatementMD,
 			AnswerSpec: item.AnswerSpec, AnswerDisplay: item.AnswerDisplay,
-			Source: item.Source, SourceRef: item.SourceRef, Options: options,
+			ReferenceSolutionMD: item.ReferenceSolutionMD,
+			Source:              item.Source, SourceRef: item.SourceRef, Options: options,
 		})
 	}
 	actor, ok := h.actor(c)
@@ -1376,7 +1392,8 @@ func (h *Handler) taskInput(c *gin.Context, req taskRequest) (content.TaskInput,
 		ExamYearID: examYearID, KimNumberID: kimNumberID, TopicID: topicID,
 		Difficulty: content.Difficulty(req.Difficulty), StatementMD: req.StatementMD,
 		AnswerSpec: req.AnswerSpec, AnswerDisplay: req.AnswerDisplay,
-		Source: req.Source, SourceRef: req.SourceRef, Options: options,
+		ReferenceSolutionMD: req.ReferenceSolutionMD,
+		Source:              req.Source, SourceRef: req.SourceRef, Options: options,
 	}, true
 }
 
@@ -1424,6 +1441,212 @@ func (h *Handler) variantInput(c *gin.Context, req variantRequest) (content.Vari
 	}, true
 }
 
+func (h *Handler) listPrompts(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := ai.TemplateFilter{Code: c.Query("code"), Limit: parseLimit(c)}
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		value := ai.TemplateStatus(status)
+		filter.Status = &value
+	}
+	items, err := h.service.ListPrompts(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toPromptResponses(items)})
+}
+
+func (h *Handler) getPrompt(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	template, err := h.service.GetPrompt(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toPromptResponse(template))
+}
+
+func (h *Handler) createPrompt(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	var req promptRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	template, err := h.service.CreatePromptVersion(c.Request.Context(), actor, ai.TemplateInput{
+		Code: req.Code, Subject: req.Subject, AnswerKind: req.AnswerKind,
+		SystemPrompt: req.SystemPrompt, UserPrompt: req.UserPrompt, ResponseSchema: req.ResponseSchema,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, toPromptResponse(template))
+}
+
+func (h *Handler) activatePrompt(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	template, err := h.service.ActivatePrompt(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toPromptResponse(template))
+}
+
+func (h *Handler) testPrompt(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req promptTestRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	criteria := make([]ai.RubricCriterion, 0, len(req.Criteria))
+	for _, criterion := range req.Criteria {
+		criteria = append(criteria, ai.RubricCriterion{
+			Code: criterion.Code, Description: criterion.Description, MaxPoints: criterion.MaxPoints,
+		})
+	}
+	result, err := h.service.TestPrompt(c.Request.Context(), actor, id, ai.TestTemplateInput{
+		StatementMD: req.StatementMD, ReferenceSolutionMD: req.ReferenceSolutionMD,
+		Answer: req.Answer, MaxPoints: req.MaxPoints, Criteria: criteria,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toPromptTestResponse(result))
+}
+
+func (h *Handler) listReviews(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := review.ListFilter{Overdue: c.Query("overdue") == "true", Limit: parseLimit(c)}
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		value := review.Status(status)
+		filter.Status = &value
+	}
+	if kind := strings.TrimSpace(c.Query("kind")); kind != "" {
+		value := review.Kind(kind)
+		filter.Kind = &value
+	}
+	if assignee, ok := optionalUUID(c.Query("assignee_id")); ok {
+		filter.AssigneeID = assignee
+	}
+	items, err := h.service.ListReviews(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toReviewResponses(items)})
+}
+
+func (h *Handler) getReview(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	item, err := h.service.GetReview(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toReviewResponse(item))
+}
+
+func (h *Handler) assignReview(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	item, err := h.service.AssignReview(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toReviewResponse(item))
+}
+
+func (h *Handler) decideReview(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req reviewDecideRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	criteria := make([]learning.CriterionAward, 0, len(req.Criteria))
+	for _, criterion := range req.Criteria {
+		criteria = append(criteria, learning.CriterionAward{Code: criterion.Code, Points: criterion.Points})
+	}
+	decision, err := h.service.DecideReview(c.Request.Context(), actor, id, req.AwardedPoints, req.Comment, criteria)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id": decision.ID, "queue_id": decision.QueueID, "awarded_points": decision.AwardedPoints,
+		"comment": decision.Comment, "changed_from_ai": decision.ChangedFromAI, "ai_points": decision.AIPoints,
+	})
+}
+
+func (h *Handler) returnReview(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	item, err := h.service.ReturnReview(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toReviewResponse(item))
+}
+
 func (h *Handler) writeError(c *gin.Context, err error) {
 	var validationErr *content.ValidationError
 	switch {
@@ -1431,8 +1654,12 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", validationErr.Message, map[string]string{validationErr.Field: validationErr.Message})
 	case errors.Is(err, content.ErrConflict):
 		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())
-	case errors.Is(err, content.ErrNotFound):
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, ai.ErrNotFound), errors.Is(err, review.ErrNotFound):
 		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Объект не найден")
+	case errors.Is(err, ai.ErrConflict), errors.Is(err, review.ErrConflict):
+		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, ai.ErrInvalid), errors.Is(err, review.ErrInvalid):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrInsufficient):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, ErrForbidden):

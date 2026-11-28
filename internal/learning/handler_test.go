@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/review"
 	"oge-ege/internal/shared/httpserver"
 	"oge-ege/internal/shared/render/ui"
 )
@@ -40,6 +41,9 @@ type fakeService struct {
 	sessionErr     error
 	answerResult   AnswerResult
 	answerErr      error
+	appealErr      error
+	reviewItem     *review.QueueItem
+	reviewGetErr   error
 	trialData      TrialStartData
 	trialErr       error
 	reviewSession  *Session
@@ -127,6 +131,23 @@ func (f *fakeService) CompleteSession(context.Context, uuid.UUID, uuid.UUID) (*S
 
 func (f *fakeService) Result(context.Context, uuid.UUID, uuid.UUID) (*ResultView, error) {
 	return f.resultView, f.resultErr
+}
+
+func (f *fakeService) SubmitAppeal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) (*review.Appeal, error) {
+	if f.appealErr != nil {
+		return nil, f.appealErr
+	}
+	return &review.Appeal{ID: uuid.New(), Status: "pending"}, nil
+}
+
+func (f *fakeService) ReviewByID(context.Context, uuid.UUID, uuid.UUID) (*review.QueueItem, error) {
+	if f.reviewGetErr != nil {
+		return nil, f.reviewGetErr
+	}
+	if f.reviewItem == nil {
+		return nil, ErrNotFound
+	}
+	return f.reviewItem, nil
 }
 
 func (f *fakeService) Gaps(context.Context, uuid.UUID) (GapMapView, error) {
@@ -841,5 +862,43 @@ func TestTrialRoutesRequireAuth(t *testing.T) {
 
 	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "/login" {
 		t.Fatalf("статус = %d, редирект = %q", recorder.Code, recorder.Header().Get("Location"))
+	}
+}
+
+func TestAPIAppealRequiresAuth(t *testing.T) {
+	handler := newTestHandler(&fakeService{})
+	context, recorder := testContext(http.MethodPost, "/api/sessions/s/items/i/appeal", strings.NewReader(`{"comment":"x"}`))
+	context.Params = gin.Params{{Key: "id", Value: uuid.New().String()}, {Key: "itemId", Value: uuid.New().String()}}
+
+	handler.APIAppeal(context)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+}
+
+func TestAPIAppealMapsExpiredWindow(t *testing.T) {
+	handler := newTestHandler(&fakeService{appealErr: ErrAppealWindowClosed})
+	context, recorder := testContext(http.MethodPost, "/api/sessions/s/items/i/appeal", strings.NewReader(`{"comment":"x"}`))
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: uuid.New().String()}, {Key: "itemId", Value: uuid.New().String()}}
+
+	handler.APIAppeal(context)
+
+	if recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "appeal_window_closed") {
+		t.Fatalf("статус = %d, тело = %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestAPIReviewHidesForeignWork(t *testing.T) {
+	handler := newTestHandler(&fakeService{reviewGetErr: ErrNotFound})
+	context, recorder := testContext(http.MethodGet, "/api/reviews/r", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: uuid.New().String()}}
+
+	handler.APIReview(context)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("статус = %d", recorder.Code)
 	}
 }

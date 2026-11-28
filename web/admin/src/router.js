@@ -8,6 +8,8 @@ import TasksView from './views/TasksView.vue'
 import VariantsView from './views/VariantsView.vue'
 import RubricsView from './views/RubricsView.vue'
 import ScoreScalesView from './views/ScoreScalesView.vue'
+import PromptsView from './views/PromptsView.vue'
+import ReviewsView from './views/ReviewsView.vue'
 import UsersView from './views/UsersView.vue'
 import AuditView from './views/AuditView.vue'
 
@@ -22,6 +24,8 @@ const routes = [
   { path: '/variants', component: VariantsView },
   { path: '/rubrics', component: RubricsView },
   { path: '/score-scales', component: ScoreScalesView },
+  { path: '/prompts', component: PromptsView },
+  { path: '/reviews', component: ReviewsView },
   { path: '/users', component: UsersView },
   { path: '/audit', component: AuditView }
 ]

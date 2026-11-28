@@ -220,7 +220,7 @@ func (s *Service) createSessionFromTasks(
 		if err != nil {
 			return nil, err
 		}
-		snapshot := buildTaskSnapshot(task, kim, attachments, options)
+		snapshot := buildTaskSnapshot(task, kim, attachments, options, nil)
 		raw, err := json.Marshal(snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("собрать снимок задания: %w", err)

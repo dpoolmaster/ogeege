@@ -40,10 +40,15 @@ type Repository interface {
 	ListSessionItems(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]SessionItem, error)
 	GetSessionItem(ctx context.Context, q db.Querier, sessionID, itemID uuid.UUID) (*SessionItem, error)
 	ListAnswers(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]Answer, error)
+	GetAnswer(ctx context.Context, q db.Querier, id uuid.UUID) (*Answer, error)
+	GetAnswerByItem(ctx context.Context, q db.Querier, itemID uuid.UUID) (*Answer, error)
+	GetSessionItemByID(ctx context.Context, q db.Querier, id uuid.UUID) (*SessionItem, error)
 	UpsertAnswer(ctx context.Context, q db.Querier, answer *Answer) error
 	MarkSessionItemAnswered(ctx context.Context, q db.Querier, itemID uuid.UUID) error
 	CompleteSession(ctx context.Context, q db.Querier, sessionID uuid.UUID, now time.Time, score float64) (bool, error)
+	UpdateSessionScore(ctx context.Context, q db.Querier, sessionID uuid.UUID, score float64) error
 	ListExpiredMockSessions(ctx context.Context, q db.Querier, now time.Time, limit int) ([]Session, error)
+	ListPendingExtendedAnswers(ctx context.Context, q db.Querier, limit int) ([]PendingExtendedAnswer, error)
 
 	UpsertTopicMastery(ctx context.Context, q db.Querier, mastery *TopicMastery) error
 	ListTopicMastery(ctx context.Context, q db.Querier, userID uuid.UUID) ([]TopicMastery, error)
@@ -250,20 +255,43 @@ FROM learning.session_items
 WHERE session_id = $1 AND id = $2
 `
 
+const answerColumns = `
+    a.id, a.session_item_id, a.raw_answer, a.normalized_answer, a.status, a.is_correct,
+    a.awarded_points::float8, a.check_kind, a.checked_at, a.criteria_json, a.review_comment,
+    a.recommendations, a.reviewed_at, a.created_at
+`
+
 const listAnswersQuery = `
-SELECT a.id, a.session_item_id, a.raw_answer, a.normalized_answer, a.status, a.is_correct,
-       a.awarded_points::float8, a.check_kind, a.checked_at, a.created_at
+SELECT ` + answerColumns + `
 FROM learning.answers a
 JOIN learning.session_items si ON si.id = a.session_item_id
 WHERE si.session_id = $1
 ORDER BY si.position
 `
 
+const getAnswerQuery = `
+SELECT ` + answerColumns + `
+FROM learning.answers a
+WHERE a.id = $1
+`
+
+const getAnswerByItemQuery = `
+SELECT ` + answerColumns + `
+FROM learning.answers a
+WHERE a.session_item_id = $1
+`
+
+const getSessionItemByIDQuery = `
+SELECT id, session_id, position, task_id, task_snapshot, max_points::float8, status
+FROM learning.session_items
+WHERE id = $1
+`
+
 const upsertAnswerQuery = `
 INSERT INTO learning.answers (
     id, session_item_id, raw_answer, normalized_answer, status, is_correct, awarded_points,
-    check_kind, checked_at, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    check_kind, checked_at, criteria_json, review_comment, recommendations, reviewed_at, created_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14)
 ON CONFLICT (session_item_id) DO UPDATE SET
     raw_answer = EXCLUDED.raw_answer,
     normalized_answer = EXCLUDED.normalized_answer,
@@ -271,7 +299,11 @@ ON CONFLICT (session_item_id) DO UPDATE SET
     is_correct = EXCLUDED.is_correct,
     awarded_points = EXCLUDED.awarded_points,
     check_kind = EXCLUDED.check_kind,
-    checked_at = EXCLUDED.checked_at
+    checked_at = EXCLUDED.checked_at,
+    criteria_json = EXCLUDED.criteria_json,
+    review_comment = EXCLUDED.review_comment,
+    recommendations = EXCLUDED.recommendations,
+    reviewed_at = EXCLUDED.reviewed_at
 `
 
 const markSessionItemAnsweredQuery = `
@@ -284,6 +316,31 @@ const completeSessionQuery = `
 UPDATE learning.sessions
 SET status = 'completed', finished_at = $2, score_primary = $3
 WHERE id = $1 AND status = 'in_progress'
+`
+
+const updateSessionScoreQuery = `
+UPDATE learning.sessions
+SET score_primary = $2
+WHERE id = $1
+`
+
+const listPendingExtendedAnswersQuery = `
+SELECT
+    a.id, a.session_item_id, a.raw_answer, a.normalized_answer, a.status, a.is_correct,
+    a.awarded_points::float8, a.check_kind, a.checked_at, a.criteria_json, a.review_comment,
+    a.recommendations, a.reviewed_at, a.created_at,
+    si.id, si.session_id, si.position, si.task_id, si.task_snapshot, si.max_points::float8, si.status,
+    s.id, s.user_id, s.exam_id, s.kind, s.variant_id, s.status, s.started_at, s.deadline_at,
+    s.finished_at, s.score_primary::float8, s.plan_item_id, s.created_at
+FROM learning.answers a
+JOIN learning.session_items si ON si.id = a.session_item_id
+JOIN learning.sessions s ON s.id = si.session_id
+WHERE a.status = 'pending'
+  AND s.kind = 'mock'
+  AND s.status = 'completed'
+ORDER BY a.created_at
+LIMIT $1
+FOR UPDATE OF a SKIP LOCKED
 `
 
 const listExpiredMockSessionsQuery = `
@@ -707,15 +764,11 @@ func (r *PgRepository) ListAnswers(ctx context.Context, q db.Querier, sessionID 
 
 	var answers []Answer
 	for rows.Next() {
-		var answer Answer
-		if err := rows.Scan(
-			&answer.ID, &answer.SessionItemID, &answer.RawAnswer, &answer.NormalizedAnswer,
-			&answer.Status, &answer.IsCorrect, &answer.AwardedPoints, &answer.CheckKind,
-			&answer.CheckedAt, &answer.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("прочитать ответ сессии: %w", err)
+		answer, err := scanAnswer(rows)
+		if err != nil {
+			return nil, err
 		}
-		answers = append(answers, answer)
+		answers = append(answers, *answer)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("прочитать ответы сессии: %w", err)
@@ -724,11 +777,43 @@ func (r *PgRepository) ListAnswers(ctx context.Context, q db.Querier, sessionID 
 	return answers, nil
 }
 
+// GetAnswer возвращает ответ по идентификатору.
+func (r *PgRepository) GetAnswer(ctx context.Context, q db.Querier, id uuid.UUID) (*Answer, error) {
+	return scanAnswer(q.QueryRow(ctx, getAnswerQuery, id))
+}
+
+// GetAnswerByItem возвращает ответ на элемент сессии.
+func (r *PgRepository) GetAnswerByItem(ctx context.Context, q db.Querier, itemID uuid.UUID) (*Answer, error) {
+	return scanAnswer(q.QueryRow(ctx, getAnswerByItemQuery, itemID))
+}
+
+// GetSessionItemByID возвращает элемент сессии по идентификатору.
+func (r *PgRepository) GetSessionItemByID(ctx context.Context, q db.Querier, id uuid.UUID) (*SessionItem, error) {
+	var item SessionItem
+	err := q.QueryRow(ctx, getSessionItemByIDQuery, id).Scan(
+		&item.ID, &item.SessionID, &item.Position, &item.TaskID, &item.TaskSnapshot,
+		&item.MaxPoints, &item.Status,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("прочитать элемент сессии: %w", err)
+	}
+
+	return &item, nil
+}
+
 // UpsertAnswer сохраняет или обновляет ответ.
 func (r *PgRepository) UpsertAnswer(ctx context.Context, q db.Querier, answer *Answer) error {
+	criteria, err := json.Marshal(answer.Criteria)
+	if err != nil {
+		return fmt.Errorf("собрать критерии ответа: %w", err)
+	}
 	if _, err := q.Exec(ctx, upsertAnswerQuery,
 		answer.ID, answer.SessionItemID, answer.RawAnswer, answer.NormalizedAnswer, string(answer.Status),
-		answer.IsCorrect, answer.AwardedPoints, answer.CheckKind, answer.CheckedAt, answer.CreatedAt,
+		answer.IsCorrect, answer.AwardedPoints, answer.CheckKind, answer.CheckedAt, string(criteria),
+		answer.ReviewComment, answer.Recommendations, answer.ReviewedAt, answer.CreatedAt,
 	); err != nil {
 		return wrapWriteError("сохранить ответ", err)
 	}
@@ -753,6 +838,56 @@ func (r *PgRepository) CompleteSession(ctx context.Context, q db.Querier, sessio
 	}
 
 	return tag.RowsAffected() > 0, nil
+}
+
+// UpdateSessionScore обновляет первичный балл завершённой сессии.
+func (r *PgRepository) UpdateSessionScore(ctx context.Context, q db.Querier, sessionID uuid.UUID, score float64) error {
+	if _, err := q.Exec(ctx, updateSessionScoreQuery, sessionID, score); err != nil {
+		return fmt.Errorf("обновить балл сессии: %w", err)
+	}
+
+	return nil
+}
+
+// ListPendingExtendedAnswers возвращает ожидающие проверки ответы части 2.
+func (r *PgRepository) ListPendingExtendedAnswers(ctx context.Context, q db.Querier, limit int) ([]PendingExtendedAnswer, error) {
+	rows, err := q.Query(ctx, listPendingExtendedAnswersQuery, normalizeBatchLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("выбрать ответы части 2 для проверки: %w", err)
+	}
+	defer rows.Close()
+
+	var items []PendingExtendedAnswer
+	for rows.Next() {
+		var (
+			item     PendingExtendedAnswer
+			criteria []byte
+		)
+		if err := rows.Scan(
+			&item.Answer.ID, &item.Answer.SessionItemID, &item.Answer.RawAnswer, &item.Answer.NormalizedAnswer,
+			&item.Answer.Status, &item.Answer.IsCorrect, &item.Answer.AwardedPoints, &item.Answer.CheckKind,
+			&item.Answer.CheckedAt, &criteria, &item.Answer.ReviewComment, &item.Answer.Recommendations,
+			&item.Answer.ReviewedAt, &item.Answer.CreatedAt,
+			&item.Item.ID, &item.Item.SessionID, &item.Item.Position, &item.Item.TaskID, &item.Item.TaskSnapshot,
+			&item.Item.MaxPoints, &item.Item.Status,
+			&item.Session.ID, &item.Session.UserID, &item.Session.ExamID, &item.Session.Kind, &item.Session.VariantID,
+			&item.Session.Status, &item.Session.StartedAt, &item.Session.DeadlineAt, &item.Session.FinishedAt,
+			&item.Session.ScorePrimary, &item.Session.PlanItemID, &item.Session.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать ответ части 2: %w", err)
+		}
+		if len(criteria) > 0 {
+			if err := json.Unmarshal(criteria, &item.Answer.Criteria); err != nil {
+				return nil, fmt.Errorf("разобрать критерии ответа: %w", err)
+			}
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать ответы части 2: %w", err)
+	}
+
+	return items, nil
 }
 
 // ListExpiredMockSessions возвращает пробники с истёкшим дедлайном.
@@ -909,6 +1044,32 @@ func (r *PgRepository) HasCompletedDiagnostic(ctx context.Context, q db.Querier,
 	}
 
 	return exists, nil
+}
+
+func scanAnswer(row rowScanner) (*Answer, error) {
+	var (
+		answer   Answer
+		criteria []byte
+	)
+	err := row.Scan(
+		&answer.ID, &answer.SessionItemID, &answer.RawAnswer, &answer.NormalizedAnswer,
+		&answer.Status, &answer.IsCorrect, &answer.AwardedPoints, &answer.CheckKind,
+		&answer.CheckedAt, &criteria, &answer.ReviewComment, &answer.Recommendations,
+		&answer.ReviewedAt, &answer.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("прочитать ответ: %w", err)
+	}
+	if len(criteria) > 0 {
+		if err := json.Unmarshal(criteria, &answer.Criteria); err != nil {
+			return nil, fmt.Errorf("разобрать критерии ответа: %w", err)
+		}
+	}
+
+	return &answer, nil
 }
 
 func scanPlan(row rowScanner) (*Plan, error) {

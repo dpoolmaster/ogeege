@@ -3,12 +3,17 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/google/uuid"
 
+	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/learning"
+	"oge-ege/internal/review"
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
@@ -93,10 +98,36 @@ type UserAdmin interface {
 	SetUserStatus(ctx context.Context, id uuid.UUID, status auth.Status) (*auth.User, error)
 }
 
+// PromptAdmin описывает управление шаблонами промптов.
+type PromptAdmin interface {
+	ListTemplates(ctx context.Context, filter ai.TemplateFilter) ([]ai.Template, error)
+	GetTemplate(ctx context.Context, id uuid.UUID) (*ai.Template, error)
+	CreateTemplateVersion(ctx context.Context, in ai.TemplateInput) (*ai.Template, error)
+	ActivateTemplate(ctx context.Context, id uuid.UUID) (*ai.Template, error)
+	TestTemplate(ctx context.Context, id uuid.UUID, in ai.TestTemplateInput) (*ai.ExtendedCheckResult, error)
+}
+
+// ReviewAdmin описывает административную очередь ручной проверки.
+type ReviewAdmin interface {
+	List(ctx context.Context, filter review.ListFilter) ([]review.QueueItem, error)
+	Get(ctx context.Context, id uuid.UUID) (*review.QueueItem, error)
+	Assign(ctx context.Context, id, reviewerID uuid.UUID) (*review.QueueItem, error)
+	Return(ctx context.Context, id, reviewerID uuid.UUID) (*review.QueueItem, error)
+	Decide(ctx context.Context, in review.DecideInput) (*review.Decision, error)
+}
+
+// LearningAdmin описывает применение решения методиста к учебному циклу.
+type LearningAdmin interface {
+	ApplyDecision(ctx context.Context, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error
+}
+
 // Service содержит сценарии администрирования и аудита.
 type Service struct {
 	content  ContentAdmin
 	users    UserAdmin
+	prompts  PromptAdmin
+	reviews  ReviewAdmin
+	learning LearningAdmin
 	repo     Repository
 	database db.Querier
 	tx       TxManager
@@ -115,6 +146,13 @@ func NewService(contentAdmin ContentAdmin, users UserAdmin, repo Repository, dat
 		clock:    clk,
 		logger:   logger,
 	}
+}
+
+// ConfigureIntegrations подключает промпты, очередь проверки и учебный цикл.
+func (s *Service) ConfigureIntegrations(prompts PromptAdmin, reviews ReviewAdmin, learning LearningAdmin) {
+	s.prompts = prompts
+	s.reviews = reviews
+	s.learning = learning
 }
 
 // ListAudit возвращает журнал аудита.
@@ -755,6 +793,166 @@ func (s *Service) ReplaceScoreScales(ctx context.Context, actor Actor, in conten
 	s.recordAudit(ctx, actor, "replace", "score_scale", &in.ExamYearID, before, scales)
 
 	return scales, nil
+}
+
+// ListPrompts возвращает шаблоны промптов.
+func (s *Service) ListPrompts(ctx context.Context, actor Actor, filter ai.TemplateFilter) ([]ai.Template, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+
+	return s.prompts.ListTemplates(ctx, filter)
+}
+
+// GetPrompt возвращает шаблон промпта.
+func (s *Service) GetPrompt(ctx context.Context, actor Actor, id uuid.UUID) (*ai.Template, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+
+	return s.prompts.GetTemplate(ctx, id)
+}
+
+// CreatePromptVersion создаёт черновик новой версии шаблона и пишет аудит.
+func (s *Service) CreatePromptVersion(ctx context.Context, actor Actor, in ai.TemplateInput) (*ai.Template, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+	in.Code = strings.TrimSpace(in.Code)
+	in.CreatedBy = &actor.ID
+	template, err := s.prompts.CreateTemplateVersion(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "create", "prompt", &template.ID, nil, template)
+
+	return template, nil
+}
+
+// ActivatePrompt делает версию шаблона действующей и пишет аудит.
+func (s *Service) ActivatePrompt(ctx context.Context, actor Actor, id uuid.UUID) (*ai.Template, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+	before, err := s.prompts.GetTemplate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	template, err := s.prompts.ActivateTemplate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "activate", "prompt", &id, before, template)
+
+	return template, nil
+}
+
+// TestPrompt запускает выбранную версию шаблона без изменения действующей.
+func (s *Service) TestPrompt(ctx context.Context, actor Actor, id uuid.UUID, in ai.TestTemplateInput) (*ai.ExtendedCheckResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+
+	return s.prompts.TestTemplate(ctx, id, in)
+}
+
+// ListReviews возвращает административную очередь проверки.
+func (s *Service) ListReviews(ctx context.Context, actor Actor, filter review.ListFilter) ([]review.QueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.reviews == nil {
+		return nil, errors.New("очередь проверки не подключена")
+	}
+
+	return s.reviews.List(ctx, filter)
+}
+
+// GetReview возвращает работу очереди.
+func (s *Service) GetReview(ctx context.Context, actor Actor, id uuid.UUID) (*review.QueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.reviews == nil {
+		return nil, errors.New("очередь проверки не подключена")
+	}
+
+	return s.reviews.Get(ctx, id)
+}
+
+// AssignReview закрепляет работу за методистом и пишет аудит.
+func (s *Service) AssignReview(ctx context.Context, actor Actor, id uuid.UUID) (*review.QueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.reviews == nil {
+		return nil, errors.New("очередь проверки не подключена")
+	}
+	item, err := s.reviews.Assign(ctx, id, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "assign", "review", &id, nil, item)
+
+	return item, nil
+}
+
+// DecideReview применяет решение методиста к учебному циклу и пишет аудит.
+func (s *Service) DecideReview(ctx context.Context, actor Actor, id uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) (*review.Decision, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.reviews == nil || s.learning == nil {
+		return nil, errors.New("очередь проверки не подключена")
+	}
+	item, err := s.reviews.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.learning.ApplyDecision(ctx, item.RefID, points, comment, criteria); err != nil {
+		return nil, err
+	}
+	decision, err := s.reviews.Decide(ctx, review.DecideInput{
+		QueueID: id, ReviewerID: actor.ID, AwardedPoints: points, Comment: comment,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "decide", "review", &id, item, decision)
+
+	return decision, nil
+}
+
+// ReturnReview возвращает работу на повторную проверку и пишет аудит.
+func (s *Service) ReturnReview(ctx context.Context, actor Actor, id uuid.UUID) (*review.QueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.reviews == nil {
+		return nil, errors.New("очередь проверки не подключена")
+	}
+	item, err := s.reviews.Return(ctx, id, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "return", "review", &id, nil, item)
+
+	return item, nil
 }
 
 func (s *Service) recordAudit(ctx context.Context, actor Actor, action, entity string, entityID *uuid.UUID, before, after any) {
