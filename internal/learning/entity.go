@@ -190,6 +190,18 @@ type KimMastery struct {
 	LastPracticedAt *time.Time
 }
 
+// TrialHistoryRow — строка выборки завершённых пробников.
+type TrialHistoryRow struct {
+	SessionID    uuid.UUID
+	ExamID       uuid.UUID
+	FinishedAt   time.Time
+	PrimaryScore float64
+	MaxScore     float64
+	TestScore    *int
+	Grade        *int
+	ResultStatus string
+}
+
 // SessionResult — сохранённый результат сессии.
 type SessionResult struct {
 	SessionID     uuid.UUID

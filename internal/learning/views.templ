@@ -273,6 +273,27 @@ templ TrialPage(brand string, data TrialStartData, csrf string) {
 					</form>
 				}
 			}
+			@ui.Card(ui.CardProps{Title: "История пробников", Meta: "Завершённые"}) {
+				if len(data.History) == 0 {
+					@ui.EmptyState(ui.EmptyStateProps{Title: "Пробников пока нет", Text: "Завершённые пробники появятся здесь со ссылкой на результат."})
+				} else {
+					<ul class="v-trial-history">
+						for _, item := range data.History {
+							<li>
+								<a href={ "/app/trial/" + item.SessionID.String() + "/result" }>{ formatDate(item.FinishedAt) } — { item.ExamTitle }</a>
+								<span> · { scoreText(item.PrimaryScore) } из { scoreText(item.MaxScore) }</span>
+								if item.TestScore != nil {
+									<span> · тестовый балл: { strconv.Itoa(*item.TestScore) }</span>
+								}
+								if item.Grade != nil {
+									<span> · оценка: { strconv.Itoa(*item.Grade) }</span>
+								}
+								<span> · { resultStatusLabel(item.Status) }</span>
+							</li>
+						}
+					</ul>
+				}
+			}
 		}
 	}
 }
@@ -464,7 +485,7 @@ templ ResultPage(brand string, view ResultView) {
 	}
 }
 
-templ TrialResultPage(brand string, view ResultView) {
+templ TrialResultPage(brand string, view ResultView, csrf string) {
 	@CabinetLayout(brand, "Результат: пробник") {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
@@ -491,6 +512,29 @@ templ TrialResultPage(brand string, view ResultView) {
 					Caption: "Разбивка результата пробника",
 					Rows:    trialResultRows(view),
 				})
+			}
+			if view.Review != nil {
+				@ui.Card(ui.CardProps{Title: "Разбор ошибок", Meta: "Только ошибки этого пробника"}) {
+					<p>Проверенных ошибок части 1: { strconv.Itoa(view.Review.ErrorCount) }.</p>
+					if view.Review.UnavailableCount > 0 {
+						<p>Недоступно в банке заданий: { strconv.Itoa(view.Review.UnavailableCount) }.</p>
+					}
+					if view.Review.PendingCount > 0 {
+						<p>Ждут проверки (часть 2): { strconv.Itoa(view.Review.PendingCount) }. Эти задания попадут в разбор после проверки.</p>
+					}
+					if view.Review.Available {
+						if view.Review.HasActive {
+							@ui.Button(ui.ButtonProps{Label: "Продолжить разбор", Href: "/app/review/" + view.Review.ActiveSessionID.String(), Variant: ui.ButtonPrimary})
+						} else {
+							<form method="post" action={ "/app/trial/" + view.Session.ID.String() + "/review" } class="v-form">
+								<input type="hidden" name="csrf_token" value={ csrf }/>
+								@ui.Button(ui.ButtonProps{Label: "Начать разбор ошибок", Type: "submit", Variant: ui.ButtonPrimary})
+							</form>
+						}
+					} else {
+						<p>{ view.Review.Reason }</p>
+					}
+				}
 			}
 			<nav class="v-actions" aria-label="Дальнейшие действия">
 				@ui.Button(ui.ButtonProps{Label: "Карта пробелов", Href: "/app/gaps", Variant: ui.ButtonPrimary})

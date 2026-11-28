@@ -60,6 +60,7 @@ func (f *fakeGoalProvider) SaveGoal(_ context.Context, userID uuid.UUID, in prof
 
 type fakeContentProvider struct {
 	exam     content.Exam
+	exams    map[uuid.UUID]content.Exam
 	year     content.ExamYear
 	topics   []content.Topic
 	kims     []content.KimNumber
@@ -70,7 +71,16 @@ type fakeContentProvider struct {
 	yearErr  error
 }
 
-func (f *fakeContentProvider) GetExam(context.Context, uuid.UUID) (*content.Exam, error) {
+func (f *fakeContentProvider) GetExam(_ context.Context, id uuid.UUID) (*content.Exam, error) {
+	if f.exams != nil {
+		exam, ok := f.exams[id]
+		if !ok {
+			return nil, content.ErrNotFound
+		}
+
+		return &exam, nil
+	}
+
 	return &f.exam, nil
 }
 

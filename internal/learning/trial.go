@@ -27,16 +27,25 @@ type TrialStartData struct {
 	VariantTitle    string
 	DurationMinutes int
 	TaskCount       int
+	History         []TrialHistoryItem
 }
+
+const trialHistoryLimit = 20
 
 // TrialStartData собирает состояние экрана старта пробника.
 func (s *Service) TrialStartData(ctx context.Context, userID uuid.UUID, examCode string) (TrialStartData, error) {
-	exam, err := s.resolveExam(ctx, userID, examCode)
+	data := TrialStartData{}
+	history, err := s.trialHistory(ctx, userID)
 	if err != nil {
 		return TrialStartData{}, err
 	}
+	data.History = history
 
-	data := TrialStartData{}
+	exam, err := s.resolveExam(ctx, userID, examCode)
+	if err != nil {
+		return data, err
+	}
+
 	active, err := s.repo.GetInProgressSession(ctx, s.db, userID, exam.ID, SessionKindMock)
 	if err == nil {
 		expired, err := s.completeIfExpired(ctx, active)

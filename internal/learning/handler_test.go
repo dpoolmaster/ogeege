@@ -42,6 +42,8 @@ type fakeService struct {
 	answerErr      error
 	trialData      TrialStartData
 	trialErr       error
+	reviewSession  *Session
+	reviewStartErr error
 	completeResult *SessionResult
 	completeErr    error
 	resultView     *ResultView
@@ -109,6 +111,10 @@ func (f *fakeService) TrialStartData(context.Context, uuid.UUID, string) (TrialS
 
 func (f *fakeService) StartTrial(context.Context, uuid.UUID, string) (*Session, error) {
 	return f.startSession, f.startErr
+}
+
+func (f *fakeService) StartTrialReview(context.Context, uuid.UUID, uuid.UUID) (*Session, error) {
+	return f.reviewSession, f.reviewStartErr
 }
 
 func (f *fakeService) SaveTrialAnswer(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) (AnswerResult, error) {
@@ -514,6 +520,165 @@ func TestShowTrialUnavailable(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "Пробник недоступен") {
 		t.Fatal("нет состояния недоступности")
+	}
+}
+
+func TestShowTrialRendersHistory(t *testing.T) {
+	sessionID := uuid.New()
+	finishedAt := time.Date(2026, time.November, 20, 12, 0, 0, 0, time.UTC)
+	handler := newTestHandler(&fakeService{trialData: TrialStartData{
+		History: []TrialHistoryItem{{
+			SessionID: sessionID, FinishedAt: finishedAt, ExamTitle: "ОГЭ математика",
+			PrimaryScore: 12, MaxScore: 25, Status: ResultFinal,
+		}},
+	}})
+	context, recorder := testContext(http.MethodGet, "/app/trial", nil)
+	withUser(context)
+
+	handler.ShowTrial(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "История пробников") || !strings.Contains(body, "ОГЭ математика") {
+		t.Fatal("нет истории пробников")
+	}
+	if !strings.Contains(body, "/app/trial/"+sessionID.String()+"/result") {
+		t.Fatal("нет ссылки на результат")
+	}
+}
+
+func TestShowTrialNoGoalKeepsHistory(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{
+		trialData: TrialStartData{History: []TrialHistoryItem{{
+			SessionID: sessionID, FinishedAt: time.Now(), ExamTitle: "ЕГЭ математика",
+			PrimaryScore: 10, MaxScore: 32, Status: ResultFinal,
+		}}},
+		trialErr: ErrNoGoal,
+	})
+	context, recorder := testContext(http.MethodGet, "/app/trial", nil)
+	withUser(context)
+
+	handler.ShowTrial(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "Задайте учебную цель") {
+		t.Fatal("нет объяснения про цель")
+	}
+	if !strings.Contains(body, "ЕГЭ математика") {
+		t.Fatal("история скрыта без учебной цели")
+	}
+}
+
+func TestShowTrialResultRendersReview(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{resultView: &ResultView{
+		Session: Session{ID: sessionID, Kind: SessionKindMock, Status: SessionCompleted},
+		Result:  SessionResult{PrimaryScore: 10, MaxScore: 20, Status: ResultFinal},
+		Review: &TrialReviewData{
+			Available: true, ErrorCount: 3, UnavailableCount: 1, PendingCount: 2,
+		},
+	}})
+	context, recorder := testContext(http.MethodGet, "/app/trial/"+sessionID.String()+"/result", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.ShowTrialResult(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{"Разбор ошибок", "Недоступно в банке заданий: 1", "Ждут проверки (часть 2): 2"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("нет %q: %s", want, body)
+		}
+	}
+	if !strings.Contains(body, "/app/trial/"+sessionID.String()+"/review") {
+		t.Fatal("нет формы запуска разбора")
+	}
+}
+
+func TestShowTrialResultNoReviewAvailable(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{resultView: &ResultView{
+		Session: Session{ID: sessionID, Kind: SessionKindMock, Status: SessionCompleted},
+		Result:  SessionResult{PrimaryScore: 10, MaxScore: 20, Status: ResultFinal},
+		Review: &TrialReviewData{
+			Reason: "В этом пробнике нет проверенных ошибок части 1 для разбора.",
+		},
+	}})
+	context, recorder := testContext(http.MethodGet, "/app/trial/"+sessionID.String()+"/result", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.ShowTrialResult(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "нет проверенных ошибок") {
+		t.Fatal("нет объяснения причины")
+	}
+	if strings.Contains(body, "/app/trial/"+sessionID.String()+"/review") {
+		t.Fatal("кнопка разбора не должна показываться")
+	}
+}
+
+func TestSubmitStartTrialReviewRedirects(t *testing.T) {
+	sessionID := uuid.New()
+	reviewID := uuid.New()
+	handler := newTestHandler(&fakeService{reviewSession: &Session{ID: reviewID, Kind: SessionKindReview}})
+	context, recorder := testContext(http.MethodPost, "/app/trial/"+sessionID.String()+"/review", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.SubmitStartTrialReview(context)
+	context.Writer.WriteHeaderNow()
+
+	if recorder.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	if recorder.Header().Get("Location") != "/app/review/"+reviewID.String() {
+		t.Fatalf("редирект = %q", recorder.Header().Get("Location"))
+	}
+}
+
+func TestSubmitStartTrialReviewForeignNotFound(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{reviewStartErr: ErrNotFound})
+	context, recorder := testContext(http.MethodPost, "/app/trial/"+sessionID.String()+"/review", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.SubmitStartTrialReview(context)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+}
+
+func TestSubmitStartTrialReviewNoErrorsRedirects(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{reviewStartErr: ErrNoReviewTasks})
+	context, recorder := testContext(http.MethodPost, "/app/trial/"+sessionID.String()+"/review", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.SubmitStartTrialReview(context)
+	context.Writer.WriteHeaderNow()
+
+	if recorder.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	if recorder.Header().Get("Location") != "/app/trial/"+sessionID.String()+"/result" {
+		t.Fatalf("редирект = %q", recorder.Header().Get("Location"))
 	}
 }
 

@@ -92,6 +92,29 @@ type ReviewStartData struct {
 	ActiveSessionID uuid.UUID
 }
 
+// TrialHistoryItem — запись истории завершённых пробников.
+type TrialHistoryItem struct {
+	SessionID    uuid.UUID
+	FinishedAt   time.Time
+	ExamTitle    string
+	PrimaryScore float64
+	MaxScore     float64
+	TestScore    *int
+	Grade        *int
+	Status       ResultStatus
+}
+
+// TrialReviewData описывает состояние разбора ошибок конкретного пробника.
+type TrialReviewData struct {
+	Available        bool
+	Reason           string
+	ErrorCount       int
+	UnavailableCount int
+	PendingCount     int
+	HasActive        bool
+	ActiveSessionID  uuid.UUID
+}
+
 // SessionItemView объединяет элемент сессии, снимок и ответ.
 type SessionItemView struct {
 	Item     SessionItem
@@ -143,6 +166,7 @@ type ResultView struct {
 	Topics      []TopicBreakdown
 	Kims        []KimBreakdown
 	Preliminary bool
+	Review      *TrialReviewData
 }
 
 // BreakdownItem — строка разбивки результата.

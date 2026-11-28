@@ -36,6 +36,8 @@ type trialRepo struct {
 	savedTopics  []TopicMastery
 	savedKims    []KimMastery
 	createdPlan  *Plan
+	history      []TrialHistoryRow
+	sessionWrong []uuid.UUID
 }
 
 func (r *trialRepo) GetSessionByUser(_ context.Context, _ db.Querier, id, _ uuid.UUID) (*Session, error) {
@@ -115,6 +117,14 @@ func (r *trialRepo) CompleteSession(_ context.Context, _ db.Querier, _ uuid.UUID
 
 func (r *trialRepo) ListExpiredMockSessions(context.Context, db.Querier, time.Time, int) ([]Session, error) {
 	return r.expired, nil
+}
+
+func (r *trialRepo) ListCompletedMockSessions(context.Context, db.Querier, uuid.UUID, int) ([]TrialHistoryRow, error) {
+	return r.history, nil
+}
+
+func (r *trialRepo) ListIncorrectTaskIDsForSession(context.Context, db.Querier, uuid.UUID) ([]uuid.UUID, error) {
+	return r.sessionWrong, nil
 }
 
 func (r *trialRepo) UpsertSessionResult(_ context.Context, _ db.Querier, result *SessionResult) error {

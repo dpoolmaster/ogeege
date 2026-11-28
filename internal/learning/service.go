@@ -805,6 +805,13 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 	for _, entry := range payload.Kims {
 		view.Kims = append(view.Kims, KimBreakdown{KimNumberID: entry.KimNumberID, Number: kimNumbers[entry.KimNumberID], Correct: entry.Correct, Total: entry.Total})
 	}
+	if session.Kind == SessionKindMock {
+		plan, err := s.planTrialReview(ctx, userID, session, structure)
+		if err != nil {
+			return nil, err
+		}
+		view.Review = &plan.data
+	}
 
 	return view, nil
 }

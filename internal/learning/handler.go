@@ -30,6 +30,7 @@ type ServiceAPI interface {
 	StartReview(ctx context.Context, userID uuid.UUID) (*Session, error)
 	TrialStartData(ctx context.Context, userID uuid.UUID, examCode string) (TrialStartData, error)
 	StartTrial(ctx context.Context, userID uuid.UUID, examCode string) (*Session, error)
+	StartTrialReview(ctx context.Context, userID, sessionID uuid.UUID) (*Session, error)
 	SessionKind(ctx context.Context, userID, sessionID uuid.UUID) (string, error)
 	SessionView(ctx context.Context, userID, sessionID uuid.UUID) (SessionView, error)
 	SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid.UUID, raw string) (AnswerResult, error)
@@ -84,6 +85,7 @@ func (h *Handler) RegisterHTML(router gin.IRoutes) {
 	router.POST("/app/trial/:id/items/:itemId", h.SubmitTrialAnswer)
 	router.POST("/app/trial/:id/submit", h.SubmitTrialSession)
 	router.GET("/app/trial/:id/result", h.ShowTrialResult)
+	router.POST("/app/trial/:id/review", h.SubmitStartTrialReview)
 	router.GET("/app/gaps", h.ShowGaps)
 	router.GET("/app/plan", h.ShowPlan)
 	router.POST("/app/plan/replan", h.SubmitReplan)
@@ -304,7 +306,8 @@ func (h *Handler) ShowTrial(c *gin.Context) {
 	}
 	data, err := h.service.TrialStartData(c.Request.Context(), user.ID, c.Query("exam"))
 	if errors.Is(err, ErrNoGoal) {
-		data = TrialStartData{Reason: "Задайте учебную цель, чтобы пройти пробник."}
+		data.Available = false
+		data.Reason = "Задайте учебную цель, чтобы пройти пробник."
 		err = nil
 	}
 	if err != nil {
@@ -450,7 +453,31 @@ func (h *Handler) ShowTrialResult(c *gin.Context) {
 		h.renderError(c, http.StatusNotFound, "Пробник не найден")
 		return
 	}
-	h.render(c, http.StatusOK, TrialResultPage(h.brand, *view))
+	h.render(c, http.StatusOK, TrialResultPage(h.brand, *view, h.csrfToken(c)))
+}
+
+// SubmitStartTrialReview обрабатывает POST /app/trial/:id/review.
+func (h *Handler) SubmitStartTrialReview(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	sessionID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		return
+	}
+	session, err := h.service.StartTrialReview(c.Request.Context(), user.ID, sessionID)
+	if errors.Is(err, ErrNoReviewTasks) {
+		c.Redirect(http.StatusSeeOther, "/app/trial/"+sessionID.String()+"/result")
+		return
+	}
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	c.Redirect(http.StatusSeeOther, "/app/review/"+session.ID.String())
 }
 
 func (h *Handler) renderTrialStartError(c *gin.Context, userID uuid.UUID, err error) {

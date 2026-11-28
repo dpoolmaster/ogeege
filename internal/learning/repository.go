@@ -35,6 +35,8 @@ type Repository interface {
 	GetPlanItemForUser(ctx context.Context, q db.Querier, itemID, userID uuid.UUID) (*PlanItem, uuid.UUID, error)
 	ListDueTopicIDs(ctx context.Context, q db.Querier, userID uuid.UUID, now time.Time) ([]uuid.UUID, error)
 	ListIncorrectTaskIDs(ctx context.Context, q db.Querier, userID uuid.UUID) ([]uuid.UUID, error)
+	ListIncorrectTaskIDsForSession(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]uuid.UUID, error)
+	ListCompletedMockSessions(ctx context.Context, q db.Querier, userID uuid.UUID, limit int) ([]TrialHistoryRow, error)
 	ListSessionItems(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]SessionItem, error)
 	GetSessionItem(ctx context.Context, q db.Querier, sessionID, itemID uuid.UUID) (*SessionItem, error)
 	ListAnswers(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]Answer, error)
@@ -198,6 +200,36 @@ JOIN learning.session_items si ON si.id = a.session_item_id
 JOIN learning.sessions s ON s.id = si.session_id
 WHERE s.user_id = $1 AND a.is_correct = false
 ORDER BY si.task_id
+`
+
+const listIncorrectTaskIDsForSessionQuery = `
+SELECT si.task_id
+FROM learning.answers a
+JOIN learning.session_items si ON si.id = a.session_item_id
+WHERE si.session_id = $1
+  AND a.status = 'checked'
+  AND a.is_correct = false
+ORDER BY si.position
+`
+
+const listCompletedMockSessionsQuery = `
+SELECT
+    s.id,
+    s.exam_id,
+    s.finished_at,
+    COALESCE(r.primary_score, s.score_primary, 0)::float8,
+    COALESCE(r.max_score, 0)::float8,
+    r.test_score,
+    r.grade,
+    COALESCE(r.status, 'final')
+FROM learning.sessions s
+LEFT JOIN learning.session_results r ON r.session_id = s.id
+WHERE s.user_id = $1
+  AND s.kind = 'mock'
+  AND s.status = 'completed'
+  AND s.finished_at IS NOT NULL
+ORDER BY s.finished_at DESC, s.id DESC
+LIMIT $2
 `
 
 const createSessionItemQuery = `
@@ -567,6 +599,55 @@ func (r *PgRepository) ListIncorrectTaskIDs(ctx context.Context, q db.Querier, u
 	}
 
 	return ids, nil
+}
+
+// ListIncorrectTaskIDsForSession возвращает проверенные неверные задания сессии.
+func (r *PgRepository) ListIncorrectTaskIDsForSession(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.Query(ctx, listIncorrectTaskIDsForSessionQuery, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать ошибки пробника: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("прочитать ошибку пробника: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать ошибки пробника: %w", err)
+	}
+
+	return ids, nil
+}
+
+// ListCompletedMockSessions возвращает завершённые пробники ученика с результатами.
+func (r *PgRepository) ListCompletedMockSessions(ctx context.Context, q db.Querier, userID uuid.UUID, limit int) ([]TrialHistoryRow, error) {
+	rows, err := q.Query(ctx, listCompletedMockSessionsQuery, userID, normalizeBatchLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("выбрать историю пробников: %w", err)
+	}
+	defer rows.Close()
+
+	var items []TrialHistoryRow
+	for rows.Next() {
+		var item TrialHistoryRow
+		if err := rows.Scan(
+			&item.SessionID, &item.ExamID, &item.FinishedAt, &item.PrimaryScore, &item.MaxScore,
+			&item.TestScore, &item.Grade, &item.ResultStatus,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать пробник из истории: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать историю пробников: %w", err)
+	}
+
+	return items, nil
 }
 
 // ListSessionItems возвращает задания сессии.

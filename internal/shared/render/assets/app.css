@@ -299,6 +299,26 @@ table th {
 	margin-top: var(--v-space-4);
 }
 
+.v-trial-history {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.v-trial-history li {
+	padding: var(--v-space-2) 0;
+	border-bottom: 1px solid var(--v-line);
+	font-variant-numeric: tabular-nums;
+}
+
+.v-trial-history li:last-child {
+	border-bottom: 0;
+}
+
+.v-trial-history a {
+	font-weight: 600;
+}
+
 .v-card-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
