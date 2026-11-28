@@ -2,6 +2,7 @@ package learning
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -45,14 +46,15 @@ func (s *Service) trialHistory(ctx context.Context, userID uuid.UUID) ([]TrialHi
 }
 
 type trialReviewPlan struct {
-	data   TrialReviewData
-	tasks  []content.Task
-	active *Session
+	data    TrialReviewData
+	tasks   []content.Task
+	active  *Session
+	pending map[int]struct{}
 }
 
 // planTrialReview делит проверенные ошибки пробника на доступные и недоступные.
 func (s *Service) planTrialReview(ctx context.Context, userID uuid.UUID, session *Session, structure *examStructure) (trialReviewPlan, error) {
-	plan := trialReviewPlan{}
+	plan := trialReviewPlan{pending: map[int]struct{}{}}
 
 	active, err := s.repo.GetInProgressSession(ctx, s.db, userID, session.ExamID, SessionKindReview)
 	if err == nil {
@@ -63,13 +65,34 @@ func (s *Service) planTrialReview(ctx context.Context, userID uuid.UUID, session
 		return trialReviewPlan{}, err
 	}
 
+	items, err := s.repo.ListSessionItems(ctx, s.db, session.ID)
+	if err != nil {
+		return trialReviewPlan{}, err
+	}
+	extended := make(map[uuid.UUID]struct{}, len(items))
+	for _, item := range items {
+		var snapshot TaskSnapshot
+		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
+			continue
+		}
+		if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
+			continue
+		}
+		extended[item.TaskID] = struct{}{}
+		plan.pending[item.Position] = struct{}{}
+	}
+	plan.data.PendingCount = len(plan.pending)
+
 	taskIDs, err := s.repo.ListIncorrectTaskIDsForSession(ctx, s.db, session.ID)
 	if err != nil {
 		return trialReviewPlan{}, err
 	}
-	plan.data.ErrorCount = len(taskIDs)
 
 	for _, taskID := range taskIDs {
+		if _, ok := extended[taskID]; ok {
+			continue
+		}
+		plan.data.ErrorCount++
 		task, err := s.content.GetTask(ctx, taskID)
 		if err != nil {
 			if errors.Is(err, content.ErrNotFound) {
@@ -88,16 +111,6 @@ func (s *Service) planTrialReview(ctx context.Context, userID uuid.UUID, session
 			continue
 		}
 		plan.tasks = append(plan.tasks, *task)
-	}
-
-	answers, err := s.repo.ListAnswers(ctx, s.db, session.ID)
-	if err != nil {
-		return trialReviewPlan{}, err
-	}
-	for _, answer := range answers {
-		if answer.Status == AnswerPending {
-			plan.data.PendingCount++
-		}
 	}
 
 	plan.data.Available = plan.data.HasActive || len(plan.tasks) > 0

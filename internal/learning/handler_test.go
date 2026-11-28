@@ -604,6 +604,38 @@ func TestShowTrialResultRendersReview(t *testing.T) {
 	}
 }
 
+func TestShowTrialResultHighlightsPendingReview(t *testing.T) {
+	sessionID := uuid.New()
+	handler := newTestHandler(&fakeService{resultView: &ResultView{
+		Session: Session{ID: sessionID, Kind: SessionKindMock, Status: SessionCompleted},
+		Result:  SessionResult{PrimaryScore: 1, MaxScore: 5, Status: ResultPendingReview},
+		Items: []BreakdownItem{
+			{Position: 1, KimNumber: 1, Correct: false, Awarded: 0, MaxPoints: 1, Status: AnswerChecked, Reason: "не совпало"},
+			{Position: 2, KimNumber: 2, Awarded: 0, MaxPoints: 2, Status: AnswerChecked, Reason: "не совпало", NeedsReview: true},
+		},
+		Review: &TrialReviewData{Available: true, ErrorCount: 1, PendingCount: 1},
+	}})
+	context, recorder := testContext(http.MethodGet, "/app/trial/"+sessionID.String()+"/result", nil)
+	withUser(context)
+	context.Params = gin.Params{{Key: "id", Value: sessionID.String()}}
+
+	handler.ShowTrialResult(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, `class="v-table__row--warn"`) {
+		t.Fatal("строка части 2 не подсвечена")
+	}
+	if !strings.Contains(body, "ожидает проверки") {
+		t.Fatal("нет текстового статуса ожидания проверки")
+	}
+	if strings.Contains(body, "0 из 2") {
+		t.Fatal("для ожидающей проверки строки не должно быть нулевого балла")
+	}
+}
+
 func TestShowTrialResultNoReviewAvailable(t *testing.T) {
 	sessionID := uuid.New()
 	handler := newTestHandler(&fakeService{resultView: &ResultView{

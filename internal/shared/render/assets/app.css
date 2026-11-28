@@ -727,6 +727,14 @@ table th {
 	border-bottom: 0;
 }
 
+.v-table__row--warn td {
+	background: var(--v-warn-soft);
+}
+
+.v-table__row--warn td:first-child {
+	box-shadow: inset 3px 0 0 var(--v-warn);
+}
+
 .v-panel {
 	background: var(--v-surface);
 	border: 1px solid var(--v-line);

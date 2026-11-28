@@ -278,14 +278,20 @@ func trialResultRows(view ResultView) [][]string {
 	rows := make([][]string, 0, len(view.Items))
 	for _, item := range view.Items {
 		result := answerStatusLabel(item.Status)
-		switch item.Status {
-		case AnswerChecked:
+		awarded := scoreText(item.Awarded) + " из " + scoreText(item.MaxPoints)
+		reason := item.Reason
+		switch {
+		case item.NeedsReview:
+			result = "ожидает проверки"
+			reason = "ждёт проверки методиста"
+			awarded = "— из " + scoreText(item.MaxPoints)
+		case item.Status == AnswerChecked:
 			if item.Correct {
 				result = "верно"
 			} else {
 				result = "неверно"
 			}
-		case AnswerSubmitted:
+		case item.Status == AnswerSubmitted:
 			result = item.Reason
 		}
 		rows = append(rows, []string{
@@ -293,10 +299,23 @@ func trialResultRows(view ResultView) [][]string {
 			strconv.Itoa(item.KimNumber),
 			item.TopicTitle,
 			result,
-			scoreText(item.Awarded) + " из " + scoreText(item.MaxPoints),
-			item.Reason,
+			awarded,
+			reason,
 		})
 	}
 
 	return rows
+}
+
+func trialResultTones(view ResultView) []ui.Tone {
+	tones := make([]ui.Tone, 0, len(view.Items))
+	for _, item := range view.Items {
+		if item.NeedsReview {
+			tones = append(tones, ui.ToneWarn)
+			continue
+		}
+		tones = append(tones, "")
+	}
+
+	return tones
 }

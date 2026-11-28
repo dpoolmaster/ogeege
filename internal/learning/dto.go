@@ -171,15 +171,16 @@ type ResultView struct {
 
 // BreakdownItem — строка разбивки результата.
 type BreakdownItem struct {
-	Position   int
-	KimNumber  int
-	TopicTitle string
-	Correct    bool
-	Awarded    float64
-	MaxPoints  float64
-	Status     AnswerStatus
-	Reason     string
-	RawAnswer  string
+	Position    int
+	KimNumber   int
+	TopicTitle  string
+	Correct     bool
+	Awarded     float64
+	MaxPoints   float64
+	Status      AnswerStatus
+	Reason      string
+	RawAnswer   string
+	NeedsReview bool
 }
 
 // GapMapView описывает карту пробелов.

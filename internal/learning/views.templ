@@ -508,9 +508,10 @@ templ TrialResultPage(brand string, view ResultView, csrf string) {
 			}
 			@ui.Card(ui.CardProps{Title: "Разбивка по номерам КИМ", Meta: "Состояние каждого задания"}) {
 				@ui.Table(ui.TableProps{
-					Head:    []string{"№", "КИМ", "Тема", "Результат", "Баллы", "Причина"},
-					Caption: "Разбивка результата пробника",
-					Rows:    trialResultRows(view),
+					Head:     []string{"№", "КИМ", "Тема", "Результат", "Баллы", "Причина"},
+					Caption:  "Разбивка результата пробника",
+					Rows:     trialResultRows(view),
+					RowTones: trialResultTones(view),
 				})
 			}
 			if view.Review != nil {

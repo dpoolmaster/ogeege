@@ -165,10 +165,11 @@ type TabsProps struct {
 
 // TableProps описывает таблицу.
 type TableProps struct {
-	Head    []string
-	Rows    [][]string
-	Dense   bool
-	Caption string
+	Head     []string
+	Rows     [][]string
+	RowTones []Tone
+	Dense    bool
+	Caption  string
 }
 
 func (p TableProps) classes() string {
@@ -177,6 +178,14 @@ func (p TableProps) classes() string {
 	}
 
 	return "v-table"
+}
+
+func (p TableProps) rowClass(index int) string {
+	if index >= len(p.RowTones) || p.RowTones[index] == "" {
+		return ""
+	}
+
+	return "v-table__row--" + string(p.RowTones[index])
 }
 
 // PanelProps описывает боковую панель.

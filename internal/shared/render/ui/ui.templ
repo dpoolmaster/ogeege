@@ -130,8 +130,8 @@ templ Table(props TableProps) {
 				</thead>
 			}
 			<tbody>
-				for _, row := range props.Rows {
-					<tr>
+				for index, row := range props.Rows {
+					<tr class={ props.rowClass(index) }>
 						for _, cell := range row {
 							<td>{ cell }</td>
 						}
