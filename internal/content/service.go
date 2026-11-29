@@ -50,6 +50,7 @@ type Service struct {
 	clock    clock.Clock
 	shuffler Shuffler
 	logger   *slog.Logger
+	budget   AIBudget
 }
 
 // NewService создаёт сервис content.

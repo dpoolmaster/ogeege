@@ -69,6 +69,19 @@ func (f *fakeRepo) CreateRequest(_ context.Context, _ db.Querier, request *Reque
 	f.requests = append(f.requests, request)
 	return nil
 }
+func (f *fakeRepo) ListRequests(_ context.Context, _ db.Querier, filter RequestFilter) ([]Request, error) {
+	result := make([]Request, 0, len(f.requests))
+	for _, request := range f.requests {
+		if filter.Kind != "" && request.Kind != filter.Kind {
+			continue
+		}
+		if filter.Status != nil && request.Status != *filter.Status {
+			continue
+		}
+		result = append(result, *request)
+	}
+	return result, nil
+}
 func (f *fakeRepo) CreateReview(_ context.Context, _ db.Querier, review *Review) error {
 	f.reviews[review.AnswerID] = review
 	return nil
@@ -100,6 +113,9 @@ func (f *fakeRepo) UpsertUsage(_ context.Context, _ db.Querier, _ time.Time, tok
 }
 func (f *fakeRepo) GetUsage(context.Context, db.Querier, time.Time) (*UsageDaily, error) {
 	return f.usage, nil
+}
+func (f *fakeRepo) ListUsage(context.Context, db.Querier, UsageFilter) ([]UsageDaily, error) {
+	return []UsageDaily{*f.usage}, nil
 }
 
 func activeTemplate() *Template {

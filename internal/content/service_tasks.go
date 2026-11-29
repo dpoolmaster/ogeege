@@ -32,6 +32,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 		TopicID:             in.TopicID,
 		Difficulty:          in.Difficulty,
 		StatementMD:         strings.TrimSpace(in.StatementMD),
+		StatementRaw:        strings.TrimSpace(in.StatementRaw),
 		AnswerSpec:          in.AnswerSpec,
 		AnswerDisplay:       strings.TrimSpace(in.AnswerDisplay),
 		ReferenceSolutionMD: strings.TrimSpace(in.ReferenceSolutionMD),
@@ -81,6 +82,7 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 	updated.TopicID = in.TopicID
 	updated.Difficulty = in.Difficulty
 	updated.StatementMD = strings.TrimSpace(in.StatementMD)
+	updated.StatementRaw = strings.TrimSpace(in.StatementRaw)
 	updated.AnswerSpec = in.AnswerSpec
 	updated.AnswerDisplay = strings.TrimSpace(in.AnswerDisplay)
 	updated.ReferenceSolutionMD = strings.TrimSpace(in.ReferenceSolutionMD)
@@ -107,6 +109,7 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 				TaskID:              task.ID,
 				Version:             task.Version,
 				StatementMD:         task.StatementMD,
+				StatementRaw:        task.StatementRaw,
 				AnswerSpec:          task.AnswerSpec,
 				AnswerDisplay:       task.AnswerDisplay,
 				ReferenceSolutionMD: task.ReferenceSolutionMD,

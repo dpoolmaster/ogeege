@@ -16,6 +16,7 @@ import (
 	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/content/fipi"
 	"oge-ege/internal/help"
 	"oge-ege/internal/learning"
 	"oge-ege/internal/notify"
@@ -102,6 +103,7 @@ func run() error {
 		})
 	}
 	aiService := ai.NewService(ai.NewPgRepository(), pool, txManager, clk, aiClient, cfg.AI, logger)
+	contentService.SetAIBudget(aiService)
 	reviewService := review.NewService(review.NewPgRepository(), pool, txManager, clk, cfg.Review.SLAHours, logger)
 	reviewWorker := review.NewWorker(reviewService, reviewEscalation, logger)
 
@@ -137,6 +139,42 @@ func run() error {
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
+
+	importWorker := fipi.NewWorker(contentService, func(job *content.ImportJob) *fipi.Pipeline {
+		bankBaseURL := fipi.BankBaseURL(job.Settings.SourceBank, cfg.Import.FipiBaseURL, cfg.Import.OgeBaseURL)
+		client := fipi.NewClient(fipi.Options{
+			BaseURL:     bankBaseURL,
+			UserAgent:   cfg.Import.UserAgent,
+			MinInterval: time.Duration(job.Settings.DelayMS) * time.Millisecond,
+			MaxAttempts: job.Settings.MaxAttempts,
+			Concurrency: job.Settings.Concurrency,
+			Timeout:     30 * time.Second,
+			Logger:      logger,
+		})
+		source := fipi.NewSolveClient(client)
+		externalClient := fipi.NewClient(fipi.Options{
+			BaseURL:     cfg.Import.SdamgiaBaseURL,
+			UserAgent:   cfg.Import.UserAgent,
+			MinInterval: time.Duration(job.Settings.DelayMS) * time.Millisecond,
+			MaxAttempts: job.Settings.MaxAttempts,
+			Concurrency: job.Settings.Concurrency,
+			Timeout:     30 * time.Second,
+			Logger:      logger,
+		})
+
+		return fipi.NewPipeline(fipi.PipelineOptions{
+			Store:           contentService,
+			Lister:          fipi.NewHTTPLister(client, bankBaseURL),
+			Fetcher:         fipi.NewHTTPFetcher(client, bankBaseURL),
+			Matcher:         fipi.NewMatcher(contentService),
+			Strategy:        fipi.NewStrategy(source, aiService, job.Settings.MaxAttempts),
+			Source:          source,
+			External:        fipi.NewSdamgiaSource(externalClient, cfg.Import.SdamgiaBaseURL, 3),
+			ExternalMatcher: fipi.NewExternalMatcher(0.6),
+			Clock:           clk,
+			Logger:          logger,
+		})
+	}, cfg.Import.WorkerInterval, logger)
 
 	publicRepo := publicsite.NewPgRepository()
 	publicService := publicsite.NewService(
@@ -180,6 +218,7 @@ func run() error {
 	go notifyWorker.Run(workerCtx)
 	go sessionWorker.Run(workerCtx)
 	go reviewWorker.Run(workerCtx)
+	go importWorker.Run(workerCtx)
 
 	serverErr := make(chan error, 1)
 	go func() {

@@ -187,6 +187,7 @@ type Task struct {
 	TopicID             *uuid.UUID
 	Difficulty          Difficulty
 	StatementMD         string
+	StatementRaw        string
 	AnswerSpec          json.RawMessage
 	AnswerDisplay       string
 	ReferenceSolutionMD string
@@ -217,6 +218,7 @@ type TaskVersion struct {
 	TaskID              uuid.UUID
 	Version             int
 	StatementMD         string
+	StatementRaw        string
 	AnswerSpec          json.RawMessage
 	AnswerDisplay       string
 	ReferenceSolutionMD string
@@ -349,6 +351,7 @@ type TaskInput struct {
 	TopicID             *uuid.UUID
 	Difficulty          Difficulty
 	StatementMD         string
+	StatementRaw        string
 	AnswerSpec          json.RawMessage
 	AnswerDisplay       string
 	ReferenceSolutionMD string
@@ -440,6 +443,7 @@ type ImportItem struct {
 	TopicID             *uuid.UUID
 	Difficulty          Difficulty
 	StatementMD         string
+	StatementRaw        string
 	AnswerSpec          json.RawMessage
 	AnswerDisplay       string
 	ReferenceSolutionMD string

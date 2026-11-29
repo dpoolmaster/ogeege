@@ -88,6 +88,23 @@ type ContentAdmin interface {
 
 	ListScoreScales(ctx context.Context, examYearID uuid.UUID) ([]content.ScoreScale, error)
 	ReplaceScoreScales(ctx context.Context, in content.ScoreScaleInput) ([]content.ScoreScale, error)
+
+	CreateImportJob(ctx context.Context, in content.ImportJobInput) (*content.ImportJob, error)
+	CloneExamYear(ctx context.Context, sourceYearID, targetYearID uuid.UUID, actor *uuid.UUID) (*content.ExamYearCloneReport, error)
+	GetImportPreset(ctx context.Context, examYearID uuid.UUID) (*content.ImportPreset, error)
+	GetImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
+	ListImportJobs(ctx context.Context, filter content.ImportJobFilter) ([]content.ImportJob, error)
+	StartImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
+	PauseImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
+	ResumeImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
+	CancelImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
+	ListImportItems(ctx context.Context, filter content.ImportItemFilter) ([]content.ImportQueueItem, error)
+	GetImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
+	ImportItemCounts(ctx context.Context, jobID uuid.UUID) (map[content.ImportItemStatus]int, error)
+	ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]content.ImportReasonCount, error)
+	ListExternalMatches(ctx context.Context, itemID uuid.UUID) ([]content.ExternalTaskMatch, error)
+	GetExternalTask(ctx context.Context, id uuid.UUID) (*content.ExternalTask, error)
+	DecideExternalMatch(ctx context.Context, id uuid.UUID, decision content.ExternalMatchStatus, decidedBy *uuid.UUID) (*content.ExternalTaskMatch, error)
 }
 
 // UserAdmin описывает административные операции над пользователями.
@@ -105,6 +122,8 @@ type PromptAdmin interface {
 	CreateTemplateVersion(ctx context.Context, in ai.TemplateInput) (*ai.Template, error)
 	ActivateTemplate(ctx context.Context, id uuid.UUID) (*ai.Template, error)
 	TestTemplate(ctx context.Context, id uuid.UUID, in ai.TestTemplateInput) (*ai.ExtendedCheckResult, error)
+	ListRequests(ctx context.Context, filter ai.RequestFilter) ([]ai.Request, error)
+	UsageHistory(ctx context.Context, filter ai.UsageFilter) ([]ai.UsageDaily, error)
 }
 
 // ReviewAdmin описывает административную очередь ручной проверки.
@@ -1010,4 +1029,211 @@ func mustJSON(value any, logger *slog.Logger) json.RawMessage {
 	}
 
 	return data
+}
+
+// ImportJobDetail — карточка работы импорта со счётчиками и причинами.
+type ImportJobDetail struct {
+	Job     *content.ImportJob
+	Counts  map[content.ImportItemStatus]int
+	Reasons []content.ImportReasonCount
+}
+
+// ImportItemCard — карточка элемента импорта со снимками внешних решений.
+type ImportItemCard struct {
+	Item     *content.ImportQueueItem
+	Matches  []content.ExternalTaskMatch
+	External map[uuid.UUID]*content.ExternalTask
+}
+
+// CreateImportJob создаёт работу импорта.
+func (s *Service) CreateImportJob(ctx context.Context, actor Actor, in content.ImportJobInput) (*content.ImportJob, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+	in.CreatedBy = &actor.ID
+	job, err := s.content.CreateImportJob(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "create", "import_job", &job.ID, nil, job)
+
+	return job, nil
+}
+
+// CloneExamYear переносит задания прошлого года в новый.
+func (s *Service) CloneExamYear(ctx context.Context, actor Actor, sourceYearID, targetYearID uuid.UUID) (*content.ExamYearCloneReport, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+	report, err := s.content.CloneExamYear(ctx, sourceYearID, targetYearID, &actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "clone", "exam_year", &targetYearID, nil, report)
+
+	return report, nil
+}
+
+// GetImportPreset возвращает сохранённые настройки источника для трека.
+func (s *Service) GetImportPreset(ctx context.Context, actor Actor, examYearID uuid.UUID) (*content.ImportPreset, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.GetImportPreset(ctx, examYearID)
+}
+
+// ListImportJobs возвращает список работ импорта.
+func (s *Service) ListImportJobs(ctx context.Context, actor Actor, filter content.ImportJobFilter) ([]content.ImportJob, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.ListImportJobs(ctx, filter)
+}
+
+// GetImportJobDetail возвращает работу со счётчиками и причинами.
+func (s *Service) GetImportJobDetail(ctx context.Context, actor Actor, id uuid.UUID) (*ImportJobDetail, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	job, err := s.content.GetImportJob(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.content.ImportItemCounts(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	reasons, err := s.content.ImportReviewReport(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ImportJobDetail{Job: job, Counts: counts, Reasons: reasons}, nil
+}
+
+// StartImportJob запускает работу импорта.
+func (s *Service) StartImportJob(ctx context.Context, actor Actor, id uuid.UUID) (*content.ImportJob, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+
+	return s.changeImportStatus(ctx, actor, id, "start", s.content.StartImportJob)
+}
+
+// PauseImportJob ставит работу на паузу.
+func (s *Service) PauseImportJob(ctx context.Context, actor Actor, id uuid.UUID) (*content.ImportJob, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+
+	return s.changeImportStatus(ctx, actor, id, "pause", s.content.PauseImportJob)
+}
+
+// ResumeImportJob возобновляет работу.
+func (s *Service) ResumeImportJob(ctx context.Context, actor Actor, id uuid.UUID) (*content.ImportJob, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+
+	return s.changeImportStatus(ctx, actor, id, "resume", s.content.ResumeImportJob)
+}
+
+// CancelImportJob отменяет работу.
+func (s *Service) CancelImportJob(ctx context.Context, actor Actor, id uuid.UUID) (*content.ImportJob, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+
+	return s.changeImportStatus(ctx, actor, id, "cancel", s.content.CancelImportJob)
+}
+
+func (s *Service) changeImportStatus(ctx context.Context, actor Actor, id uuid.UUID, action string, change func(context.Context, uuid.UUID) (*content.ImportJob, error)) (*content.ImportJob, error) {
+	before, err := s.content.GetImportJob(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	job, err := change(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, action, "import_job", &id, before, job)
+
+	return job, nil
+}
+
+// ListImportItems возвращает элементы работы.
+func (s *Service) ListImportItems(ctx context.Context, actor Actor, filter content.ImportItemFilter) ([]content.ImportQueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.ListImportItems(ctx, filter)
+}
+
+// GetImportItemCard возвращает элемент с привязками внешних решений.
+func (s *Service) GetImportItemCard(ctx context.Context, actor Actor, id uuid.UUID) (*ImportItemCard, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	item, err := s.content.GetImportItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := s.content.ListExternalMatches(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	external := make(map[uuid.UUID]*content.ExternalTask, len(matches))
+	for _, match := range matches {
+		if _, ok := external[match.ExternalTaskID]; ok {
+			continue
+		}
+		task, err := s.content.GetExternalTask(ctx, match.ExternalTaskID)
+		if err != nil {
+			return nil, err
+		}
+		external[match.ExternalTaskID] = task
+	}
+
+	return &ImportItemCard{Item: item, Matches: matches, External: external}, nil
+}
+
+// DecideImportMatch принимает или отклоняет привязку внешнего снимка.
+func (s *Service) DecideImportMatch(ctx context.Context, actor Actor, id uuid.UUID, decision content.ExternalMatchStatus) (*content.ExternalTaskMatch, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	match, err := s.content.DecideExternalMatch(ctx, id, decision, &actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "decide", "external_match", &id, nil, match)
+
+	return match, nil
+}
+
+// ListAIRequests возвращает журнал обращений к AI-провайдеру.
+func (s *Service) ListAIRequests(ctx context.Context, actor Actor, filter ai.RequestFilter) ([]ai.Request, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+
+	return s.prompts.ListRequests(ctx, filter)
+}
+
+// AIUsageHistory возвращает суточную статистику AI.
+func (s *Service) AIUsageHistory(ctx context.Context, actor Actor, filter ai.UsageFilter) ([]ai.UsageDaily, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.prompts == nil {
+		return nil, errors.New("AI не подключён")
+	}
+
+	return s.prompts.UsageHistory(ctx, filter)
 }

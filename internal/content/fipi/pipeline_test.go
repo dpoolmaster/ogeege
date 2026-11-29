@@ -1,0 +1,459 @@
+package fipi
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"oge-ege/internal/content"
+)
+
+type fakePipelineStore struct {
+	job          *content.ImportJob
+	items        map[uuid.UUID]*content.ImportQueueItem
+	order        []uuid.UUID
+	tasksByHash  map[string]*content.Task
+	external     []*content.ExternalTask
+	matches      []*content.ExternalTaskMatch
+	processed    []content.ImportItemStatus
+	paused       bool
+	completed    bool
+	limitReached bool
+}
+
+func newFakePipelineStore(job *content.ImportJob) *fakePipelineStore {
+	return &fakePipelineStore{
+		job:         job,
+		items:       make(map[uuid.UUID]*content.ImportQueueItem),
+		tasksByHash: make(map[string]*content.Task),
+	}
+}
+
+func (s *fakePipelineStore) GetImportJob(context.Context, uuid.UUID) (*content.ImportJob, error) {
+	return s.job, nil
+}
+
+func (s *fakePipelineStore) SaveImportJob(_ context.Context, job *content.ImportJob) error {
+	s.job = job
+	return nil
+}
+
+func (s *fakePipelineStore) SetImportJobStatus(_ context.Context, _ uuid.UUID, status content.ImportJobStatus, _ string) error {
+	s.job.Status = status
+	if status == content.ImportJobCompleted {
+		s.completed = true
+	}
+	return nil
+}
+
+func (s *fakePipelineStore) NextImportBatch(_ context.Context, _ uuid.UUID, limit int) ([]content.ImportQueueItem, error) {
+	var result []content.ImportQueueItem
+	for _, id := range s.order {
+		item := s.items[id]
+		if item.Status != content.ImportItemPending && item.Status != content.ImportItemMapped {
+			continue
+		}
+		result = append(result, *item)
+		if len(result) >= limit {
+			break
+		}
+	}
+
+	return result, nil
+}
+
+func (s *fakePipelineStore) AddImportItems(_ context.Context, _ uuid.UUID, items []content.ImportQueueItem) ([]content.ImportQueueItem, error) {
+	created := make([]content.ImportQueueItem, 0, len(items))
+	for index := range items {
+		id := uuid.Must(uuid.NewV7())
+		items[index].ID = id
+		s.items[id] = &items[index]
+		s.order = append(s.order, id)
+		created = append(created, items[index])
+	}
+
+	return created, nil
+}
+
+func (s *fakePipelineStore) SaveImportItem(_ context.Context, item *content.ImportQueueItem, next content.ImportItemStatus) error {
+	item.Status = next
+	s.items[item.ID] = item
+	return nil
+}
+
+func (s *fakePipelineStore) RecordProcessedItem(_ context.Context, _ *content.ImportJob, status content.ImportItemStatus) error {
+	s.processed = append(s.processed, status)
+	return nil
+}
+
+func (s *fakePipelineStore) DailyLimitReached(context.Context, *content.ImportJob) (bool, string) {
+	if s.limitReached {
+		return true, "достигнут суточный лимит заданий"
+	}
+
+	return false, ""
+}
+
+func (s *fakePipelineStore) PauseImportJobForLimit(_ context.Context, _ uuid.UUID, _ string) (*content.ImportJob, error) {
+	s.paused = true
+	s.job.Status = content.ImportJobPaused
+	return s.job, nil
+}
+
+func (s *fakePipelineStore) MaterializeImportItem(_ context.Context, itemID uuid.UUID, _ *uuid.UUID) (*content.Task, error) {
+	item := s.items[itemID]
+	if item.TaskID != nil {
+		return &content.Task{ID: *item.TaskID}, nil
+	}
+	taskID := uuid.Must(uuid.NewV7())
+	item.TaskID = &taskID
+	item.Status = content.ImportItemImported
+	return &content.Task{ID: taskID}, nil
+}
+
+func (s *fakePipelineStore) FindDuplicateTask(_ context.Context, _ uuid.UUID, statementMD string) (*content.Task, error) {
+	return s.tasksByHash[string(content.ContentHash(statementMD))], nil
+}
+
+func (s *fakePipelineStore) UpsertExternalTask(_ context.Context, task *content.ExternalTask) (*content.ExternalTask, error) {
+	if task.ID == uuid.Nil {
+		task.ID = uuid.Must(uuid.NewV7())
+	}
+	s.external = append(s.external, task)
+	return task, nil
+}
+
+func (s *fakePipelineStore) CreateExternalMatch(_ context.Context, match *content.ExternalTaskMatch) (*content.ExternalTaskMatch, error) {
+	if match.ID == uuid.Nil {
+		match.ID = uuid.Must(uuid.NewV7())
+	}
+	s.matches = append(s.matches, match)
+	return match, nil
+}
+
+func (s *fakePipelineStore) AcceptedExternalAnswer(context.Context, uuid.UUID) (string, bool, error) {
+	return "", false, nil
+}
+
+type fakeLister struct {
+	entries []ListEntry
+	calls   int
+}
+
+func (l *fakeLister) List(context.Context, *content.ImportJob) ([]ListEntry, bool, error) {
+	l.calls++
+	if l.calls > 1 {
+		return nil, true, nil
+	}
+
+	return l.entries, false, nil
+}
+
+type fakeFetcher struct {
+	tasks map[string]*ParsedTask
+	err   error
+}
+
+func (f *fakeFetcher) Fetch(_ context.Context, rawURL string) (*ParsedTask, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	task, ok := f.tasks[rawURL]
+	if !ok {
+		return nil, ErrUnavailable
+	}
+
+	return task, nil
+}
+
+type pipelineFixture struct {
+	store    *fakePipelineStore
+	ai       *fakeSuggester
+	source   *fakeSource
+	pipeline *Pipeline
+	url      string
+}
+
+func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Verdict, answers []string, degraded bool) *pipelineFixture {
+	t.Helper()
+	examID := uuid.Must(uuid.NewV7())
+	yearID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
+	taskURL := "https://ege.fipi.ru/bank/task.html?guid=AC437B34557F88EA4115D2F374B0A07B"
+
+	job := &content.ImportJob{
+		ID:         uuid.Must(uuid.NewV7()),
+		Kind:       content.ImportKindFipiScan,
+		ExamYearID: yearID,
+		Status:     content.ImportJobRunning,
+		Settings:   content.ImportJobSettings{PageSize: 10, MaxAttempts: 3},
+		CreatedAt:  time.Now(),
+		UpdatedAt:  time.Now(),
+	}
+	store := newFakePipelineStore(job)
+
+	catalog := &fakeCatalog{
+		year:   &content.ExamYear{ID: yearID, ExamID: examID},
+		topics: []content.Topic{{ID: topicID, ExamID: examID, Code: "1.1", Title: "Тема 1"}},
+		links:  []content.KimTopic{{KimNumberID: kimID, TopicID: topicID}},
+		kims:   map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, Part: 1, MaxPrimaryScore: 2}},
+	}
+
+	lister := &fakeLister{entries: []ListEntry{{
+		GUID: "AC437B34557F88EA4115D2F374B0A07B", ExternalID: "AC437B34557F88EA4115D2F374B0A07B",
+		URL: taskURL, Number: 1, KESCodes: []string{"1.1"}, AnswerType: answerType,
+	}}}
+	fetcher := &fakeFetcher{tasks: map[string]*ParsedTask{
+		taskURL: {
+			GUID: "AC437B34557F88EA4115D2F374B0A07B", ExternalID: "AC437B34557F88EA4115D2F374B0A07B",
+			URL: taskURL, Number: 1, KESCodes: []string{"1.1"}, AnswerType: answerType,
+			Difficulty: content.DifficultyEasy, StatementMD: "2+2",
+			Options: []content.ImportOption{{Label: "1", ContentMD: "4"}, {Label: "2", ContentMD: "5"}},
+		},
+	}}
+	source := &fakeSource{verdicts: verdicts}
+	ai := &fakeSuggester{answers: answers, degraded: degraded}
+	strategy := NewStrategy(source, ai, 3)
+
+	pipeline := NewPipeline(PipelineOptions{
+		Store:    store,
+		Lister:   lister,
+		Fetcher:  fetcher,
+		Matcher:  NewMatcher(catalog),
+		Strategy: strategy,
+		Source:   source,
+	})
+
+	return &pipelineFixture{store: store, ai: ai, source: source, pipeline: pipeline, url: taskURL}
+}
+
+func (f *pipelineFixture) onlyItem(t *testing.T) *content.ImportQueueItem {
+	t.Helper()
+	if len(f.store.order) != 1 {
+		t.Fatalf("элементов = %d, ожидался 1", len(f.store.order))
+	}
+
+	return f.store.items[f.store.order[0]]
+}
+
+func TestPipelineSuccess(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemImported {
+		t.Fatalf("статус элемента = %s, ожидался imported", item.Status)
+	}
+	if item.TaskID == nil {
+		t.Fatal("задание не материализовано")
+	}
+	if !fixture.store.completed {
+		t.Fatal("работа не завершена")
+	}
+	if len(fixture.store.processed) != 1 || fixture.store.processed[0] != content.ImportItemVerified {
+		t.Fatalf("обработанные статусы = %v", fixture.store.processed)
+	}
+}
+
+func TestPipelineDuplicateSkipsAI(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+	fixture.store.tasksByHash[string(content.ContentHash("2+2"))] = &content.Task{ID: uuid.Must(uuid.NewV7())}
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemDuplicate {
+		t.Fatalf("статус элемента = %s, ожидался duplicate", item.Status)
+	}
+	if fixture.ai.calls != 0 || fixture.source.calls != 0 {
+		t.Fatalf("для дубликата не должно быть вызовов AI (%d) и источника (%d)", fixture.ai.calls, fixture.source.calls)
+	}
+}
+
+func TestPipelineUnconfirmedAnswerNeedsReview(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{}, []string{"5"}, false)
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemNeedsReview {
+		t.Fatalf("статус элемента = %s, ожидался needs_review", item.Status)
+	}
+	if item.ReviewReason == "" {
+		t.Fatal("не указана причина ручной проверки")
+	}
+}
+
+func TestPipelinePausesAndResumes(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, true)
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+	if !fixture.store.paused {
+		t.Fatal("работа не поставлена на паузу")
+	}
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemMapped {
+		t.Fatalf("статус элемента после паузы = %s, ожидался mapped", item.Status)
+	}
+
+	fixture.ai.degraded = false
+	fixture.store.job.Status = content.ImportJobRunning
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("возобновить конвейер: %v", err)
+	}
+	if fixture.onlyItem(t).Status != content.ImportItemImported {
+		t.Fatalf("элемент не импортирован после возобновления: %s", fixture.onlyItem(t).Status)
+	}
+}
+
+func TestPipelinePausesOnDailyLimit(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+	fixture.store.limitReached = true
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+	if !fixture.store.paused {
+		t.Fatal("работа не поставлена на паузу при суточном пределе")
+	}
+	if len(fixture.store.order) != 0 {
+		t.Fatal("элементы не должны обрабатываться при достигнутом пределе")
+	}
+}
+
+func TestPipelineExtendedMaterializesWithoutAI(t *testing.T) {
+	fixture := newPipelineFixture(t, "extended", nil, nil, false)
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+	if fixture.ai.calls != 0 || fixture.source.calls != 0 {
+		t.Fatal("часть 2 не должна проверяться через AI и источник")
+	}
+	if fixture.onlyItem(t).Status != content.ImportItemImported {
+		t.Fatalf("статус = %s, ожидался imported", fixture.onlyItem(t).Status)
+	}
+}
+
+func TestBankBaseURL(t *testing.T) {
+	tests := []struct {
+		name string
+		bank content.ImportBank
+		want string
+	}{
+		{name: "егэ по умолчанию", bank: "", want: "https://ege.fipi.ru"},
+		{name: "егэ явно", bank: content.ImportBankEGE, want: "https://ege.fipi.ru"},
+		{name: "огэ", bank: content.ImportBankOGE, want: "https://oge.fipi.ru"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := BankBaseURL(tt.bank, "https://ege.fipi.ru", "https://oge.fipi.ru")
+			if got != tt.want {
+				t.Fatalf("BankBaseURL(%q) = %q, ожидалось %q", tt.bank, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestListURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings content.ImportJobSettings
+		cursor   content.ImportCursor
+		want     string
+	}{
+		{
+			name:     "адрес по умолчанию",
+			settings: content.ImportJobSettings{ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0"},
+			cursor:   content.ImportCursor{Page: 2},
+			want:     "https://oge.fipi.ru/bank/index.php?proj=DE0E276E497AB3784C3FC4CC20248DC0&page=3",
+		},
+		{
+			name: "шаблон ссылки",
+			settings: content.ImportJobSettings{
+				ProjectGUID: "ABC",
+				ListURL:     "https://example.invalid/list?proj={project}&page={page}&kes={kes}",
+				KesCodes:    []string{"1.1", "1.2"},
+			},
+			cursor: content.ImportCursor{Page: 0},
+			want:   "https://example.invalid/list?proj=ABC&page=1&kes=1.1%2C1.2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			job := &content.ImportJob{Settings: tt.settings, Cursor: tt.cursor}
+			if got := listURL("https://oge.fipi.ru", job); got != tt.want {
+				t.Fatalf("listURL = %q, ожидалось %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFillBatchStopsAtPageTo(t *testing.T) {
+	job := &content.ImportJob{
+		ID:       uuid.Must(uuid.NewV7()),
+		Status:   content.ImportJobRunning,
+		Settings: content.ImportJobSettings{PageTo: 2, PageSize: 50},
+		Cursor:   content.ImportCursor{Page: 2},
+	}
+	store := newFakePipelineStore(job)
+	lister := &fakeLister{}
+	pipeline := NewPipeline(PipelineOptions{Store: store, Lister: lister})
+
+	done, err := pipeline.fillBatch(context.Background(), job)
+	if err != nil {
+		t.Fatalf("fillBatch: %v", err)
+	}
+	if !done {
+		t.Fatal("ожидалось завершение работы по верхней границе страниц")
+	}
+	if lister.calls != 0 {
+		t.Fatalf("список запрашивался %d раз, ожидалось 0", lister.calls)
+	}
+	if store.job.Status != content.ImportJobCompleted {
+		t.Fatalf("статус = %s, ожидался completed", store.job.Status)
+	}
+}
+
+func TestFillBatchAdvancesWithinPageRange(t *testing.T) {
+	job := &content.ImportJob{
+		ID:       uuid.Must(uuid.NewV7()),
+		Status:   content.ImportJobRunning,
+		Settings: content.ImportJobSettings{PageFrom: 3, PageTo: 3, PageSize: 50},
+		Cursor:   content.ImportCursor{Page: 2},
+	}
+	store := newFakePipelineStore(job)
+	lister := &fakeLister{entries: []ListEntry{{
+		GUID: "AC437B34557F88EA4115D2F374B0A07B", ExternalID: "AC437B34557F88EA4115D2F374B0A07B",
+		URL: "https://example.invalid/task", AnswerType: "short",
+	}}}
+	pipeline := NewPipeline(PipelineOptions{Store: store, Lister: lister})
+
+	done, err := pipeline.fillBatch(context.Background(), job)
+	if err != nil {
+		t.Fatalf("fillBatch: %v", err)
+	}
+	if done {
+		t.Fatal("работа не должна завершаться до обработки страницы")
+	}
+	if job.Cursor.Page != 3 {
+		t.Fatalf("курсор = %d, ожидалось 3", job.Cursor.Page)
+	}
+	if job.Total != 1 {
+		t.Fatalf("всего элементов = %d, ожидался 1", job.Total)
+	}
+}

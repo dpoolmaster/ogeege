@@ -3,6 +3,10 @@ import { ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
 
+const props = defineProps({
+  section: { type: String, default: '' },
+  inline: { type: Boolean, default: false }
+})
 const route = useRoute()
 const dialog = ref(null)
 const title = ref('')
@@ -11,6 +15,9 @@ const error = ref('')
 const loading = ref(false)
 
 function sectionId() {
+  if (props.section) {
+    return props.section
+  }
   const path = route.path.replace(/^\/+|\/+$/g, '')
   return path ? 'admin-' + path : ''
 }
@@ -54,22 +61,24 @@ function closeOnBackdrop(event) {
 <template>
   <button
     type="button"
-    class="admin-help-button"
+    :class="['admin-help-button', { 'admin-help-button--inline': inline }]"
     aria-label="Справка по разделу"
     title="Справка по разделу"
     @click="open"
   >
     ?
   </button>
-  <dialog ref="dialog" class="admin-help-dialog" @click="closeOnBackdrop">
-    <article>
-      <header>
-        <strong>{{ title || 'Справка' }}</strong>
-        <button type="button" class="admin-help-close" aria-label="Закрыть" @click="close">×</button>
-      </header>
-      <p v-if="loading" aria-busy="true">Загрузка...</p>
-      <p v-else-if="error" class="admin-error">{{ error }}</p>
-      <div v-else class="admin-help-body" v-html="html"></div>
-    </article>
-  </dialog>
+  <Teleport to="body">
+    <dialog ref="dialog" class="admin-help-dialog" @click="closeOnBackdrop">
+      <article>
+        <header>
+          <strong>{{ title || 'Справка' }}</strong>
+          <button type="button" class="admin-help-close" aria-label="Закрыть" @click="close">×</button>
+        </header>
+        <p v-if="loading" aria-busy="true">Загрузка...</p>
+        <p v-else-if="error" class="admin-error">{{ error }}</p>
+        <div v-else class="admin-help-body" v-html="html"></div>
+      </article>
+    </dialog>
+  </Teleport>
 </template>

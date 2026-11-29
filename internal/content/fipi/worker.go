@@ -1,0 +1,74 @@
+package fipi
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"time"
+
+	"oge-ege/internal/content"
+)
+
+// JobProvider возвращает активную работу импорта.
+type JobProvider interface {
+	GetActiveImportJob(ctx context.Context) (*content.ImportJob, error)
+}
+
+// PipelineFactory создаёт конвейер для конкретной работы с её настройками.
+type PipelineFactory func(job *content.ImportJob) *Pipeline
+
+// Worker запускает единственную активную работу импорта.
+type Worker struct {
+	jobs     JobProvider
+	factory  PipelineFactory
+	interval time.Duration
+	logger   *slog.Logger
+}
+
+// NewWorker создаёт фоновый обработчик импорта.
+func NewWorker(jobs JobProvider, factory PipelineFactory, interval time.Duration, logger *slog.Logger) *Worker {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+
+	return &Worker{jobs: jobs, factory: factory, interval: interval, logger: logger}
+}
+
+// Run обрабатывает активные работы до отмены контекста.
+func (w *Worker) Run(ctx context.Context) {
+	ticker := time.NewTicker(w.interval)
+	defer ticker.Stop()
+
+	for {
+		if err := w.tick(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			w.logger.Error("обработка импорта завершилась ошибкой", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (w *Worker) tick(ctx context.Context) error {
+	job, err := w.jobs.GetActiveImportJob(ctx)
+	if errors.Is(err, content.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if job.Status != content.ImportJobRunning {
+		return nil
+	}
+
+	return w.factory(job).Run(ctx, job.ID)
+}

@@ -27,6 +27,11 @@ const (
 	RequestError   RequestStatus = "error"
 )
 
+// Valid сообщает, известен ли статус обращения.
+func (s RequestStatus) Valid() bool {
+	return s == RequestSuccess || s == RequestError
+}
+
 // Коды шаблонов промптов.
 const (
 	TemplateCheckExtended   = "check_extended_answer"
@@ -34,6 +39,7 @@ const (
 	TemplateSessionSummary  = "session_summary"
 	TemplatePlanComment     = "plan_comment"
 	TemplateForecastComment = "forecast_comment"
+	TemplateSuggestAnswer   = "suggest_short_answer"
 )
 
 // DegradeReason — причина деградации без автоматической проверки.
@@ -192,6 +198,22 @@ type TemplateInput struct {
 	UserPrompt     string
 	ResponseSchema json.RawMessage
 	CreatedBy      *uuid.UUID
+}
+
+// RequestFilter — фильтр журнала обращений к AI-провайдеру.
+type RequestFilter struct {
+	Cursor uuid.UUID
+	Limit  int
+	Kind   string
+	Status *RequestStatus
+	From   *time.Time
+	To     *time.Time
+}
+
+// UsageFilter — диапазон суточной статистики.
+type UsageFilter struct {
+	From time.Time
+	To   time.Time
 }
 
 // TemplateFilter — фильтр списка шаблонов.

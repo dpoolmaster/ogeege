@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
+	"oge-ege/internal/shared/markdown"
 	"oge-ege/internal/shared/render/ui"
 )
 
@@ -354,4 +356,15 @@ func trialResultTones(view ResultView) []ui.Tone {
 	}
 
 	return tones
+}
+
+// renderStatementHTML выводит условие как безопасный Markdown с формулами.
+// При ошибке рендера возвращается исходный текст без поломки остального экрана.
+func renderStatementHTML(source string) string {
+	html, err := markdown.Render(source)
+	if err != nil {
+		return templ.EscapeString(source)
+	}
+
+	return html
 }

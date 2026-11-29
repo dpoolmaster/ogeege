@@ -25,6 +25,7 @@ type Config struct {
 	RateLimit RateLimitConfig
 	AI        AIConfig
 	Review    ReviewConfig
+	Import    ImportConfig
 }
 
 // AIConfig содержит настройки AI-провайдера и маршрутизации черновиков.
@@ -47,6 +48,15 @@ type AIConfig struct {
 // ReviewConfig содержит настройки очереди ручной проверки.
 type ReviewConfig struct {
 	SLAHours int
+}
+
+// ImportConfig содержит настройки источников и фоновой обработки импорта.
+type ImportConfig struct {
+	FipiBaseURL    string
+	OgeBaseURL     string
+	SdamgiaBaseURL string
+	UserAgent      string
+	WorkerInterval time.Duration
 }
 
 // AppConfig содержит общие настройки приложения.
@@ -207,6 +217,11 @@ type rawConfig struct {
 	AIAuditShare            string `env:"AI_AUDIT_SHARE" env-default:"0.1"`
 	AICostPer1KTokens       string `env:"AI_COST_PER_1K_TOKENS" env-default:"0"`
 	ReviewSLAHours          string `env:"REVIEW_SLA_HOURS" env-default:"48"`
+	ImportFipiBaseURL       string `env:"IMPORT_FIPI_BASE_URL" env-default:"https://ege.fipi.ru"`
+	ImportFipiOgeBaseURL    string `env:"IMPORT_FIPI_OGE_BASE_URL" env-default:"https://oge.fipi.ru"`
+	ImportSdamgiaBaseURL    string `env:"IMPORT_SDAMGIA_BASE_URL" env-default:"https://sdamgia.ru"`
+	ImportUserAgent         string `env:"IMPORT_USER_AGENT" env-default:"oge-ege-import/1.0"`
+	ImportWorkerInterval    string `env:"IMPORT_WORKER_INTERVAL_SECONDS" env-default:"30"`
 }
 
 type validationErrors []string
@@ -300,6 +315,20 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	aiAuditShare := parseFloat(&errs, "AI_AUDIT_SHARE", raw.AIAuditShare, 0, 1)
 	aiCostPer1K := parseFloat(&errs, "AI_COST_PER_1K_TOKENS", raw.AICostPer1KTokens, 0, 1e9)
 	reviewSLAHours := parseInt(&errs, "REVIEW_SLA_HOURS", raw.ReviewSLAHours, 1, 8760)
+	importFipiBaseURL := optionalString(raw.ImportFipiBaseURL, "https://ege.fipi.ru")
+	importFipiOgeBaseURL := optionalString(raw.ImportFipiOgeBaseURL, "https://oge.fipi.ru")
+	importSdamgiaBaseURL := optionalString(raw.ImportSdamgiaBaseURL, "https://sdamgia.ru")
+	importUserAgent := optionalString(raw.ImportUserAgent, "oge-ege-import/1.0")
+	importWorkerInterval := parseInt(&errs, "IMPORT_WORKER_INTERVAL_SECONDS", raw.ImportWorkerInterval, 1, 3600)
+	if importFipiBaseURL != "" {
+		validateURL(&errs, "IMPORT_FIPI_BASE_URL", importFipiBaseURL)
+	}
+	if importFipiOgeBaseURL != "" {
+		validateURL(&errs, "IMPORT_FIPI_OGE_BASE_URL", importFipiOgeBaseURL)
+	}
+	if importSdamgiaBaseURL != "" {
+		validateURL(&errs, "IMPORT_SDAMGIA_BASE_URL", importSdamgiaBaseURL)
+	}
 
 	if err := errs.err(); err != nil {
 		return nil, fmt.Errorf("некорректная конфигурация: %w", err)
@@ -364,6 +393,13 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		},
 		Review: ReviewConfig{
 			SLAHours: reviewSLAHours,
+		},
+		Import: ImportConfig{
+			FipiBaseURL:    importFipiBaseURL,
+			OgeBaseURL:     importFipiOgeBaseURL,
+			SdamgiaBaseURL: importSdamgiaBaseURL,
+			UserAgent:      importUserAgent,
+			WorkerInterval: time.Duration(importWorkerInterval) * time.Second,
 		},
 	}, nil
 }

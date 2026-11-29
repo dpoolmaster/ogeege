@@ -95,6 +95,19 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.PUT("/rubrics/:id", h.updateRubric)
 	group.POST("/rubrics/:id/publish", h.publishRubric)
 
+	group.GET("/import/jobs", h.listImportJobs)
+	group.POST("/import/jobs", h.createImportJob)
+	group.GET("/import/presets", h.getImportPreset)
+	group.POST("/import/clone-year", h.cloneExamYear)
+	group.GET("/import/jobs/:id", h.getImportJob)
+	group.POST("/import/jobs/:id/start", h.startImportJob)
+	group.POST("/import/jobs/:id/pause", h.pauseImportJob)
+	group.POST("/import/jobs/:id/resume", h.resumeImportJob)
+	group.POST("/import/jobs/:id/cancel", h.cancelImportJob)
+	group.GET("/import/jobs/:id/items", h.listImportItems)
+	group.GET("/import/items/:id", h.getImportItem)
+	group.POST("/import/matches/:id/decide", h.decideImportMatch)
+
 	group.GET("/score-scales", h.listScoreScales)
 	group.PUT("/score-scales/:examYearId", h.replaceScoreScales)
 
@@ -103,6 +116,9 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/prompts/:id", h.getPrompt)
 	group.POST("/prompts/:id/activate", h.activatePrompt)
 	group.POST("/prompts/:id/test", h.testPrompt)
+
+	group.GET("/ai/requests", h.listAIRequests)
+	group.GET("/ai/usage", h.aiUsageHistory)
 
 	group.GET("/reviews", h.listReviews)
 	group.GET("/reviews/:id", h.getReview)
@@ -1812,6 +1828,389 @@ func auditIDs(items []AuditEntry) []uuid.UUID {
 }
 
 func rubricIDs(items []content.Rubric) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+
+	return ids
+}
+
+func (h *Handler) createImportJob(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	var req importJobRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := h.parseUUIDField(c, "exam_year_id", req.ExamYearID)
+	if !ok {
+		return
+	}
+	job, err := h.service.CreateImportJob(c.Request.Context(), actor, content.ImportJobInput{
+		Kind:       content.ImportJobKind(strings.TrimSpace(req.Kind)),
+		ExamYearID: examYearID,
+		Settings: content.ImportJobSettings{
+			PageSize:          req.Settings.PageSize,
+			DelayMS:           req.Settings.DelayMS,
+			MaxAttempts:       req.Settings.MaxAttempts,
+			MaxItemsPerDay:    req.Settings.MaxItemsPerDay,
+			Concurrency:       req.Settings.Concurrency,
+			UseExternalAnswer: req.Settings.UseExternalAnswer,
+			SourceBank:        content.ImportBank(strings.ToLower(strings.TrimSpace(req.Settings.SourceBank))),
+			ProjectGUID:       strings.TrimSpace(req.Settings.ProjectGUID),
+			ListURL:           strings.TrimSpace(req.Settings.ListURL),
+			KesCodes:          req.Settings.KesCodes,
+			PageFrom:          req.Settings.PageFrom,
+			PageTo:            req.Settings.PageTo,
+		},
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, toImportJobResponse(job))
+}
+
+func (h *Handler) cloneExamYear(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	var req cloneExamYearRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	sourceID, ok := h.parseUUIDField(c, "source_exam_year_id", req.SourceExamYearID)
+	if !ok {
+		return
+	}
+	targetID, ok := h.parseUUIDField(c, "target_exam_year_id", req.TargetExamYearID)
+	if !ok {
+		return
+	}
+	report, err := h.service.CloneExamYear(c.Request.Context(), actor, sourceID, targetID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toCloneExamYearResponse(report))
+}
+
+func (h *Handler) getImportPreset(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	examYearID, ok := h.parseUUIDField(c, "exam_year_id", c.Query("exam_year_id"))
+	if !ok {
+		return
+	}
+	preset, err := h.service.GetImportPreset(c.Request.Context(), actor, examYearID)
+	if errors.Is(err, content.ErrNotFound) {
+		c.JSON(http.StatusOK, importPresetResponse{ExamYearID: examYearID})
+		return
+	}
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, importPresetResponse{
+		ExamYearID:  examYearID,
+		SourceBank:  string(preset.SourceBank),
+		ProjectGUID: preset.ProjectGUID,
+		ListURL:     preset.ListURL,
+	})
+}
+
+func (h *Handler) listImportJobs(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := content.ImportJobFilter{Cursor: parseCursor(c), Limit: parseLimit(c)}
+	if status := parseImportJobStatus(c.Query("status")); status != nil {
+		filter.Status = status
+	}
+	if kind := parseImportJobKind(c.Query("kind")); kind != nil {
+		filter.Kind = kind
+	}
+	jobs, err := h.service.ListImportJobs(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toImportJobResponses(jobs), "next_cursor": nextCursor(len(jobs), filter.Limit, importJobIDs(jobs))})
+}
+
+func (h *Handler) getImportJob(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	detail, err := h.service.GetImportJobDetail(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	counts := make(map[string]int, len(detail.Counts))
+	for status, count := range detail.Counts {
+		counts[string(status)] = count
+	}
+	reasons := make([]importReasonResponse, 0, len(detail.Reasons))
+	for _, reason := range detail.Reasons {
+		reasons = append(reasons, importReasonResponse{Reason: reason.Reason, Count: reason.Count})
+	}
+	c.JSON(http.StatusOK, importJobDetailResponse{
+		importJobResponse: toImportJobResponse(detail.Job),
+		Counts:            counts,
+		Reasons:           reasons,
+	})
+}
+
+func (h *Handler) startImportJob(c *gin.Context) {
+	h.changeImportJob(c, "start")
+}
+
+func (h *Handler) pauseImportJob(c *gin.Context) {
+	h.changeImportJob(c, "pause")
+}
+
+func (h *Handler) resumeImportJob(c *gin.Context) {
+	h.changeImportJob(c, "resume")
+}
+
+func (h *Handler) cancelImportJob(c *gin.Context) {
+	h.changeImportJob(c, "cancel")
+}
+
+func (h *Handler) changeImportJob(c *gin.Context, action string) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var (
+		job *content.ImportJob
+		err error
+	)
+	switch action {
+	case "start":
+		job, err = h.service.StartImportJob(c.Request.Context(), actor, id)
+	case "pause":
+		job, err = h.service.PauseImportJob(c.Request.Context(), actor, id)
+	case "resume":
+		job, err = h.service.ResumeImportJob(c.Request.Context(), actor, id)
+	default:
+		job, err = h.service.CancelImportJob(c.Request.Context(), actor, id)
+	}
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toImportJobResponse(job))
+}
+
+func (h *Handler) listImportItems(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	jobID, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	filter := content.ImportItemFilter{
+		JobID:  jobID,
+		Cursor: parseCursor(c),
+		Limit:  parseLimit(c),
+		Source: strings.TrimSpace(c.Query("source")),
+	}
+	if status := parseImportItemStatus(c.Query("status")); status != nil {
+		filter.Status = status
+	}
+	if score, ok := parseScore(c.Query("min_score")); ok {
+		filter.MinMatchScore = &score
+	}
+	items, err := h.service.ListImportItems(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toImportItemResponses(items), "next_cursor": nextCursor(len(items), filter.Limit, importItemIDs(items))})
+}
+
+func (h *Handler) getImportItem(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	card, err := h.service.GetImportItemCard(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	matches := make([]externalMatchResponse, 0, len(card.Matches))
+	for _, match := range card.Matches {
+		matches = append(matches, toExternalMatchResponse(match, card.External[match.ExternalTaskID]))
+	}
+	c.JSON(http.StatusOK, importItemCardResponse{Item: toImportItemResponse(card.Item), Matches: matches})
+}
+
+func (h *Handler) decideImportMatch(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req importMatchDecisionRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	decision := content.ExternalMatchStatus(strings.TrimSpace(req.Status))
+	if decision != content.ExternalMatchAccepted && decision != content.ExternalMatchRejected {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"status": "решение должно быть accepted или rejected"})
+		return
+	}
+	match, err := h.service.DecideImportMatch(c.Request.Context(), actor, id, decision)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toExternalMatchResponse(*match, nil))
+}
+
+func parseImportJobStatus(value string) *content.ImportJobStatus {
+	status := content.ImportJobStatus(strings.TrimSpace(value))
+	if !status.Valid() {
+		return nil
+	}
+
+	return &status
+}
+
+func parseImportJobKind(value string) *content.ImportJobKind {
+	kind := content.ImportJobKind(strings.TrimSpace(value))
+	if !kind.Valid() {
+		return nil
+	}
+
+	return &kind
+}
+
+func parseImportItemStatus(value string) *content.ImportItemStatus {
+	status := content.ImportItemStatus(strings.TrimSpace(value))
+	if !status.Valid() {
+		return nil
+	}
+
+	return &status
+}
+
+func parseScore(value string) (float64, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, false
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsed < 0 || parsed > 1 {
+		return 0, false
+	}
+
+	return parsed, true
+}
+
+func importJobIDs(items []content.ImportJob) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+
+	return ids
+}
+
+func importItemIDs(items []content.ImportQueueItem) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+
+	return ids
+}
+
+func (h *Handler) listAIRequests(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := ai.RequestFilter{
+		Cursor: parseCursor(c),
+		Limit:  parseLimit(c),
+		Kind:   strings.TrimSpace(c.Query("kind")),
+	}
+	if status := parseAIRequestStatus(c.Query("status")); status != nil {
+		filter.Status = status
+	}
+	if from, ok := parseTime(c.Query("from")); ok {
+		filter.From = from
+	}
+	if to, ok := parseTime(c.Query("to")); ok {
+		filter.To = to
+	}
+	items, err := h.service.ListAIRequests(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toAIRequestResponses(items), "next_cursor": nextCursor(len(items), filter.Limit, aiRequestIDs(items))})
+}
+
+func (h *Handler) aiUsageHistory(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := ai.UsageFilter{}
+	if from, ok := parseTime(c.Query("from")); ok {
+		filter.From = *from
+	}
+	if to, ok := parseTime(c.Query("to")); ok {
+		filter.To = *to
+	}
+	usage, err := h.service.AIUsageHistory(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toAIUsageResponses(usage)})
+}
+
+func parseAIRequestStatus(value string) *ai.RequestStatus {
+	status := ai.RequestStatus(strings.TrimSpace(value))
+	if !status.Valid() {
+		return nil
+	}
+
+	return &status
+}
+
+func aiRequestIDs(items []ai.Request) []uuid.UUID {
 	ids := make([]uuid.UUID, 0, len(items))
 	for _, item := range items {
 		ids = append(ids, item.ID)

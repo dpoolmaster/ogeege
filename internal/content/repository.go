@@ -65,6 +65,7 @@ type Repository interface {
 	UpdateTask(ctx context.Context, q db.Querier, task *Task) error
 	GetTask(ctx context.Context, q db.Querier, id uuid.UUID) (*Task, error)
 	GetTaskByHash(ctx context.Context, q db.Querier, hash []byte) (*Task, error)
+	GetTaskByHashInYear(ctx context.Context, q db.Querier, examYearID uuid.UUID, hash []byte) (*Task, error)
 	ListTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
 	ListPublicTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
 	SetTaskStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, isPublic bool, now time.Time) error
@@ -92,6 +93,31 @@ type Repository interface {
 
 	ReplaceScoreScales(ctx context.Context, q db.Querier, examYearID uuid.UUID, entries []ScoreScale) error
 	ListScoreScales(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]ScoreScale, error)
+
+	CreateImportJob(ctx context.Context, q db.Querier, job *ImportJob) error
+	UpdateImportJob(ctx context.Context, q db.Querier, job *ImportJob) error
+	GetImportJob(ctx context.Context, q db.Querier, id uuid.UUID) (*ImportJob, error)
+	GetActiveImportJob(ctx context.Context, q db.Querier) (*ImportJob, error)
+	ListImportJobs(ctx context.Context, q db.Querier, filter ImportJobFilter) ([]ImportJob, error)
+	SetImportJobStatus(ctx context.Context, q db.Querier, id uuid.UUID, status ImportJobStatus, lastError string, now time.Time) error
+
+	GetImportPreset(ctx context.Context, q db.Querier, examID uuid.UUID) (*ImportPreset, error)
+	UpsertImportPreset(ctx context.Context, q db.Querier, preset *ImportPreset, now time.Time) error
+
+	CreateImportItems(ctx context.Context, q db.Querier, items []ImportQueueItem) error
+	GetImportItem(ctx context.Context, q db.Querier, id uuid.UUID) (*ImportQueueItem, error)
+	GetImportItemByExternal(ctx context.Context, q db.Querier, examYearID uuid.UUID, source, externalID string) (*ImportQueueItem, error)
+	ListImportItems(ctx context.Context, q db.Querier, filter ImportItemFilter) ([]ImportQueueItem, error)
+	ListPendingImportItems(ctx context.Context, q db.Querier, jobID uuid.UUID, cursor uuid.UUID, limit int) ([]ImportQueueItem, error)
+	UpdateImportItem(ctx context.Context, q db.Querier, item *ImportQueueItem) error
+	CountImportItems(ctx context.Context, q db.Querier, jobID uuid.UUID) (map[ImportItemStatus]int, error)
+
+	UpsertExternalTask(ctx context.Context, q db.Querier, task *ExternalTask) error
+	GetExternalTask(ctx context.Context, q db.Querier, id uuid.UUID) (*ExternalTask, error)
+	CreateExternalMatch(ctx context.Context, q db.Querier, match *ExternalTaskMatch) error
+	GetExternalMatch(ctx context.Context, q db.Querier, id uuid.UUID) (*ExternalTaskMatch, error)
+	ListExternalMatchesByItem(ctx context.Context, q db.Querier, importItemID uuid.UUID) ([]ExternalTaskMatch, error)
+	SetExternalMatchStatus(ctx context.Context, q db.Querier, id uuid.UUID, status ExternalMatchStatus, decidedBy *uuid.UUID, now time.Time) error
 }
 
 // PgRepository работает с PostgreSQL.

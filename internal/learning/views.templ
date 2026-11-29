@@ -17,7 +17,11 @@ templ CabinetLayout(brand, title string) {
 			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
 			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
 			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
+			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/>
 			<link rel="stylesheet" href={ render.StylesPath() }/>
+			<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+			<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+			<script defer src="/static/public/public.js"></script>
 		</head>
 		<body>
 			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
@@ -312,7 +316,7 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 				if view.CurrentIndex >= 0 && view.CurrentIndex < len(view.Items) {
 					{{ item := view.Items[view.CurrentIndex] }}
 					@ui.Card(ui.CardProps{Title: "Задание " + strconv.Itoa(item.Item.Position), Meta: sessionItemMeta(view.Session.Kind)}) {
-						<p class="v-task__statement">{ item.Snapshot.StatementMD }</p>
+						<div class="v-task__statement">@templ.Raw(renderStatementHTML(item.Snapshot.StatementMD))</div>
 						for _, attachment := range item.Snapshot.Attachments {
 							<img src={ attachment.URL } alt={ attachment.Alt } class="v-task__image"/>
 						}
@@ -389,7 +393,7 @@ templ TrialSessionPage(brand string, view SessionView, csrf string) {
 				if view.CurrentIndex >= 0 && view.CurrentIndex < len(view.Items) {
 					{{ item := view.Items[view.CurrentIndex] }}
 					@ui.Card(ui.CardProps{Title: "Задание " + strconv.Itoa(item.Item.Position), Meta: "Пробник"}) {
-						<p class="v-task__statement">{ item.Snapshot.StatementMD }</p>
+						<div class="v-task__statement">@templ.Raw(renderStatementHTML(item.Snapshot.StatementMD))</div>
 						for _, attachment := range item.Snapshot.Attachments {
 							<img src={ attachment.URL } alt={ attachment.Alt } class="v-task__image"/>
 						}

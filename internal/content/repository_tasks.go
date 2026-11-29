@@ -19,6 +19,7 @@ const taskColumns = `
     topic_id,
     difficulty,
     statement_md,
+    statement_raw,
     answer_spec,
     COALESCE(answer_display, ''),
     COALESCE(reference_solution_md, ''),
@@ -35,13 +36,13 @@ const taskColumns = `
 
 const createTaskQuery = `
 INSERT INTO content.tasks (
-    id, exam_year_id, kim_number_id, topic_id, difficulty, statement_md, answer_spec,
+    id, exam_year_id, kim_number_id, topic_id, difficulty, statement_md, statement_raw, answer_spec,
     answer_display, reference_solution_md, source, source_ref, status, is_public, content_hash,
     version, created_by, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7::jsonb,
-    NULLIF($8, ''), NULLIF($9, ''), $10, NULLIF($11, ''), $12, $13, $14,
-    $15, $16, $17, $17
+    $1, $2, $3, $4, $5, $6, $7, $8::jsonb,
+    NULLIF($9, ''), NULLIF($10, ''), $11, NULLIF($12, ''), $13, $14, $15,
+    $16, $17, $18, $18
 )
 `
 
@@ -51,16 +52,17 @@ SET kim_number_id = $2,
     topic_id = $3,
     difficulty = $4,
     statement_md = $5,
-    answer_spec = $6::jsonb,
-    answer_display = NULLIF($7, ''),
-    reference_solution_md = NULLIF($8, ''),
-    source = $9,
-    source_ref = NULLIF($10, ''),
-    status = $11,
-    is_public = $12,
-    content_hash = $13,
-    version = $14,
-    updated_at = $15
+    statement_raw = $6,
+    answer_spec = $7::jsonb,
+    answer_display = NULLIF($8, ''),
+    reference_solution_md = NULLIF($9, ''),
+    source = $10,
+    source_ref = NULLIF($11, ''),
+    status = $12,
+    is_public = $13,
+    content_hash = $14,
+    version = $15,
+    updated_at = $16
 WHERE id = $1
 `
 
@@ -74,6 +76,12 @@ const getTaskByHashQuery = `
 SELECT ` + taskColumns + `
 FROM content.tasks
 WHERE content_hash = $1
+`
+
+const getTaskByHashInYearQuery = `
+SELECT ` + taskColumns + `
+FROM content.tasks
+WHERE exam_year_id = $1 AND content_hash = $2
 `
 
 const listTasksQuery = `
@@ -124,9 +132,9 @@ const deleteTaskQuery = `DELETE FROM content.tasks WHERE id = $1`
 
 const createTaskVersionQuery = `
 INSERT INTO content.task_versions (
-    id, task_id, version, statement_md, answer_spec, answer_display, reference_solution_md,
+    id, task_id, version, statement_md, statement_raw, answer_spec, answer_display, reference_solution_md,
     difficulty, kim_number_id, topic_id, source, source_ref, created_by, created_at
-) VALUES ($1, $2, $3, $4, $5::jsonb, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, NULLIF($12, ''), $13, $14)
+) VALUES ($1, $2, $3, $4, $5, $6::jsonb, NULLIF($7, ''), NULLIF($8, ''), $9, $10, $11, $12, NULLIF($13, ''), $14, $15)
 `
 
 const taskVersionColumns = `
@@ -134,6 +142,7 @@ const taskVersionColumns = `
     task_id,
     version,
     statement_md,
+    statement_raw,
     answer_spec,
     COALESCE(answer_display, ''),
     COALESCE(reference_solution_md, ''),
@@ -194,7 +203,7 @@ VALUES ($1, $2, $3, $4, $5)
 func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, createTaskQuery,
 		task.ID, task.ExamYearID, task.KimNumberID, task.TopicID, string(task.Difficulty),
-		task.StatementMD, []byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD,
+		task.StatementMD, task.StatementRaw, []byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD,
 		task.Source, task.SourceRef, string(task.Status), task.IsPublic, task.ContentHash, task.Version,
 		task.CreatedBy, task.CreatedAt,
 	); err != nil {
@@ -207,7 +216,7 @@ func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task)
 // UpdateTask обновляет активную версию задания.
 func (r *PgRepository) UpdateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, updateTaskQuery,
-		task.ID, task.KimNumberID, task.TopicID, string(task.Difficulty), task.StatementMD,
+		task.ID, task.KimNumberID, task.TopicID, string(task.Difficulty), task.StatementMD, task.StatementRaw,
 		[]byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD, task.Source,
 		task.SourceRef, string(task.Status), task.IsPublic, task.ContentHash, task.Version, task.UpdatedAt,
 	); err != nil {
@@ -225,6 +234,11 @@ func (r *PgRepository) GetTask(ctx context.Context, q db.Querier, id uuid.UUID) 
 // GetTaskByHash возвращает задание по хешу условия.
 func (r *PgRepository) GetTaskByHash(ctx context.Context, q db.Querier, hash []byte) (*Task, error) {
 	return scanTask(q.QueryRow(ctx, getTaskByHashQuery, hash))
+}
+
+// GetTaskByHashInYear возвращает задание года по хешу условия.
+func (r *PgRepository) GetTaskByHashInYear(ctx context.Context, q db.Querier, examYearID uuid.UUID, hash []byte) (*Task, error) {
+	return scanTask(q.QueryRow(ctx, getTaskByHashInYearQuery, examYearID, hash))
 }
 
 // ListTasks возвращает страницу заданий.
@@ -277,7 +291,7 @@ func (r *PgRepository) DeleteTask(ctx context.Context, q db.Querier, id uuid.UUI
 // CreateTaskVersion сохраняет историческую версию задания.
 func (r *PgRepository) CreateTaskVersion(ctx context.Context, q db.Querier, version *TaskVersion) error {
 	if _, err := q.Exec(ctx, createTaskVersionQuery,
-		version.ID, version.TaskID, version.Version, version.StatementMD, []byte(version.AnswerSpec),
+		version.ID, version.TaskID, version.Version, version.StatementMD, version.StatementRaw, []byte(version.AnswerSpec),
 		version.AnswerDisplay, version.ReferenceSolutionMD, string(version.Difficulty), version.KimNumberID,
 		version.TopicID, version.Source, version.SourceRef, version.CreatedBy, version.CreatedAt,
 	); err != nil {
@@ -428,6 +442,7 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.TopicID,
 		&task.Difficulty,
 		&task.StatementMD,
+		&task.StatementRaw,
 		&answerSpec,
 		&task.AnswerDisplay,
 		&task.ReferenceSolutionMD,
@@ -462,6 +477,7 @@ func scanTaskVersion(row rowScanner) (*TaskVersion, error) {
 		&version.TaskID,
 		&version.Version,
 		&version.StatementMD,
+		&version.StatementRaw,
 		&answerSpec,
 		&version.AnswerDisplay,
 		&version.ReferenceSolutionMD,

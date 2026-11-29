@@ -1,0 +1,758 @@
+package content
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"oge-ege/internal/shared/ids"
+)
+
+// AIBudget сообщает, исчерпан ли дневной бюджет AI-контура.
+type AIBudget interface {
+	OverBudget(ctx context.Context) bool
+}
+
+// SetAIBudget подключает источник сведений о дневном бюджете AI.
+func (s *Service) SetAIBudget(budget AIBudget) {
+	s.budget = budget
+}
+
+// CreateImportJob создаёт работу импорта в состоянии pending.
+func (s *Service) CreateImportJob(ctx context.Context, in ImportJobInput) (*ImportJob, error) {
+	if !in.Kind.Valid() {
+		return nil, invalid("kind", "неизвестный вид работы импорта")
+	}
+	year, err := s.repo.GetExamYear(ctx, s.db, in.ExamYearID)
+	if err != nil {
+		return nil, invalid("exam_year_id", "учебный год не найден")
+	}
+	if _, err := s.repo.GetActiveImportJob(ctx, s.db); err == nil {
+		return nil, fmt.Errorf("создать работу импорта: %w", ErrConflict)
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	settings := in.Settings
+	if settings.ProjectGUID == "" && settings.ListURL == "" {
+		if preset, err := s.repo.GetImportPreset(ctx, s.db, year.ExamID); err == nil {
+			settings.ProjectGUID = preset.ProjectGUID
+			settings.ListURL = preset.ListURL
+			if settings.SourceBank == "" {
+				settings.SourceBank = preset.SourceBank
+			}
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+	settings = withImportDefaults(settings)
+	if err := validateImportSettings(settings); err != nil {
+		return nil, err
+	}
+	id, err := ids.New()
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	job := &ImportJob{
+		ID:         id,
+		Kind:       in.Kind,
+		ExamYearID: in.ExamYearID,
+		Status:     ImportJobPending,
+		Settings:   settings,
+		Cursor:     ImportCursor{Page: settings.PageFrom - 1},
+		CreatedBy:  in.CreatedBy,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	if err := s.repo.CreateImportJob(ctx, s.db, job); err != nil {
+		return nil, err
+	}
+	if settings.ProjectGUID != "" || settings.ListURL != "" {
+		preset := &ImportPreset{
+			ExamID:      year.ExamID,
+			SourceBank:  settings.SourceBank,
+			ProjectGUID: settings.ProjectGUID,
+			ListURL:     settings.ListURL,
+		}
+		if err := s.repo.UpsertImportPreset(ctx, s.db, preset, now); err != nil {
+			return nil, err
+		}
+	}
+
+	return job, nil
+}
+
+// GetImportPreset возвращает сохранённые настройки источника для трека.
+func (s *Service) GetImportPreset(ctx context.Context, examYearID uuid.UUID) (*ImportPreset, error) {
+	year, err := s.repo.GetExamYear(ctx, s.db, examYearID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.repo.GetImportPreset(ctx, s.db, year.ExamID)
+}
+
+// GetImportJob возвращает работу импорта.
+func (s *Service) GetImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	return s.repo.GetImportJob(ctx, s.db, id)
+}
+
+// ListImportJobs возвращает страницу работ импорта.
+func (s *Service) ListImportJobs(ctx context.Context, filter ImportJobFilter) ([]ImportJob, error) {
+	return s.repo.ListImportJobs(ctx, s.db, filter)
+}
+
+// StartImportJob переводит работу в running.
+func (s *Service) StartImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPending, ImportJobPaused}, ImportJobRunning)
+}
+
+// PauseImportJob ставит работу на паузу.
+func (s *Service) PauseImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobRunning}, ImportJobPaused)
+}
+
+// ResumeImportJob возобновляет приостановленную работу.
+func (s *Service) ResumeImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPaused}, ImportJobRunning)
+}
+
+// CancelImportJob отменяет работу.
+func (s *Service) CancelImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPending, ImportJobRunning, ImportJobPaused}, ImportJobCancelled)
+}
+
+// PauseImportJobForLimit ставит работу на паузу без ошибки при достижении предела.
+func (s *Service) PauseImportJobForLimit(ctx context.Context, id uuid.UUID, reason string) (*ImportJob, error) {
+	job, err := s.repo.GetImportJob(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if job.Status != ImportJobRunning {
+		return job, nil
+	}
+	now := s.clock.Now()
+	job.LimitReached = true
+	job.LastError = reason
+	job.UpdatedAt = now
+	if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetImportJobStatus(ctx, s.db, id, ImportJobPaused, reason, now); err != nil {
+		return nil, err
+	}
+	job.Status = ImportJobPaused
+
+	return job, nil
+}
+
+// NextImportBatch возвращает следующую пачку необработанных элементов.
+func (s *Service) NextImportBatch(ctx context.Context, jobID uuid.UUID, limit int) ([]ImportQueueItem, error) {
+	return s.repo.ListPendingImportItems(ctx, s.db, jobID, uuid.Nil, limit)
+}
+
+// GetImportItem возвращает элемент очереди.
+func (s *Service) GetImportItem(ctx context.Context, id uuid.UUID) (*ImportQueueItem, error) {
+	return s.repo.GetImportItem(ctx, s.db, id)
+}
+
+// ListImportItems возвращает страницу элементов очереди.
+func (s *Service) ListImportItems(ctx context.Context, filter ImportItemFilter) ([]ImportQueueItem, error) {
+	return s.repo.ListImportItems(ctx, s.db, filter)
+}
+
+// ImportItemCounts возвращает счётчики элементов работы.
+func (s *Service) ImportItemCounts(ctx context.Context, jobID uuid.UUID) (map[ImportItemStatus]int, error) {
+	return s.repo.CountImportItems(ctx, s.db, jobID)
+}
+
+// AddImportItems сохраняет новую пачку элементов.
+func (s *Service) AddImportItems(ctx context.Context, jobID uuid.UUID, items []ImportQueueItem) ([]ImportQueueItem, error) {
+	job, err := s.repo.GetImportJob(ctx, s.db, jobID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	created := make([]ImportQueueItem, 0, len(items))
+	for _, item := range items {
+		if _, err := s.repo.GetImportItemByExternal(ctx, s.db, job.ExamYearID, item.Source, item.ExternalID); err == nil {
+			continue
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		id, err := ids.New()
+		if err != nil {
+			return nil, err
+		}
+		item.ID = id
+		item.JobID = jobID
+		item.ExamYearID = job.ExamYearID
+		if item.Status == "" {
+			item.Status = ImportItemPending
+		}
+		item.CreatedAt = now
+		item.UpdatedAt = now
+		created = append(created, item)
+	}
+	if len(created) == 0 {
+		return created, nil
+	}
+	if err := s.repo.CreateImportItems(ctx, s.db, created); err != nil {
+		return nil, err
+	}
+
+	return created, nil
+}
+
+// SaveImportItem сохраняет элемент с проверкой допустимости перехода.
+func (s *Service) SaveImportItem(ctx context.Context, item *ImportQueueItem, next ImportItemStatus) error {
+	if !next.Valid() {
+		return invalid("status", "неизвестный статус элемента импорта")
+	}
+	if !canTransitionImportItem(item.Status, next) {
+		return invalid("status", fmt.Sprintf("недопустимый переход %s → %s", item.Status, next))
+	}
+	item.Status = next
+	item.UpdatedAt = s.clock.Now()
+
+	return s.repo.UpdateImportItem(ctx, s.db, item)
+}
+
+// FindDuplicateTask ищет задание года по нормализованному условию.
+func (s *Service) FindDuplicateTask(ctx context.Context, examYearID uuid.UUID, statementMD string) (*Task, error) {
+	task, err := s.repo.GetTaskByHashInYear(ctx, s.db, examYearID, ContentHash(statementMD))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return task, nil
+}
+
+// RecordProcessedItem обновляет суточные и общие счётчики работы.
+func (s *Service) RecordProcessedItem(ctx context.Context, job *ImportJob, status ImportItemStatus) error {
+	now := s.clock.Now()
+	day := dayStart(now)
+	if job.DailyDate == nil || !job.DailyDate.Equal(day) {
+		job.DailyProcessed = 0
+		job.DailyDate = &day
+	}
+	job.DailyProcessed++
+	job.Processed++
+	switch status {
+	case ImportItemVerified:
+		job.Verified++
+	case ImportItemNeedsReview:
+		job.NeedsReview++
+	case ImportItemFailed:
+		job.Failed++
+	}
+	if job.Settings.MaxItemsPerDay > 0 && job.DailyProcessed >= job.Settings.MaxItemsPerDay {
+		job.LimitReached = true
+	}
+	job.UpdatedAt = now
+
+	return s.repo.UpdateImportJob(ctx, s.db, job)
+}
+
+// DailyLimitReached сообщает, достигнут ли суточный предел работы.
+func (s *Service) DailyLimitReached(ctx context.Context, job *ImportJob) (bool, string) {
+	day := dayStart(s.clock.Now())
+	if job.DailyDate == nil || !job.DailyDate.Equal(day) {
+		return false, ""
+	}
+	if job.Settings.MaxItemsPerDay > 0 && job.DailyProcessed >= job.Settings.MaxItemsPerDay {
+		return true, "достигнут суточный лимит заданий"
+	}
+	if s.budget != nil && s.budget.OverBudget(ctx) {
+		return true, "исчерпан дневной бюджет AI"
+	}
+
+	return false, ""
+}
+
+// MaterializeImportItem создаёт черновик задания из подтверждённого элемента.
+func (s *Service) MaterializeImportItem(ctx context.Context, itemID uuid.UUID, actor *uuid.UUID) (*Task, error) {
+	item, err := s.repo.GetImportItem(ctx, s.db, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if item.TaskID != nil {
+		return s.repo.GetTask(ctx, s.db, *item.TaskID)
+	}
+	if item.Status != ImportItemVerified && item.Status != ImportItemMapped {
+		return nil, invalid("status", "задание создаётся только из подтверждённого или сопоставленного элемента")
+	}
+	if item.KimNumberID == nil || item.TopicID == nil {
+		return nil, invalid("mapping", "элемент не сопоставлен с номером КИМ и темой")
+	}
+
+	job, err := s.repo.GetImportJob(ctx, s.db, item.JobID)
+	if err != nil {
+		return nil, err
+	}
+	input, err := materializeInput(*item, job, actor)
+	if err != nil {
+		return nil, err
+	}
+	report, err := s.ImportTasks(ctx, []ImportItem{{
+		ExamYearID:          input.ExamYearID,
+		KimNumberID:         input.KimNumberID,
+		TopicID:             input.TopicID,
+		Difficulty:          input.Difficulty,
+		StatementMD:         input.StatementMD,
+		StatementRaw:        input.StatementRaw,
+		AnswerSpec:          input.AnswerSpec,
+		AnswerDisplay:       input.AnswerDisplay,
+		ReferenceSolutionMD: input.ReferenceSolutionMD,
+		Source:              input.Source,
+		SourceRef:           input.SourceRef,
+		CreatedBy:           input.CreatedBy,
+		Options:             input.Options,
+	}})
+	if err != nil {
+		return nil, err
+	}
+	if len(report.Created) == 1 {
+		taskID := report.Created[0].TaskID
+		item.TaskID = &taskID
+		if err := s.SaveImportItem(ctx, item, ImportItemImported); err != nil {
+			return nil, err
+		}
+		return s.repo.GetTask(ctx, s.db, taskID)
+	}
+	if len(report.Skipped) == 1 {
+		taskID := report.Skipped[0].TaskID
+		item.TaskID = &taskID
+		if err := s.SaveImportItem(ctx, item, ImportItemDuplicate); err != nil {
+			return nil, err
+		}
+		return s.repo.GetTask(ctx, s.db, taskID)
+	}
+	if len(report.Rejected) == 1 {
+		return nil, invalid("import", report.Rejected[0].Reason)
+	}
+
+	return nil, invalid("import", "импорт не создал задание")
+}
+
+// UpsertExternalTask сохраняет снимок внешнего источника и при необходимости привязку.
+func (s *Service) UpsertExternalTask(ctx context.Context, task *ExternalTask) (*ExternalTask, error) {
+	if task.ID == uuid.Nil {
+		id, err := ids.New()
+		if err != nil {
+			return nil, err
+		}
+		task.ID = id
+	}
+	if task.FetchedAt.IsZero() {
+		task.FetchedAt = s.clock.Now()
+	}
+	task.ContentHash = ContentHash(task.StatementMD)
+	if err := s.repo.UpsertExternalTask(ctx, s.db, task); err != nil {
+		return nil, err
+	}
+
+	return task, nil
+}
+
+// CreateExternalMatch сохраняет предложенную привязку снимка.
+func (s *Service) CreateExternalMatch(ctx context.Context, match *ExternalTaskMatch) (*ExternalTaskMatch, error) {
+	if match.Status == "" {
+		match.Status = ExternalMatchProposed
+	}
+	if !match.Status.Valid() {
+		return nil, invalid("status", "неизвестное состояние привязки")
+	}
+	if !match.Method.Valid() {
+		return nil, invalid("method", "неизвестный способ сопоставления")
+	}
+	if match.Score < 0 || match.Score > 1 {
+		return nil, invalid("score", "оценка сходства должна быть от 0 до 1")
+	}
+	if match.ID == uuid.Nil {
+		id, err := ids.New()
+		if err != nil {
+			return nil, err
+		}
+		match.ID = id
+	}
+	now := s.clock.Now()
+	match.CreatedAt = now
+	match.UpdatedAt = now
+	if err := s.repo.CreateExternalMatch(ctx, s.db, match); err != nil {
+		return nil, err
+	}
+
+	return match, nil
+}
+
+// DecideExternalMatch принимает или отклоняет привязку снимка.
+func (s *Service) DecideExternalMatch(ctx context.Context, id uuid.UUID, decision ExternalMatchStatus, decidedBy *uuid.UUID) (*ExternalTaskMatch, error) {
+	if decision != ExternalMatchAccepted && decision != ExternalMatchRejected {
+		return nil, invalid("status", "решение должно быть принято или отклонено")
+	}
+	match, err := s.repo.GetExternalMatch(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	if err := s.repo.SetExternalMatchStatus(ctx, s.db, id, decision, decidedBy, now); err != nil {
+		return nil, err
+	}
+	match.Status = decision
+	match.DecidedBy = decidedBy
+	match.UpdatedAt = now
+
+	return match, nil
+}
+
+// ListExternalMatches возвращает привязки элемента.
+func (s *Service) ListExternalMatches(ctx context.Context, itemID uuid.UUID) ([]ExternalTaskMatch, error) {
+	return s.repo.ListExternalMatchesByItem(ctx, s.db, itemID)
+}
+
+func (s *Service) changeJobStatus(ctx context.Context, id uuid.UUID, allowed []ImportJobStatus, next ImportJobStatus) (*ImportJob, error) {
+	job, err := s.repo.GetImportJob(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	permitted := false
+	for _, status := range allowed {
+		if job.Status == status {
+			permitted = true
+			break
+		}
+	}
+	if !permitted {
+		return nil, invalid("status", fmt.Sprintf("недопустимый переход %s → %s", job.Status, next))
+	}
+	now := s.clock.Now()
+	if next == ImportJobRunning {
+		job.LimitReached = false
+		job.LastError = ""
+	}
+	if err := s.repo.SetImportJobStatus(ctx, s.db, id, next, job.LastError, now); err != nil {
+		return nil, err
+	}
+	job.Status = next
+	job.UpdatedAt = now
+	if next == ImportJobRunning && job.StartedAt == nil {
+		job.StartedAt = &now
+	}
+	if next == ImportJobCancelled {
+		job.FinishedAt = &now
+	}
+
+	return job, nil
+}
+
+func materializeInput(item ImportQueueItem, job *ImportJob, actor *uuid.UUID) (TaskInput, error) {
+	input := TaskInput{
+		ExamYearID:          job.ExamYearID,
+		KimNumberID:         *item.KimNumberID,
+		TopicID:             item.TopicID,
+		Difficulty:          item.Difficulty,
+		StatementMD:         item.StatementMD,
+		StatementRaw:        item.StatementRaw,
+		AnswerDisplay:       firstNonEmpty(item.AnswerDisplay, item.AnswerCandidate),
+		ReferenceSolutionMD: "",
+		Source:              item.Source,
+		SourceRef:           item.SourceURL,
+		CreatedBy:           actor,
+	}
+	if input.Difficulty == "" {
+		input.Difficulty = DifficultyMedium
+	}
+
+	if item.AnswerType == string(AnswerTypeExtended) {
+		input.AnswerSpec = json.RawMessage(`{"kind":"extended"}`)
+		return input, nil
+	}
+	if !item.AnswerVerified || strings.TrimSpace(item.AnswerCandidate) == "" {
+		return TaskInput{}, invalid("answer", "ответ элемента не подтверждён")
+	}
+
+	switch item.AnswerType {
+	case "choice":
+		return materializeChoice(item, input)
+	default:
+		spec, err := shortAnswerSpec(item.AnswerCandidate)
+		if err != nil {
+			return TaskInput{}, err
+		}
+		input.AnswerSpec = spec
+		return input, nil
+	}
+}
+
+func materializeChoice(item ImportQueueItem, input TaskInput) (TaskInput, error) {
+	if len(item.Options) < 2 {
+		return TaskInput{}, invalid("options", "для задания с выбором нужно не менее двух вариантов")
+	}
+	correctLabel := strings.TrimSpace(item.AnswerCandidate)
+	options := make([]TaskOptionInput, 0, len(item.Options))
+	correctID := uuid.Nil
+	for index, option := range item.Options {
+		id, err := ids.New()
+		if err != nil {
+			return TaskInput{}, err
+		}
+		isCorrect := strings.TrimSpace(option.Label) == correctLabel
+		if isCorrect {
+			correctID = id
+		}
+		options = append(options, TaskOptionInput{
+			ID:        id,
+			Position:  index + 1,
+			ContentMD: option.ContentMD,
+			IsCorrect: isCorrect,
+		})
+	}
+	if correctID == uuid.Nil {
+		return TaskInput{}, invalid("answer", "подтверждённый вариант отсутствует среди вариантов задания")
+	}
+	spec, err := json.Marshal(map[string]any{"kind": "choice", "option_ids": []string{correctID.String()}})
+	if err != nil {
+		return TaskInput{}, err
+	}
+	input.AnswerSpec = spec
+	input.Options = options
+
+	return input, nil
+}
+
+func shortAnswerSpec(candidate string) (json.RawMessage, error) {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		return nil, invalid("answer", "ответ не может быть пустым")
+	}
+	kind := "text"
+	if looksLikeNumber(candidate) {
+		kind = "number"
+	}
+	spec, err := json.Marshal(map[string]any{"kind": kind, "accepted": []string{candidate}})
+	if err != nil {
+		return nil, err
+	}
+
+	return spec, nil
+}
+
+func looksLikeNumber(value string) bool {
+	value = strings.ReplaceAll(value, ",", ".")
+	value = strings.ReplaceAll(value, " ", "")
+	if value == "" {
+		return false
+	}
+	digits := 0
+	for index, r := range value {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '-' && index == 0:
+		case r == '.':
+		default:
+			return false
+		}
+	}
+
+	return digits > 0
+}
+
+func withImportDefaults(settings ImportJobSettings) ImportJobSettings {
+	if settings.PageSize <= 0 {
+		settings.PageSize = 50
+	}
+	if settings.DelayMS <= 0 {
+		settings.DelayMS = 1000
+	}
+	if settings.MaxAttempts <= 0 {
+		settings.MaxAttempts = 3
+	}
+	if settings.Concurrency <= 0 {
+		settings.Concurrency = 1
+	}
+	if settings.PageFrom <= 0 {
+		settings.PageFrom = 1
+	}
+	if settings.SourceBank == "" {
+		settings.SourceBank = ImportBankEGE
+	}
+
+	return settings
+}
+
+func validateImportSettings(settings ImportJobSettings) error {
+	if settings.PageSize < 1 || settings.PageSize > 200 {
+		return invalid("page_size", "размер страницы должен быть от 1 до 200")
+	}
+	if settings.DelayMS < 0 {
+		return invalid("delay_ms", "задержка не может быть отрицательной")
+	}
+	if settings.MaxAttempts < 1 {
+		return invalid("max_attempts", "число попыток должно быть положительным")
+	}
+	if settings.MaxItemsPerDay < 0 {
+		return invalid("max_items_per_day", "суточный лимит не может быть отрицательным")
+	}
+	if settings.Concurrency < 1 {
+		return invalid("concurrency", "предел параллельности должен быть положительным")
+	}
+	if settings.SourceBank != "" && !settings.SourceBank.Valid() {
+		return invalid("source_bank", "банк источника должен быть ege или oge")
+	}
+	if settings.PageFrom < 1 {
+		return invalid("page_from", "начальная страница должна быть положительной")
+	}
+	if settings.PageTo < 0 {
+		return invalid("page_to", "конечная страница не может быть отрицательной")
+	}
+	if settings.PageTo > 0 && settings.PageTo < settings.PageFrom {
+		return invalid("page_to", "конечная страница не может быть меньше начальной")
+	}
+
+	return nil
+}
+
+func canTransitionImportItem(from, to ImportItemStatus) bool {
+	if from == to {
+		return true
+	}
+	allowed := map[ImportItemStatus][]ImportItemStatus{
+		ImportItemPending:        {ImportItemFetched, ImportItemParsed, ImportItemFailed, ImportItemDuplicate, ImportItemNeedsReview},
+		ImportItemFetched:        {ImportItemParsed, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate},
+		ImportItemParsed:         {ImportItemMapped, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate},
+		ImportItemMapped:         {ImportItemAwaitingAnswer, ImportItemVerified, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate, ImportItemImported},
+		ImportItemAwaitingAnswer: {ImportItemVerified, ImportItemNeedsReview, ImportItemFailed},
+		ImportItemVerified:       {ImportItemImported, ImportItemFailed, ImportItemDuplicate},
+		ImportItemNeedsReview:    {ImportItemVerified, ImportItemImported, ImportItemFailed},
+		ImportItemFailed:         {ImportItemPending},
+	}
+	for _, candidate := range allowed[from] {
+		if candidate == to {
+			return true
+		}
+	}
+
+	return false
+}
+
+func dayStart(now time.Time) time.Time {
+	utc := now.UTC()
+
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+
+	return ""
+}
+
+// ImportReasonCount — причина попадания элемента в ручную проверку.
+type ImportReasonCount struct {
+	Reason string
+	Count  int
+}
+
+// ImportReviewReport показывает несопоставленные элементы и причины.
+func (s *Service) ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]ImportReasonCount, error) {
+	status := ImportItemNeedsReview
+	counts := make(map[string]int)
+	var cursor uuid.UUID
+	for {
+		items, err := s.repo.ListImportItems(ctx, s.db, ImportItemFilter{
+			JobID: jobID, Cursor: cursor, Status: &status, Limit: 200,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			reason := strings.TrimSpace(item.ReviewReason)
+			if reason == "" {
+				reason = "причина не указана"
+			}
+			counts[reason]++
+		}
+		if len(items) < 200 {
+			break
+		}
+		cursor = items[len(items)-1].ID
+	}
+
+	report := make([]ImportReasonCount, 0, len(counts))
+	for reason, count := range counts {
+		report = append(report, ImportReasonCount{Reason: reason, Count: count})
+	}
+	sort.Slice(report, func(i, j int) bool {
+		if report[i].Count != report[j].Count {
+			return report[i].Count > report[j].Count
+		}
+		return report[i].Reason < report[j].Reason
+	})
+
+	return report, nil
+}
+
+// AcceptedExternalAnswer возвращает ответ принятого внешнего снимка.
+func (s *Service) AcceptedExternalAnswer(ctx context.Context, itemID uuid.UUID) (string, bool, error) {
+	matches, err := s.repo.ListExternalMatchesByItem(ctx, s.db, itemID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, match := range matches {
+		if match.Status != ExternalMatchAccepted {
+			continue
+		}
+		task, err := s.repo.GetExternalTask(ctx, s.db, match.ExternalTaskID)
+		if err != nil {
+			return "", false, err
+		}
+		answer := strings.TrimSpace(task.AnswerText)
+		if answer != "" {
+			return answer, true, nil
+		}
+	}
+
+	return "", false, nil
+}
+
+// SaveImportJob сохраняет состояние и курсор работы.
+func (s *Service) SaveImportJob(ctx context.Context, job *ImportJob) error {
+	job.UpdatedAt = s.clock.Now()
+
+	return s.repo.UpdateImportJob(ctx, s.db, job)
+}
+
+// SetImportJobStatus меняет состояние работы.
+func (s *Service) SetImportJobStatus(ctx context.Context, id uuid.UUID, status ImportJobStatus, lastError string) error {
+	if !status.Valid() {
+		return invalid("status", "неизвестное состояние работы")
+	}
+
+	return s.repo.SetImportJobStatus(ctx, s.db, id, status, lastError, s.clock.Now())
+}
+
+// GetActiveImportJob возвращает единственную активную работу.
+func (s *Service) GetActiveImportJob(ctx context.Context) (*ImportJob, error) {
+	return s.repo.GetActiveImportJob(ctx, s.db)
+}
+
+// GetExternalTask возвращает снимок внешнего источника.
+func (s *Service) GetExternalTask(ctx context.Context, id uuid.UUID) (*ExternalTask, error) {
+	return s.repo.GetExternalTask(ctx, s.db, id)
+}

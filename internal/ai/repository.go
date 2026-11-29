@@ -25,12 +25,14 @@ type Repository interface {
 	LatestTemplateVersion(ctx context.Context, q db.Querier, code string) (int, error)
 
 	CreateRequest(ctx context.Context, q db.Querier, request *Request) error
+	ListRequests(ctx context.Context, q db.Querier, filter RequestFilter) ([]Request, error)
 	CreateReview(ctx context.Context, q db.Querier, review *Review) error
 	GetReviewByAnswer(ctx context.Context, q db.Querier, answerID uuid.UUID) (*Review, error)
 	GetReview(ctx context.Context, q db.Querier, id uuid.UUID) (*Review, error)
 
 	UpsertUsage(ctx context.Context, q db.Querier, day time.Time, tokensIn, tokensOut int, cost float64, failed bool) error
 	GetUsage(ctx context.Context, q db.Querier, day time.Time) (*UsageDaily, error)
+	ListUsage(ctx context.Context, q db.Querier, filter UsageFilter) ([]UsageDaily, error)
 }
 
 // PgRepository реализует Repository поверх PostgreSQL.
@@ -219,6 +221,66 @@ func (r *PgRepository) CreateRequest(ctx context.Context, q db.Querier, request 
 	return nil
 }
 
+const requestColumns = `
+    id,
+    kind,
+    user_id,
+    template_id,
+    template_version,
+    model,
+    payload,
+    response,
+    status,
+    error_text,
+    tokens_in,
+    tokens_out,
+    cost::float8,
+    latency_ms,
+    created_at
+`
+
+const listRequestsQuery = `
+SELECT ` + requestColumns + `
+FROM ai.requests
+WHERE ($1::uuid IS NULL OR id > $1)
+  AND ($2::text = '' OR kind = $2)
+  AND ($3::text IS NULL OR status = $3)
+  AND ($4::timestamptz IS NULL OR created_at >= $4)
+  AND ($5::timestamptz IS NULL OR created_at <= $5)
+ORDER BY id
+LIMIT $6
+`
+
+// ListRequests возвращает страницу журнала обращений к AI.
+func (r *PgRepository) ListRequests(ctx context.Context, q db.Querier, filter RequestFilter) ([]Request, error) {
+	var status *string
+	if filter.Status != nil {
+		value := string(*filter.Status)
+		status = &value
+	}
+	rows, err := q.Query(ctx, listRequestsQuery,
+		nullableUUID(filter.Cursor), filter.Kind, status, filter.From, filter.To, normalizeLimit(filter.Limit),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать журнал обращений к AI: %w", err)
+	}
+	defer rows.Close()
+
+	var requests []Request
+	for rows.Next() {
+		request, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		requests = append(requests, *request)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать журнал обращений к AI: %w", err)
+	}
+
+	return requests, nil
+}
+
 const insertReviewQuery = `
 INSERT INTO ai.reviews (
     id, answer_id, request_id, template_id, template_version, model, verdict,
@@ -335,6 +397,66 @@ func (r *PgRepository) GetUsage(ctx context.Context, q db.Querier, day time.Time
 	return &usage, nil
 }
 
+const listUsageQuery = `
+SELECT day, requests, tokens_in, tokens_out, cost::float8, errors
+FROM ai.usage_daily
+WHERE ($1::date IS NULL OR day >= $1)
+  AND ($2::date IS NULL OR day <= $2)
+ORDER BY day DESC
+LIMIT $3
+`
+
+// ListUsage возвращает суточную статистику за диапазон дней.
+func (r *PgRepository) ListUsage(ctx context.Context, q db.Querier, filter UsageFilter) ([]UsageDaily, error) {
+	var from, to *time.Time
+	if !filter.From.IsZero() {
+		from = &filter.From
+	}
+	if !filter.To.IsZero() {
+		to = &filter.To
+	}
+	rows, err := q.Query(ctx, listUsageQuery, from, to, normalizeLimit(0))
+	if err != nil {
+		return nil, fmt.Errorf("выбрать суточную статистику AI: %w", err)
+	}
+	defer rows.Close()
+
+	var usage []UsageDaily
+	for rows.Next() {
+		var day UsageDaily
+		if err := rows.Scan(&day.Day, &day.Requests, &day.TokensIn, &day.TokensOut, &day.Cost, &day.Errors); err != nil {
+			return nil, fmt.Errorf("прочитать суточную статистику AI: %w", err)
+		}
+		usage = append(usage, day)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать суточную статистику AI: %w", err)
+	}
+
+	return usage, nil
+}
+
+func scanRequest(row rowScanner) (*Request, error) {
+	var (
+		request Request
+		payload []byte
+	)
+	err := row.Scan(
+		&request.ID, &request.Kind, &request.UserID, &request.TemplateID, &request.TemplateVersion,
+		&request.Model, &payload, &request.Response, &request.Status, &request.ErrorText,
+		&request.TokensIn, &request.TokensOut, &request.Cost, &request.LatencyMS, &request.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("прочитать запрос AI: %w", err)
+	}
+	request.Payload = payload
+
+	return &request, nil
+}
+
 func scanTemplate(row rowScanner) (*Template, error) {
 	var (
 		template Template
@@ -404,4 +526,12 @@ func wrapWriteError(action string, err error) error {
 	}
 
 	return fmt.Errorf("%s: %w", action, err)
+}
+
+func nullableUUID(id uuid.UUID) any {
+	if id == uuid.Nil {
+		return nil
+	}
+
+	return id
 }

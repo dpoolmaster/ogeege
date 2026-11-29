@@ -52,10 +52,12 @@ async function logout() {
           <li><router-link to="/topics">Темы</router-link></li>
           <li><router-link to="/theory">Теория</router-link></li>
           <li><router-link to="/tasks">Задания</router-link></li>
+          <li><router-link to="/import">Импорт</router-link></li>
           <li><router-link to="/variants">Варианты</router-link></li>
           <li><router-link to="/rubrics">Рубрики</router-link></li>
           <li><router-link to="/score-scales">Шкалы</router-link></li>
           <li><router-link to="/prompts">Промпты</router-link></li>
+          <li><router-link to="/ai-requests">Журнал AI</router-link></li>
           <li><router-link to="/reviews">Очередь проверки</router-link></li>
           <li v-if="user.role === 'admin'"><router-link to="/users">Пользователи</router-link></li>
           <li v-if="user.role === 'admin'"><router-link to="/audit">Аудит</router-link></li>

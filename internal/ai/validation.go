@@ -112,3 +112,21 @@ func redactPII(value string) string {
 
 	return phonePattern.ReplaceAllString(value, "[скрыто]")
 }
+
+type suggestedAnswer struct {
+	Answer string `json:"answer"`
+}
+
+func parseSuggestedAnswer(raw string) (string, bool) {
+	cleaned := stripCodeFence(raw)
+	var parsed suggestedAnswer
+	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
+		return "", false
+	}
+	parsed.Answer = strings.TrimSpace(parsed.Answer)
+	if parsed.Answer == "" {
+		return "", false
+	}
+
+	return parsed.Answer, true
+}

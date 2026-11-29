@@ -716,3 +716,281 @@ func toReviewResponses(items []review.QueueItem) []reviewResponse {
 
 	return response
 }
+
+type importJobRequest struct {
+	Kind       string                   `json:"kind" form:"kind"`
+	ExamYearID string                   `json:"exam_year_id" form:"exam_year_id"`
+	Settings   importJobSettingsRequest `json:"settings"`
+}
+
+type importJobSettingsRequest struct {
+	PageSize          int      `json:"page_size"`
+	DelayMS           int      `json:"delay_ms"`
+	MaxAttempts       int      `json:"max_attempts"`
+	MaxItemsPerDay    int      `json:"max_items_per_day"`
+	Concurrency       int      `json:"concurrency"`
+	UseExternalAnswer bool     `json:"use_external_answer"`
+	SourceBank        string   `json:"source_bank"`
+	ProjectGUID       string   `json:"project_guid"`
+	ListURL           string   `json:"list_url"`
+	KesCodes          []string `json:"kes_codes"`
+	PageFrom          int      `json:"page_from"`
+	PageTo            int      `json:"page_to"`
+}
+
+type cloneExamYearRequest struct {
+	SourceExamYearID string `json:"source_exam_year_id" form:"source_exam_year_id"`
+	TargetExamYearID string `json:"target_exam_year_id" form:"target_exam_year_id"`
+}
+
+type cloneExamYearResponse struct {
+	SourceYearID      uuid.UUID `json:"source_exam_year_id"`
+	TargetYearID      uuid.UUID `json:"target_exam_year_id"`
+	TasksCopied       int       `json:"tasks_copied"`
+	TasksSkipped      int       `json:"tasks_skipped"`
+	RubricsCopied     int       `json:"rubrics_copied"`
+	ScoreScalesCopied int       `json:"score_scales_copied"`
+	AttachmentsCopied int       `json:"attachments_copied"`
+	MissingNumbers    []int     `json:"missing_numbers"`
+	Warnings          []string  `json:"warnings"`
+}
+
+func toCloneExamYearResponse(report *content.ExamYearCloneReport) cloneExamYearResponse {
+	return cloneExamYearResponse{
+		SourceYearID:      report.SourceYearID,
+		TargetYearID:      report.TargetYearID,
+		TasksCopied:       report.TasksCopied,
+		TasksSkipped:      report.TasksSkipped,
+		RubricsCopied:     report.RubricsCopied,
+		ScoreScalesCopied: report.ScoreScalesCopied,
+		AttachmentsCopied: report.AttachmentsCopied,
+		MissingNumbers:    report.MissingNumbers,
+		Warnings:          report.Warnings,
+	}
+}
+
+type importPresetResponse struct {
+	ExamYearID  uuid.UUID `json:"exam_year_id"`
+	SourceBank  string    `json:"source_bank"`
+	ProjectGUID string    `json:"project_guid"`
+	ListURL     string    `json:"list_url"`
+}
+
+type importMatchDecisionRequest struct {
+	Status string `json:"status" form:"status"`
+}
+
+type importJobResponse struct {
+	ID             uuid.UUID                 `json:"id"`
+	Kind           string                    `json:"kind"`
+	ExamYearID     uuid.UUID                 `json:"exam_year_id"`
+	Status         string                    `json:"status"`
+	Settings       content.ImportJobSettings `json:"settings"`
+	Cursor         content.ImportCursor      `json:"cursor"`
+	Total          int                       `json:"total"`
+	Processed      int                       `json:"processed"`
+	Verified       int                       `json:"verified"`
+	NeedsReview    int                       `json:"needs_review"`
+	Failed         int                       `json:"failed"`
+	DailyProcessed int                       `json:"daily_processed"`
+	LimitReached   bool                      `json:"limit_reached"`
+	LastError      string                    `json:"last_error"`
+	CreatedBy      *uuid.UUID                `json:"created_by"`
+	StartedAt      *time.Time                `json:"started_at"`
+	FinishedAt     *time.Time                `json:"finished_at"`
+	CreatedAt      time.Time                 `json:"created_at"`
+	UpdatedAt      time.Time                 `json:"updated_at"`
+}
+
+type importJobDetailResponse struct {
+	importJobResponse
+	Counts  map[string]int         `json:"counts"`
+	Reasons []importReasonResponse `json:"reasons"`
+}
+
+type importReasonResponse struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
+}
+
+type importItemResponse struct {
+	ID              uuid.UUID              `json:"id"`
+	JobID           uuid.UUID              `json:"job_id"`
+	Source          string                 `json:"source"`
+	ExternalID      string                 `json:"external_id"`
+	ExternalGUID    string                 `json:"external_guid"`
+	SourceURL       string                 `json:"source_url"`
+	Status          string                 `json:"status"`
+	AnswerType      string                 `json:"answer_type"`
+	KesCodes        []string               `json:"kes_codes"`
+	KimNumberID     *uuid.UUID             `json:"kim_number_id"`
+	TopicID         *uuid.UUID             `json:"topic_id"`
+	Difficulty      string                 `json:"difficulty"`
+	MaxPrimaryScore float64                `json:"max_primary_score"`
+	StatementMD     string                 `json:"statement_md"`
+	StatementRaw    string                 `json:"statement_raw"`
+	Images          []content.ImportImage  `json:"images"`
+	Options         []content.ImportOption `json:"options"`
+	AnswerCandidate string                 `json:"answer_candidate"`
+	AnswerDisplay   string                 `json:"answer_display"`
+	AnswerVerified  bool                   `json:"answer_verified"`
+	AIAttempts      int                    `json:"ai_attempts"`
+	SolveAttempts   int                    `json:"solve_attempts"`
+	TaskID          *uuid.UUID             `json:"task_id"`
+	Error           string                 `json:"error"`
+	ReviewReason    string                 `json:"review_reason"`
+	CreatedAt       time.Time              `json:"created_at"`
+	UpdatedAt       time.Time              `json:"updated_at"`
+}
+
+type externalTaskResponse struct {
+	ID          uuid.UUID `json:"id"`
+	Source      string    `json:"source"`
+	ExternalID  string    `json:"external_id"`
+	URL         string    `json:"url"`
+	StatementMD string    `json:"statement_md"`
+	AnswerText  string    `json:"answer_text"`
+	SolutionMD  string    `json:"solution_md"`
+	FetchedAt   time.Time `json:"fetched_at"`
+}
+
+type externalMatchResponse struct {
+	ID             uuid.UUID             `json:"id"`
+	ExternalTaskID uuid.UUID             `json:"external_task_id"`
+	ImportItemID   uuid.UUID             `json:"import_item_id"`
+	Score          float64               `json:"score"`
+	Method         string                `json:"method"`
+	Status         string                `json:"status"`
+	DecidedBy      *uuid.UUID            `json:"decided_by"`
+	External       *externalTaskResponse `json:"external,omitempty"`
+	CreatedAt      time.Time             `json:"created_at"`
+	UpdatedAt      time.Time             `json:"updated_at"`
+}
+
+type importItemCardResponse struct {
+	Item    importItemResponse      `json:"item"`
+	Matches []externalMatchResponse `json:"matches"`
+}
+
+func toImportJobResponse(job *content.ImportJob) importJobResponse {
+	return importJobResponse{
+		ID: job.ID, Kind: string(job.Kind), ExamYearID: job.ExamYearID, Status: string(job.Status),
+		Settings: job.Settings, Cursor: job.Cursor, Total: job.Total, Processed: job.Processed,
+		Verified: job.Verified, NeedsReview: job.NeedsReview, Failed: job.Failed,
+		DailyProcessed: job.DailyProcessed, LimitReached: job.LimitReached, LastError: job.LastError,
+		CreatedBy: job.CreatedBy, StartedAt: job.StartedAt, FinishedAt: job.FinishedAt,
+		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt,
+	}
+}
+
+func toImportJobResponses(jobs []content.ImportJob) []importJobResponse {
+	result := make([]importJobResponse, 0, len(jobs))
+	for index := range jobs {
+		result = append(result, toImportJobResponse(&jobs[index]))
+	}
+
+	return result
+}
+
+func toImportItemResponse(item *content.ImportQueueItem) importItemResponse {
+	return importItemResponse{
+		ID: item.ID, JobID: item.JobID, Source: item.Source, ExternalID: item.ExternalID,
+		ExternalGUID: item.ExternalGUID, SourceURL: item.SourceURL, Status: string(item.Status),
+		AnswerType: item.AnswerType, KesCodes: item.KesCodes, KimNumberID: item.KimNumberID,
+		TopicID: item.TopicID, Difficulty: string(item.Difficulty), MaxPrimaryScore: item.MaxPrimaryScore,
+		StatementMD: item.StatementMD, StatementRaw: item.StatementRaw, Images: item.Images,
+		Options: item.Options, AnswerCandidate: item.AnswerCandidate, AnswerDisplay: item.AnswerDisplay,
+		AnswerVerified: item.AnswerVerified, AIAttempts: item.AIAttempts, SolveAttempts: item.SolveAttempts,
+		TaskID: item.TaskID, Error: item.Error, ReviewReason: item.ReviewReason,
+		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+	}
+}
+
+func toImportItemResponses(items []content.ImportQueueItem) []importItemResponse {
+	result := make([]importItemResponse, 0, len(items))
+	for index := range items {
+		result = append(result, toImportItemResponse(&items[index]))
+	}
+
+	return result
+}
+
+func toExternalTaskResponse(task *content.ExternalTask) externalTaskResponse {
+	return externalTaskResponse{
+		ID: task.ID, Source: task.Source, ExternalID: task.ExternalID, URL: task.URL,
+		StatementMD: task.StatementMD, AnswerText: task.AnswerText, SolutionMD: task.SolutionMD,
+		FetchedAt: task.FetchedAt,
+	}
+}
+
+func toExternalMatchResponse(match content.ExternalTaskMatch, external *content.ExternalTask) externalMatchResponse {
+	response := externalMatchResponse{
+		ID: match.ID, ExternalTaskID: match.ExternalTaskID, ImportItemID: match.ImportItemID,
+		Score: match.Score, Method: string(match.Method), Status: string(match.Status),
+		DecidedBy: match.DecidedBy, CreatedAt: match.CreatedAt, UpdatedAt: match.UpdatedAt,
+	}
+	if external != nil {
+		converted := toExternalTaskResponse(external)
+		response.External = &converted
+	}
+
+	return response
+}
+
+type aiRequestResponse struct {
+	ID              uuid.UUID       `json:"id"`
+	Kind            string          `json:"kind"`
+	UserID          *uuid.UUID      `json:"user_id"`
+	TemplateID      *uuid.UUID      `json:"template_id"`
+	TemplateVersion int             `json:"template_version"`
+	Model           string          `json:"model"`
+	Payload         json.RawMessage `json:"payload"`
+	Response        string          `json:"response"`
+	Status          string          `json:"status"`
+	ErrorText       string          `json:"error_text"`
+	TokensIn        int             `json:"tokens_in"`
+	TokensOut       int             `json:"tokens_out"`
+	Cost            float64         `json:"cost"`
+	LatencyMS       int             `json:"latency_ms"`
+	CreatedAt       time.Time       `json:"created_at"`
+}
+
+type aiUsageResponse struct {
+	Day       string  `json:"day"`
+	Requests  int     `json:"requests"`
+	TokensIn  int     `json:"tokens_in"`
+	TokensOut int     `json:"tokens_out"`
+	Cost      float64 `json:"cost"`
+	Errors    int     `json:"errors"`
+}
+
+func toAIRequestResponse(request ai.Request) aiRequestResponse {
+	return aiRequestResponse{
+		ID: request.ID, Kind: request.Kind, UserID: request.UserID, TemplateID: request.TemplateID,
+		TemplateVersion: request.TemplateVersion, Model: request.Model, Payload: request.Payload,
+		Response: request.Response, Status: string(request.Status), ErrorText: request.ErrorText,
+		TokensIn: request.TokensIn, TokensOut: request.TokensOut, Cost: request.Cost,
+		LatencyMS: request.LatencyMS, CreatedAt: request.CreatedAt,
+	}
+}
+
+func toAIRequestResponses(requests []ai.Request) []aiRequestResponse {
+	result := make([]aiRequestResponse, 0, len(requests))
+	for _, request := range requests {
+		result = append(result, toAIRequestResponse(request))
+	}
+
+	return result
+}
+
+func toAIUsageResponses(usage []ai.UsageDaily) []aiUsageResponse {
+	result := make([]aiUsageResponse, 0, len(usage))
+	for _, day := range usage {
+		result = append(result, aiUsageResponse{
+			Day: day.Day.Format("2006-01-02"), Requests: day.Requests, TokensIn: day.TokensIn,
+			TokensOut: day.TokensOut, Cost: day.Cost, Errors: day.Errors,
+		})
+	}
+
+	return result
+}

@@ -1,0 +1,512 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { api } from '../api'
+import MarkdownView from '../components/MarkdownView.vue'
+import HelpButton from '../components/HelpButton.vue'
+
+const role = ref('')
+const jobs = ref([])
+const items = ref([])
+const loading = ref(true)
+const itemsLoading = ref(false)
+const error = ref('')
+const selectedJob = ref(null)
+const selectedItem = ref(null)
+const card = ref(null)
+const dialog = ref(null)
+const saving = ref(false)
+const cloneForm = reactive({ source_exam_year_id: '', target_exam_year_id: '' })
+const cloneResult = ref(null)
+const cloning = ref(false)
+
+const jobFilters = reactive({ status: '', kind: '' })
+const itemFilters = reactive({ status: '', source: '', min_score: '' })
+const createForm = reactive({
+  kind: 'fipi_scan',
+  source_bank: 'ege',
+  exam_year_id: '',
+  page_size: 50,
+  delay_ms: 1000,
+  max_attempts: 3,
+  max_items_per_day: 0,
+  concurrency: 1,
+  use_external_answer: false,
+  project_guid: '',
+  list_url: '',
+  kes_codes: '',
+  page_from: 1,
+  page_to: 0
+})
+
+const kindLabels = { fipi_scan: 'Обход ФИПИ', sdamgia_sync: 'Синхронизация решений' }
+const bankLabels = { ege: 'ЕГЭ', oge: 'ОГЭ' }
+const statusLabels = {
+  pending: 'Ожидает',
+  running: 'Выполняется',
+  paused: 'Пауза',
+  completed: 'Завершена',
+  failed: 'Ошибка',
+  cancelled: 'Отменена'
+}
+const itemStatusLabels = {
+  pending: 'Ожидает',
+  fetched: 'Получен',
+  parsed: 'Разобран',
+  mapped: 'Сопоставлен',
+  awaiting_answer: 'Ожидает ответа',
+  verified: 'Подтверждён',
+  needs_review: 'Требует проверки',
+  imported: 'Импортирован',
+  duplicate: 'Дубликат',
+  failed: 'Ошибка'
+}
+
+const isAdmin = computed(() => role.value === 'admin')
+const canDecide = computed(() => ['methodist', 'admin'].includes(role.value))
+const remaining = computed(() => {
+  if (!selectedJob.value) {
+    return 0
+  }
+  return Math.max(0, selectedJob.value.total - selectedJob.value.processed)
+})
+const proposedMatches = computed(() => (card.value?.matches || []).filter((match) => match.status === 'proposed'))
+
+function label(dictionary, value) {
+  return dictionary[value] || value || '—'
+}
+
+function formatDate(value) {
+  return value ? new Date(value).toLocaleString('ru-RU') : '—'
+}
+
+async function loadRole() {
+  try {
+    const data = await api('/me')
+    role.value = data.role || ''
+  } catch (err) {
+    role.value = ''
+  }
+}
+
+async function loadJobs() {
+  loading.value = true
+  error.value = ''
+  try {
+    const params = new URLSearchParams({ limit: '100' })
+    if (jobFilters.status) params.set('status', jobFilters.status)
+    if (jobFilters.kind) params.set('kind', jobFilters.kind)
+    const data = await api('/admin/import/jobs?' + params.toString())
+    jobs.value = data.items || []
+    if (selectedJob.value) {
+      selectedJob.value = jobs.value.find((job) => job.id === selectedJob.value.id) || null
+    }
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadPreset() {
+  const yearID = createForm.exam_year_id.trim()
+  if (!yearID) {
+    return
+  }
+  try {
+    const preset = await api(`/admin/import/presets?exam_year_id=${encodeURIComponent(yearID)}`)
+    if (preset.project_guid) {
+      createForm.project_guid = preset.project_guid
+    }
+    if (preset.list_url) {
+      createForm.list_url = preset.list_url
+    }
+    if (preset.source_bank) {
+      createForm.source_bank = preset.source_bank
+    }
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
+async function createJob() {
+  error.value = ''
+  saving.value = true
+  try {
+    const payload = {
+      kind: createForm.kind,
+      exam_year_id: createForm.exam_year_id,
+      settings: {
+        page_size: Number(createForm.page_size),
+        delay_ms: Number(createForm.delay_ms),
+        max_attempts: Number(createForm.max_attempts),
+        max_items_per_day: Number(createForm.max_items_per_day),
+        concurrency: Number(createForm.concurrency),
+        use_external_answer: createForm.use_external_answer,
+        source_bank: createForm.source_bank,
+        project_guid: createForm.project_guid,
+        list_url: createForm.list_url,
+        kes_codes: createForm.kes_codes ? createForm.kes_codes.split(',').map((value) => value.trim()).filter(Boolean) : [],
+        page_from: Number(createForm.page_from),
+        page_to: Number(createForm.page_to)
+      }
+    }
+    await api('/admin/import/jobs', { method: 'POST', body: JSON.stringify(payload) })
+    createForm.exam_year_id = ''
+    await loadJobs()
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    saving.value = false
+  }
+}
+
+async function cloneYear() {
+  error.value = ''
+  cloning.value = true
+  cloneResult.value = null
+  try {
+    cloneResult.value = await api('/admin/import/clone-year', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_exam_year_id: cloneForm.source_exam_year_id.trim(),
+        target_exam_year_id: cloneForm.target_exam_year_id.trim()
+      })
+    })
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    cloning.value = false
+  }
+}
+
+async function control(action) {
+  if (!selectedJob.value) {
+    return
+  }
+  error.value = ''
+  try {
+    await api(`/admin/import/jobs/${selectedJob.value.id}/${action}`, { method: 'POST' })
+    await loadJobs()
+    if (selectedJob.value) {
+      await selectJob(selectedJob.value)
+    }
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
+async function selectJob(job) {
+  selectedJob.value = job
+  await loadItems()
+}
+
+async function loadItems() {
+  if (!selectedJob.value) {
+    return
+  }
+  itemsLoading.value = true
+  error.value = ''
+  try {
+    const params = new URLSearchParams({ limit: '200' })
+    if (itemFilters.status) params.set('status', itemFilters.status)
+    if (itemFilters.source) params.set('source', itemFilters.source)
+    if (itemFilters.min_score) params.set('min_score', itemFilters.min_score)
+    const data = await api(`/admin/import/jobs/${selectedJob.value.id}/items?` + params.toString())
+    items.value = data.items || []
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    itemsLoading.value = false
+  }
+}
+
+async function openItem(item) {
+  error.value = ''
+  try {
+    card.value = await api(`/admin/import/items/${item.id}`)
+    dialog.value?.showModal()
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
+function closeDialog() {
+  dialog.value?.close()
+}
+
+function onDialogClose() {
+  card.value = null
+}
+
+async function decide(match, status) {
+  error.value = ''
+  try {
+    await api(`/admin/import/matches/${match.id}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ status })
+    })
+    if (card.value) {
+      card.value = await api(`/admin/import/items/${card.value.item.id}`)
+    }
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
+onMounted(async () => {
+  await loadRole()
+  await loadJobs()
+})
+</script>
+
+<template>
+  <h2>Импорт</h2>
+  <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
+
+  <section v-if="isAdmin" class="admin-panel">
+    <h3>Новая работа</h3>
+    <form class="admin-form" @submit.prevent="createJob">
+      <label>
+        Вид
+        <select v-model="createForm.kind">
+          <option v-for="(text, value) in kindLabels" :key="value" :value="value">{{ text }}</option>
+        </select>
+      </label>
+      <label>
+        Банк ФИПИ
+        <select v-model="createForm.source_bank">
+          <option value="ege">ЕГЭ (ege.fipi.ru)</option>
+          <option value="oge">ОГЭ (oge.fipi.ru)</option>
+        </select>
+      </label>
+      <label>
+        Учебный год (ID)
+        <input v-model="createForm.exam_year_id" required placeholder="UUID учебного года" @change="loadPreset" />
+      </label>
+      <label>
+        Проект банка ФИПИ (proj)
+        <input v-model="createForm.project_guid" placeholder="Значение параметра proj из адреса банка" />
+        <small>Сохраняется для выбранного трека и подставляется в следующие работы.</small>
+      </label>
+      <label>
+        Шаблон ссылки списка
+        <input v-model="createForm.list_url" placeholder="https://…/bank/index.php?proj={project}&page={page}" />
+      </label>
+      <label>
+        КЭС
+        <input v-model="createForm.kes_codes" placeholder="1.1, 1.2" />
+      </label>
+      <label>
+        Со страницы
+        <input v-model.number="createForm.page_from" type="number" min="1" />
+      </label>
+      <label>
+        По страницу
+        <input v-model.number="createForm.page_to" type="number" min="0" placeholder="0 — до конца" />
+      </label>
+      <label>
+        Размер страницы
+        <input v-model.number="createForm.page_size" type="number" min="1" max="200" />
+      </label>
+      <label>
+        Задержка, мс
+        <input v-model.number="createForm.delay_ms" type="number" min="0" />
+      </label>
+      <label>
+        Попыток
+        <input v-model.number="createForm.max_attempts" type="number" min="1" max="10" />
+      </label>
+      <label>
+        Заданий в сутки
+        <input v-model.number="createForm.max_items_per_day" type="number" min="0" />
+      </label>
+      <label>
+        Параллельность
+        <input v-model.number="createForm.concurrency" type="number" min="1" max="4" />
+      </label>
+      <label class="admin-field">
+        <input v-model="createForm.use_external_answer" type="checkbox" />
+        Использовать внешний ответ для подтверждения
+      </label>
+      <button type="submit" :disabled="saving">{{ saving ? 'Создание...' : 'Создать работу' }}</button>
+    </form>
+  </section>
+
+  <section class="admin-panel">
+    <h3>Работы импорта</h3>
+    <form class="admin-form" @submit.prevent="loadJobs">
+      <label>
+        Статус работы
+        <select v-model="jobFilters.status">
+          <option value="">Все</option>
+          <option v-for="(text, value) in statusLabels" :key="value" :value="value">{{ text }}</option>
+        </select>
+      </label>
+      <label>
+        Вид
+        <select v-model="jobFilters.kind">
+          <option value="">Все</option>
+          <option v-for="(text, value) in kindLabels" :key="value" :value="value">{{ text }}</option>
+        </select>
+      </label>
+      <button type="submit">Применить</button>
+    </form>
+
+    <p v-if="loading" aria-busy="true">Загрузка...</p>
+    <p v-else-if="jobs.length === 0">Работ импорта нет. Создайте работу, чтобы начать наполнение банка.</p>
+    <table v-else>
+      <thead>
+        <tr><th>Вид</th><th>Банк</th><th>Состояние</th><th>Прогресс</th><th>Подтверждено</th><th>Проверка</th><th>Ошибки</th><th>Предел</th><th></th></tr>
+      </thead>
+      <tbody>
+        <tr v-for="job in jobs" :key="job.id">
+          <td>{{ label(kindLabels, job.kind) }}</td>
+          <td>{{ label(bankLabels, job.settings?.source_bank || 'ege') }}</td>
+          <td>{{ label(statusLabels, job.status) }}</td>
+          <td>{{ job.processed }} / {{ job.total }}</td>
+          <td>{{ job.verified }}</td>
+          <td>{{ job.needs_review }}</td>
+          <td>{{ job.failed }}</td>
+          <td>
+            <span v-if="job.limit_reached" class="admin-badge admin-badge--warn">достигнут</span>
+            <span v-else>—</span>
+          </td>
+          <td class="admin-actions">
+            <button @click="selectJob(job)">Элементы</button>
+            <button v-if="isAdmin && job.status === 'pending'" @click="selectedJob = job; control('start')">Запустить</button>
+            <button v-if="isAdmin && job.status === 'running'" @click="selectedJob = job; control('pause')">Пауза</button>
+            <button v-if="isAdmin && job.status === 'paused'" @click="selectedJob = job; control('resume')">Продолжить</button>
+            <button v-if="canControl && ['pending', 'running', 'paused'].includes(job.status)" class="secondary" @click="selectedJob = job; control('cancel')">Отменить</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section v-if="selectedJob" class="admin-panel">
+    <h3>Элементы работы</h3>
+    <p v-if="selectedJob.limit_reached" class="admin-notice" role="status">
+      Работа остановлена по суточному пределу. Осталось элементов: {{ remaining }}.
+    </p>
+    <p class="review-work__meta">
+      Обработано: {{ selectedJob.processed }} · подтверждено: {{ selectedJob.verified }} ·
+      на проверке: {{ selectedJob.needs_review }} · ошибок: {{ selectedJob.failed }}
+    </p>
+    <form class="admin-form" @submit.prevent="loadItems">
+      <label>
+        Статус элемента
+        <select v-model="itemFilters.status">
+          <option value="">Все</option>
+          <option v-for="(text, value) in itemStatusLabels" :key="value" :value="value">{{ text }}</option>
+        </select>
+      </label>
+      <label>
+        Источник
+        <input v-model="itemFilters.source" placeholder="fipi" />
+      </label>
+      <label>
+        Минимальное сходство
+        <input v-model="itemFilters.min_score" type="number" min="0" max="1" step="0.05" />
+      </label>
+      <button type="submit">Применить</button>
+    </form>
+
+    <p v-if="itemsLoading" aria-busy="true">Загрузка...</p>
+    <p v-else-if="items.length === 0">Элементов с такими условиями нет.</p>
+    <table v-else>
+      <thead><tr><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
+      <tbody>
+        <tr v-for="item in items" :key="item.id">
+          <td>{{ item.source }} · {{ item.external_id }}</td>
+          <td>{{ label(itemStatusLabels, item.status) }}</td>
+          <td>{{ item.answer_type || '—' }}</td>
+          <td>{{ item.review_reason || item.error || '—' }}</td>
+          <td class="admin-actions"><button @click="openItem(item)">Открыть</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section v-if="isAdmin" class="admin-panel">
+    <h3>Перенос года <HelpButton section="admin-year-transition" inline /></h3>
+    <p class="review-work__meta">
+      Копирует задания, рубрики и шкалу перевода из прошлого года в новый. Задания создаются черновиками.
+    </p>
+    <form class="admin-form" @submit.prevent="cloneYear">
+      <label>
+        Исходный год (ID)
+        <input v-model="cloneForm.source_exam_year_id" required placeholder="UUID прошлого учебного года" />
+      </label>
+      <label>
+        Новый год (ID)
+        <input v-model="cloneForm.target_exam_year_id" required placeholder="UUID нового учебного года" />
+      </label>
+      <button type="submit" :disabled="cloning">{{ cloning ? 'Перенос...' : 'Перенести' }}</button>
+    </form>
+    <div v-if="cloneResult" class="admin-notice" role="status">
+      <p>
+        Скопировано заданий: {{ cloneResult.tasks_copied }} · пропущено: {{ cloneResult.tasks_skipped }} ·
+        рубрик: {{ cloneResult.rubrics_copied }} · строк шкалы: {{ cloneResult.score_scales_copied }} ·
+        изображений: {{ cloneResult.attachments_copied }}
+      </p>
+      <p v-if="cloneResult.missing_numbers?.length">
+        Номера КИМ без пары в новом году: {{ cloneResult.missing_numbers.join(', ') }}
+      </p>
+      <ul v-if="cloneResult.warnings?.length">
+        <li v-for="(warning, index) in cloneResult.warnings" :key="index">{{ warning }}</li>
+      </ul>
+    </div>
+  </section>
+
+  <dialog ref="dialog" class="review-dialog" @close="onDialogClose">
+    <article v-if="card">
+      <header class="review-work__head">
+        <div>
+          <h3>Элемент {{ card.item.external_id }}</h3>
+          <p class="review-work__meta">
+            Статус: {{ label(itemStatusLabels, card.item.status) }} · Тип: {{ card.item.answer_type || '—' }}
+          </p>
+        </div>
+        <button type="button" class="review-dialog__close" aria-label="Закрыть" @click="closeDialog">×</button>
+      </header>
+
+      <p v-if="card.item.review_reason" class="admin-notice">Причина: {{ card.item.review_reason }}</p>
+
+      <div class="review-grid">
+        <div class="review-panel">
+          <h4>Условие</h4>
+          <MarkdownView :source="card.item.statement_md || ''" />
+          <h4>Ответ</h4>
+          <p>{{ card.item.answer_display || card.item.answer_candidate || 'не подтверждён' }}</p>
+          <p class="review-work__meta">
+            КИМ: {{ card.item.kim_number_id || '—' }} · Тема: {{ card.item.topic_id || '—' }} ·
+            Сложность: {{ card.item.difficulty || '—' }} · Балл: {{ card.item.max_primary_score }}
+          </p>
+          <p class="review-work__meta">
+            Попыток AI: {{ card.item.ai_attempts }} · проверок у источника: {{ card.item.solve_attempts }}
+          </p>
+        </div>
+
+        <div class="review-panel">
+          <h4>Внешние решения</h4>
+          <p v-if="proposedMatches.length === 0">Предложенных привязок нет.</p>
+          <div v-for="match in card.matches" :key="match.id" class="review-draft">
+            <p>
+              <strong>{{ label({ accepted: 'Принята', rejected: 'Отклонена', proposed: 'Предложена' }, match.status) }}</strong>
+              · сходство {{ match.score }} · {{ match.method }}
+            </p>
+            <template v-if="match.external">
+              <MarkdownView :source="match.external.statement_md || ''" />
+              <p><strong>Ответ:</strong> {{ match.external.answer_text || '—' }}</p>
+              <MarkdownView v-if="match.external.solution_md" :source="match.external.solution_md" />
+            </template>
+            <div v-if="canDecide && match.status === 'proposed'" class="admin-actions">
+              <button @click="decide(match, 'accepted')">Принять</button>
+              <button class="secondary" @click="decide(match, 'rejected')">Отклонить</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </dialog>
+</template>

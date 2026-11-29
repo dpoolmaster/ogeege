@@ -202,6 +202,14 @@ body {
   line-height: 1;
 }
 
+.admin-help-button--inline {
+  position: static;
+  width: 1.75rem;
+  height: 1.75rem;
+  vertical-align: middle;
+  font-size: 0.9rem;
+}
+
 .admin-help-dialog {
   max-width: 46rem;
 }
@@ -487,4 +495,42 @@ body {
   .review-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.admin-panel {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+}
+
+.admin-notice {
+  margin: 0.5rem 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--pico-primary);
+  background: var(--pico-form-element-background-color);
+}
+
+.admin-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+
+.admin-badge--warn {
+  border-color: var(--pico-del-color);
+  color: var(--pico-del-color);
+}
+
+.ai-payload {
+  max-height: 320px;
+  overflow: auto;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-word;
 }

@@ -452,3 +452,84 @@ func dayOf(now time.Time) time.Time {
 
 	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
 }
+
+// OverBudget сообщает, исчерпан ли дневной бюджет AI-контура.
+func (s *Service) OverBudget(ctx context.Context) bool {
+	return s.overBudget(ctx)
+}
+
+// SuggestShortAnswer предлагает кандидата ответа задания части 1.
+// Второй результат — признак деградации (AI выключен, бюджет исчерпан или
+// провайдер недоступен): в этом случае конвейер ставится на паузу.
+func (s *Service) SuggestShortAnswer(ctx context.Context, statementMD string) (string, bool, error) {
+	if !s.Enabled() {
+		return "", true, nil
+	}
+	if s.overBudget(ctx) {
+		return "", true, nil
+	}
+	template, err := s.repo.GetActiveTemplate(ctx, s.db, TemplateSuggestAnswer, "", "short")
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", true, nil
+		}
+		return "", false, err
+	}
+
+	values := map[string]string{"statement": redactPII(statementMD)}
+	messages := []Message{
+		{Role: "system", Content: renderPrompt(template.SystemPrompt, values)},
+		{Role: "user", Content: renderPrompt(template.UserPrompt, values)},
+	}
+	payload := marshalMessages(messages)
+	started := s.clock.Now()
+	const attempts = 3
+	jsonMode := true
+	fallbackTried := false
+	var (
+		lastResponse string
+		lastResult   ChatResult
+		lastErr      error
+	)
+	for attempt := 0; attempt < attempts; attempt++ {
+		chat, callErr := s.client.Chat(ctx, messages, jsonMode)
+		if callErr != nil {
+			var clientErr *ClientError
+			if errors.As(callErr, &clientErr) && clientErr.UnsupportedJSON && !fallbackTried {
+				fallbackTried = true
+				jsonMode = false
+				messages[0].Content += "\n\nВерни только JSON без пояснений и без markdown."
+				continue
+			}
+			lastErr = callErr
+			break
+		}
+		lastResult = chat
+		lastResponse = chat.Content
+		answer, ok := parseSuggestedAnswer(chat.Content)
+		if ok {
+			s.saveRequest(ctx, TemplateSuggestAnswer, uuid.Nil, template, payload, chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()))
+			return answer, false, nil
+		}
+		lastErr = errInvalidResponse
+	}
+
+	errorText := "неизвестная ошибка"
+	if lastErr != nil {
+		errorText = lastErr.Error()
+	}
+	s.saveRequest(ctx, TemplateSuggestAnswer, uuid.Nil, template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
+	s.logger.Warn("AI не предложил ответ", "error", lastErr)
+
+	return "", true, nil
+}
+
+// ListRequests возвращает страницу журнала обращений к AI.
+func (s *Service) ListRequests(ctx context.Context, filter RequestFilter) ([]Request, error) {
+	return s.repo.ListRequests(ctx, s.db, filter)
+}
+
+// UsageHistory возвращает суточную статистику за диапазон дней.
+func (s *Service) UsageHistory(ctx context.Context, filter UsageFilter) ([]UsageDaily, error) {
+	return s.repo.ListUsage(ctx, s.db, filter)
+}

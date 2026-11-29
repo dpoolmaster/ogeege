@@ -1,0 +1,77 @@
+package fipi
+
+import (
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+)
+
+func parseMath(t *testing.T, source string) *html.Node {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader("<html><body>" + source + "</body></html>"))
+	if err != nil {
+		t.Fatalf("разобрать HTML: %v", err)
+	}
+	var math *html.Node
+	walk(doc, func(node *html.Node) {
+		if math == nil && node.Type == html.ElementNode && mathTag(node.Data) == "math" {
+			math = node
+		}
+	})
+	if math == nil {
+		t.Fatal("формула не найдена")
+	}
+
+	return math
+}
+
+func TestConvertMathML(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{name: "переменная и операторы", source: `<m:math><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>1</m:mn></m:math>`, want: "x+1"},
+		{name: "дробь", source: `<m:math><m:mfrac><m:mi>a</m:mi><m:mi>b</m:mi></m:mfrac></m:math>`, want: `\frac{a}{b}`},
+		{name: "корень", source: `<m:math><m:msqrt><m:mi>x</m:mi></m:msqrt></m:math>`, want: `\sqrt{x}`},
+		{name: "степень", source: `<m:math><m:msup><m:mi>x</m:mi><m:mn>2</m:mn></m:msup></m:math>`, want: `{x}^{2}`},
+		{name: "нижний и верхний индекс", source: `<m:math><m:msubsup><m:mi>x</m:mi><m:mn>1</m:mn><m:mn>2</m:mn></m:msubsup></m:math>`, want: `{x}_{1}^{2}`},
+		{name: "корень с показателем", source: `<m:math><m:mroot><m:mi>x</m:mi><m:mn>3</m:mn></m:mroot></m:math>`, want: `\sqrt[3]{x}`},
+		{name: "акцент", source: `<m:math><m:mover><m:mi>x</m:mi><m:mo>^</m:mo></m:mover></m:math>`, want: `\hat{x}`},
+		{name: "подстрочный знак", source: `<m:math><m:munder><m:mi>x</m:mi><m:mn>1</m:mn></m:munder></m:math>`, want: `\underset{1}{x}`},
+		{name: "текст", source: `<m:math><m:mtext>см</m:mtext></m:math>`, want: `\text{см}`},
+		{name: "стиль", source: `<m:math><m:mstyle><m:mi>y</m:mi><m:mo>=</m:mo><m:mn>2</m:mn></m:mstyle></m:math>`, want: "y=2"},
+		{name: "семантика", source: `<m:math><m:semantics><m:mi>x</m:mi><m:annotation>TeX</m:annotation></m:semantics></m:math>`, want: "x"},
+		{name: "минус и стрелка", source: `<m:math><m:mi>a</m:mi><m:mo>−</m:mo><m:mi>b</m:mi><m:mo>→</m:mo><m:mi>c</m:mi></m:math>`, want: `a-b\to c`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ConvertMathML(parseMath(t, tt.source))
+			if err != nil {
+				t.Fatalf("конвертировать: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("получено %q, ожидалось %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConvertMathMLUnsupported(t *testing.T) {
+	_, err := ConvertMathML(parseMath(t, `<m:math><m:foo>x</m:foo></m:math>`))
+	if err == nil {
+		t.Fatal("ожидалась ошибка неподдержанной конструкции")
+	}
+	if !strings.Contains(err.Error(), "foo") {
+		t.Fatalf("ошибка не называет конструкцию: %v", err)
+	}
+}
+
+func TestNormalizeOperators(t *testing.T) {
+	got := normalizeOperators("a\u2212b\u2009\u22C5\u200Ac 90\u00B0")
+	if got != "a-b\\cdot c 90^\\circ" {
+		t.Fatalf("нормализация = %q", got)
+	}
+}
