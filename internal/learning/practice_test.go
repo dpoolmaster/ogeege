@@ -221,7 +221,7 @@ func TestCollectReviewTasks(t *testing.T) {
 	repo.incorrect = []uuid.UUID{incorrectTask.ID, dueTask.ID}
 	provider.byID[incorrectTask.ID] = incorrectTask
 
-	tasks, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID)
+	tasks, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -234,13 +234,13 @@ func TestCollectReviewTasks(t *testing.T) {
 }
 
 func TestCollectReviewTasksExcludesUnsupported(t *testing.T) {
-	service, repo, provider, exam, _, _, _ := practiceFixture(t, 1)
+	service, repo, provider, exam, year, _, _ := practiceFixture(t, 1)
 	extended := provider.tasks[0]
 	extended.AnswerSpec = json.RawMessage(`{"kind":"extended"}`)
 	provider.byID[extended.ID] = extended
 	repo.incorrect = []uuid.UUID{extended.ID}
 
-	tasks, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID)
+	tasks, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}

@@ -135,7 +135,11 @@ func (s *Service) StartTrialReview(ctx context.Context, userID, sessionID uuid.U
 		return nil, ErrNotFound
 	}
 
-	structure, err := s.loadStructure(ctx, session.ExamID)
+	year, err := s.sessionExamYear(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	structure, err := s.loadStructure(ctx, session.ExamID, year)
 	if err != nil {
 		return nil, err
 	}

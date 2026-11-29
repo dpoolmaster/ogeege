@@ -24,7 +24,11 @@ func (s *Service) ReviewStartData(ctx context.Context, userID uuid.UUID) (Review
 		return ReviewStartData{}, err
 	}
 
-	tasks, err := s.collectReviewTasks(ctx, userID, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return ReviewStartData{}, err
+	}
+	tasks, err := s.collectReviewTasks(ctx, userID, exam.ID, year)
 	if err != nil {
 		return ReviewStartData{}, err
 	}
@@ -53,7 +57,11 @@ func (s *Service) StartReview(ctx context.Context, userID uuid.UUID) (*Session, 
 		return nil, err
 	}
 
-	tasks, err := s.collectReviewTasks(ctx, userID, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := s.collectReviewTasks(ctx, userID, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +72,7 @@ func (s *Service) StartReview(ctx context.Context, userID uuid.UUID) (*Session, 
 		tasks = tasks[:defaultPracticeSize]
 	}
 
-	structure, err := s.loadStructure(ctx, exam.ID)
+	structure, err := s.loadStructure(ctx, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +80,8 @@ func (s *Service) StartReview(ctx context.Context, userID uuid.UUID) (*Session, 
 	return s.createSessionFromTasks(ctx, userID, exam.ID, SessionKindReview, tasks, structure, nil)
 }
 
-func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UUID) ([]content.Task, error) {
-	structure, err := s.loadStructure(ctx, examID)
+func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UUID, year *content.ExamYear) ([]content.Task, error) {
+	structure, err := s.loadStructure(ctx, examID, year)
 	if err != nil {
 		return nil, err
 	}

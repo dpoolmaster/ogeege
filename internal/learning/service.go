@@ -55,6 +55,7 @@ type ContentProvider interface {
 	GetExamByCode(ctx context.Context, code string) (*content.Exam, error)
 	ListPublishedExams(ctx context.Context) ([]content.Exam, error)
 	GetExamYear(ctx context.Context, id uuid.UUID) (*content.ExamYear, error)
+	GetExamYearByYear(ctx context.Context, examID uuid.UUID, year int) (*content.ExamYear, error)
 	GetLatestPublishedExamYear(ctx context.Context, examID uuid.UUID) (*content.ExamYear, error)
 	GetVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
 	ListVariants(ctx context.Context, filter content.VariantFilter) ([]content.Variant, error)
@@ -205,7 +206,11 @@ func (s *Service) SetupGoal(ctx context.Context, userID uuid.UUID, in GoalInput)
 		return nil, err
 	}
 
-	structure, err := s.loadStructure(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return nil, err
+	}
+	structure, err := s.loadStructure(ctx, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +304,11 @@ func (s *Service) Today(ctx context.Context, userID uuid.UUID) (TodayData, error
 		NextHref: "/app/plan",
 	}
 
-	structure, err := s.loadStructure(ctx, goal.ExamID)
+	year, err := s.resolveExamYear(ctx, userID, goal.ExamID)
+	if err != nil {
+		return TodayData{}, err
+	}
+	structure, err := s.loadStructure(ctx, goal.ExamID, year)
 	if err != nil {
 		return TodayData{}, err
 	}
@@ -385,7 +394,12 @@ func (s *Service) PrepareDiagnostic(ctx context.Context, userID uuid.UUID, examC
 		return DiagnosticStartData{}, err
 	}
 
-	sample, duration, err := s.buildSample(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return DiagnosticStartData{}, err
+	}
+
+	sample, duration, err := s.buildSample(ctx, exam.ID, year)
 	if errors.Is(err, ErrInsufficientContent) {
 		return DiagnosticStartData{
 			Available: false,
@@ -418,12 +432,17 @@ func (s *Service) StartDiagnostic(ctx context.Context, userID uuid.UUID, examCod
 		return nil, err
 	}
 
-	sample, _, err := s.buildSample(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	structure, err := s.loadStructure(ctx, exam.ID)
+	sample, _, err := s.buildSample(ctx, exam.ID, year)
+	if err != nil {
+		return nil, err
+	}
+
+	structure, err := s.loadStructure(ctx, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -433,13 +452,15 @@ func (s *Service) StartDiagnostic(ctx context.Context, userID uuid.UUID, examCod
 	}
 
 	now := s.clock.Now()
+	yearID := year.ID
 	session := &Session{
-		UserID:    userID,
-		ExamID:    exam.ID,
-		Kind:      SessionKindDiagnostic,
-		Status:    SessionInProgress,
-		StartedAt: now,
-		CreatedAt: now,
+		UserID:     userID,
+		ExamID:     exam.ID,
+		ExamYearID: &yearID,
+		Kind:       SessionKindDiagnostic,
+		Status:     SessionInProgress,
+		StartedAt:  now,
+		CreatedAt:  now,
 	}
 	session.ID, err = newID()
 	if err != nil {
@@ -699,7 +720,11 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 		planItems []PlanItem
 	)
 	if session.Kind == SessionKindDiagnostic || session.Kind == SessionKindMock {
-		structure, err := s.loadStructure(ctx, session.ExamID)
+		year, err := s.sessionExamYear(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		structure, err := s.loadStructure(ctx, session.ExamID, year)
 		if err != nil {
 			return nil, err
 		}
@@ -819,7 +844,11 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 		return nil, fmt.Errorf("разобрать результат сессии: %w", err)
 	}
 
-	structure, err := s.loadStructure(ctx, session.ExamID)
+	year, err := s.sessionExamYear(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	structure, err := s.loadStructure(ctx, session.ExamID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -926,7 +955,11 @@ func (s *Service) Gaps(ctx context.Context, userID uuid.UUID) (GapMapView, error
 		return GapMapView{}, err
 	}
 
-	structure, err := s.loadStructure(ctx, goal.ExamID)
+	year, err := s.resolveExamYear(ctx, userID, goal.ExamID)
+	if err != nil {
+		return GapMapView{}, err
+	}
+	structure, err := s.loadStructure(ctx, goal.ExamID, year)
 	if err != nil {
 		return GapMapView{}, err
 	}
@@ -969,7 +1002,11 @@ func (s *Service) PlanView(ctx context.Context, userID uuid.UUID) (PlanView, err
 	if err != nil {
 		return PlanView{}, err
 	}
-	structure, err := s.loadStructure(ctx, plan.ExamID)
+	year, err := s.resolveExamYear(ctx, userID, plan.ExamID)
+	if err != nil {
+		return PlanView{}, err
+	}
+	structure, err := s.loadStructure(ctx, plan.ExamID, year)
 	if err != nil {
 		return PlanView{}, err
 	}
@@ -1045,7 +1082,11 @@ func (s *Service) replan(ctx context.Context, userID uuid.UUID, plan *Plan, forc
 		return plan, nil
 	}
 
-	structure, err := s.loadStructure(ctx, plan.ExamID)
+	year, err := s.resolveExamYear(ctx, userID, plan.ExamID)
+	if err != nil {
+		return nil, err
+	}
+	structure, err := s.loadStructure(ctx, plan.ExamID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -1127,11 +1168,48 @@ func (s *Service) resolveExam(ctx context.Context, userID uuid.UUID, examCode st
 	return exam, nil
 }
 
-func (s *Service) buildSample(ctx context.Context, examID uuid.UUID) ([]content.Task, int, error) {
+func (s *Service) resolveExamYear(ctx context.Context, userID, examID uuid.UUID) (*content.ExamYear, error) {
+	goal, err := s.goals.GetCurrentGoal(ctx, userID)
+	if err != nil && !errors.Is(err, profile.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil && goal != nil && goal.ExamID == examID {
+		year, yearErr := s.content.GetExamYearByYear(ctx, examID, goal.ExamDate.Year())
+		if yearErr == nil && year.Status == content.StatusPublished {
+			return year, nil
+		}
+		if yearErr != nil && !errors.Is(yearErr, content.ErrNotFound) {
+			return nil, yearErr
+		}
+	}
+
 	year, err := s.content.GetLatestPublishedExamYear(ctx, examID)
 	if err != nil {
-		return nil, 0, ErrInsufficientContent
+		return nil, ErrInsufficientContent
 	}
+
+	return year, nil
+}
+
+func (s *Service) sessionExamYear(ctx context.Context, session *Session) (*content.ExamYear, error) {
+	if session.ExamYearID != nil {
+		year, err := s.content.GetExamYear(ctx, *session.ExamYearID)
+		if err != nil {
+			return nil, ErrInsufficientContent
+		}
+
+		return year, nil
+	}
+
+	year, err := s.content.GetLatestPublishedExamYear(ctx, session.ExamID)
+	if err != nil {
+		return nil, ErrInsufficientContent
+	}
+
+	return year, nil
+}
+
+func (s *Service) buildSample(ctx context.Context, examID uuid.UUID, year *content.ExamYear) ([]content.Task, int, error) {
 	yearID := year.ID
 	numbers, err := s.content.ListKimNumbers(ctx, content.KimNumberFilter{ExamYearID: &yearID, Limit: contentPageLimit})
 	if err != nil {
@@ -1171,14 +1249,10 @@ func supportedKinds() []string {
 	return grading.CheckableKinds()
 }
 
-func (s *Service) loadStructure(ctx context.Context, examID uuid.UUID) (*examStructure, error) {
+func (s *Service) loadStructure(ctx context.Context, examID uuid.UUID, year *content.ExamYear) (*examStructure, error) {
 	exam, err := s.content.GetExam(ctx, examID)
 	if err != nil {
 		return nil, ErrExamUnavailable
-	}
-	year, err := s.content.GetLatestPublishedExamYear(ctx, examID)
-	if err != nil {
-		return nil, ErrInsufficientContent
 	}
 	examIDCopy := examID
 	topics, err := s.content.ListTopics(ctx, content.TopicFilter{ExamID: &examIDCopy, Limit: contentPageLimit})

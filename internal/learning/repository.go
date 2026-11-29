@@ -144,6 +144,7 @@ const sessionColumns = `
     id,
     user_id,
     exam_id,
+    exam_year_id,
     kind,
     variant_id,
     status,
@@ -157,9 +158,9 @@ const sessionColumns = `
 
 const createSessionQuery = `
 INSERT INTO learning.sessions (
-    id, user_id, exam_id, kind, variant_id, status, started_at, deadline_at, finished_at,
+    id, user_id, exam_id, exam_year_id, kind, variant_id, status, started_at, deadline_at, finished_at,
     score_primary, plan_item_id, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 const getSessionQuery = `
@@ -330,7 +331,7 @@ SELECT
     a.awarded_points::float8, a.check_kind, a.checked_at, a.criteria_json, a.review_comment,
     a.recommendations, a.reviewed_at, a.created_at,
     si.id, si.session_id, si.position, si.task_id, si.task_snapshot, si.max_points::float8, si.status,
-    s.id, s.user_id, s.exam_id, s.kind, s.variant_id, s.status, s.started_at, s.deadline_at,
+    s.id, s.user_id, s.exam_id, s.exam_year_id, s.kind, s.variant_id, s.status, s.started_at, s.deadline_at,
     s.finished_at, s.score_primary::float8, s.plan_item_id, s.created_at
 FROM learning.answers a
 JOIN learning.session_items si ON si.id = a.session_item_id
@@ -553,7 +554,7 @@ func (r *PgRepository) MarkItemDone(ctx context.Context, q db.Querier, itemID, u
 // CreateSession сохраняет сессию.
 func (r *PgRepository) CreateSession(ctx context.Context, q db.Querier, session *Session) error {
 	if _, err := q.Exec(ctx, createSessionQuery,
-		session.ID, session.UserID, session.ExamID, session.Kind, session.VariantID,
+		session.ID, session.UserID, session.ExamID, session.ExamYearID, session.Kind, session.VariantID,
 		string(session.Status), session.StartedAt, session.DeadlineAt, session.FinishedAt,
 		session.ScorePrimary, session.PlanItemID, session.CreatedAt,
 	); err != nil {
@@ -870,7 +871,7 @@ func (r *PgRepository) ListPendingExtendedAnswers(ctx context.Context, q db.Quer
 			&item.Answer.ReviewedAt, &item.Answer.CreatedAt,
 			&item.Item.ID, &item.Item.SessionID, &item.Item.Position, &item.Item.TaskID, &item.Item.TaskSnapshot,
 			&item.Item.MaxPoints, &item.Item.Status,
-			&item.Session.ID, &item.Session.UserID, &item.Session.ExamID, &item.Session.Kind, &item.Session.VariantID,
+			&item.Session.ID, &item.Session.UserID, &item.Session.ExamID, &item.Session.ExamYearID, &item.Session.Kind, &item.Session.VariantID,
 			&item.Session.Status, &item.Session.StartedAt, &item.Session.DeadlineAt, &item.Session.FinishedAt,
 			&item.Session.ScorePrimary, &item.Session.PlanItemID, &item.Session.CreatedAt,
 		); err != nil {
@@ -1092,7 +1093,7 @@ func scanPlan(row rowScanner) (*Plan, error) {
 func scanSession(row rowScanner) (*Session, error) {
 	var session Session
 	err := row.Scan(
-		&session.ID, &session.UserID, &session.ExamID, &session.Kind, &session.VariantID,
+		&session.ID, &session.UserID, &session.ExamID, &session.ExamYearID, &session.Kind, &session.VariantID,
 		&session.Status, &session.StartedAt, &session.DeadlineAt, &session.FinishedAt,
 		&session.ScorePrimary, &session.PlanItemID, &session.CreatedAt,
 	)

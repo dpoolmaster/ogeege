@@ -59,17 +59,20 @@ func (f *fakeGoalProvider) SaveGoal(_ context.Context, userID uuid.UUID, in prof
 }
 
 type fakeContentProvider struct {
-	exam     content.Exam
-	exams    map[uuid.UUID]content.Exam
-	year     content.ExamYear
-	topics   []content.Topic
-	kims     []content.KimNumber
-	links    []content.KimTopic
-	tasks    []content.Task
-	variants []content.Variant
-	scales   []content.ScoreScale
-	rubrics  []content.Rubric
-	yearErr  error
+	exam           content.Exam
+	exams          map[uuid.UUID]content.Exam
+	year           content.ExamYear
+	yearByYear     map[int]content.ExamYear
+	topics         []content.Topic
+	kims           []content.KimNumber
+	links          []content.KimTopic
+	tasks          []content.Task
+	variants       []content.Variant
+	scales         []content.ScoreScale
+	rubrics        []content.Rubric
+	yearErr        error
+	lastYearID     uuid.UUID
+	lastTaskFilter content.TaskFilter
 }
 
 func (f *fakeContentProvider) GetExam(_ context.Context, id uuid.UUID) (*content.Exam, error) {
@@ -93,8 +96,33 @@ func (f *fakeContentProvider) ListPublishedExams(context.Context) ([]content.Exa
 	return []content.Exam{f.exam}, nil
 }
 
-func (f *fakeContentProvider) GetExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
-	return &f.year, nil
+func (f *fakeContentProvider) GetExamYear(_ context.Context, id uuid.UUID) (*content.ExamYear, error) {
+	for _, year := range f.yearByYear {
+		if year.ID == id {
+			return &year, nil
+		}
+	}
+	if f.year.ID == id {
+		return &f.year, nil
+	}
+
+	return nil, content.ErrNotFound
+}
+
+func (f *fakeContentProvider) GetExamYearByYear(_ context.Context, examID uuid.UUID, year int) (*content.ExamYear, error) {
+	if f.yearByYear != nil {
+		found, ok := f.yearByYear[year]
+		if !ok || found.ExamID != examID {
+			return nil, content.ErrNotFound
+		}
+
+		return &found, nil
+	}
+	if f.year.Year == year && f.year.ExamID == examID {
+		return &f.year, nil
+	}
+
+	return nil, content.ErrNotFound
 }
 
 func (f *fakeContentProvider) GetLatestPublishedExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
@@ -123,7 +151,11 @@ func (f *fakeContentProvider) ListScoreScales(context.Context, uuid.UUID) ([]con
 	return f.scales, nil
 }
 
-func (f *fakeContentProvider) ListKimNumbers(context.Context, content.KimNumberFilter) ([]content.KimNumber, error) {
+func (f *fakeContentProvider) ListKimNumbers(_ context.Context, filter content.KimNumberFilter) ([]content.KimNumber, error) {
+	if filter.ExamYearID != nil {
+		f.lastYearID = *filter.ExamYearID
+	}
+
 	return f.kims, nil
 }
 
@@ -131,11 +163,15 @@ func (f *fakeContentProvider) ListTopics(context.Context, content.TopicFilter) (
 	return f.topics, nil
 }
 
-func (f *fakeContentProvider) ListKimTopicsByExamYear(context.Context, uuid.UUID) ([]content.KimTopic, error) {
+func (f *fakeContentProvider) ListKimTopicsByExamYear(_ context.Context, examYearID uuid.UUID) ([]content.KimTopic, error) {
+	f.lastYearID = examYearID
+
 	return f.links, nil
 }
 
-func (f *fakeContentProvider) ListPublicTasks(context.Context, content.TaskFilter) ([]content.Task, error) {
+func (f *fakeContentProvider) ListPublicTasks(_ context.Context, filter content.TaskFilter) ([]content.Task, error) {
+	f.lastTaskFilter = filter
+
 	return f.tasks, nil
 }
 

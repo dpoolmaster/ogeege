@@ -140,6 +140,7 @@ type Session struct {
 	ID           uuid.UUID
 	UserID       uuid.UUID
 	ExamID       uuid.UUID
+	ExamYearID   *uuid.UUID
 	Kind         string
 	VariantID    *uuid.UUID
 	Status       SessionStatus

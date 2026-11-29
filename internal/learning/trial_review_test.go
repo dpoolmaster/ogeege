@@ -127,7 +127,11 @@ func TestPlanTrialReview(t *testing.T) {
 
 func planForTest(t *testing.T, fixture *trialFixture, session *Session) trialReviewPlan {
 	t.Helper()
-	structure, err := fixture.service.loadStructure(context.Background(), session.ExamID)
+	year, err := fixture.service.sessionExamYear(context.Background(), session)
+	if err != nil {
+		t.Fatalf("учебный год сессии: %v", err)
+	}
+	structure, err := fixture.service.loadStructure(context.Background(), session.ExamID, year)
 	if err != nil {
 		t.Fatalf("структура трека: %v", err)
 	}

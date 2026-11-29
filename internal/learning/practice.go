@@ -33,7 +33,12 @@ func (s *Service) PracticeStartData(ctx context.Context, userID uuid.UUID) (Prac
 		return PracticeStartData{}, err
 	}
 
-	structure, err := s.loadStructure(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return PracticeStartData{}, err
+	}
+
+	structure, err := s.loadStructure(ctx, exam.ID, year)
 	if err != nil {
 		return PracticeStartData{}, err
 	}
@@ -138,7 +143,11 @@ func (s *Service) StartPractice(ctx context.Context, userID uuid.UUID, in Practi
 		target = maxPracticeSize
 	}
 
-	structure, err := s.loadStructure(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return nil, err
+	}
+	structure, err := s.loadStructure(ctx, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -191,9 +200,11 @@ func (s *Service) createSessionFromTasks(
 	}
 
 	now := s.clock.Now()
+	yearID := structure.Year.ID
 	session := &Session{
 		UserID:     userID,
 		ExamID:     examID,
+		ExamYearID: &yearID,
 		Kind:       kind,
 		Status:     SessionInProgress,
 		StartedAt:  now,

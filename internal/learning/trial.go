@@ -61,9 +61,16 @@ func (s *Service) TrialStartData(ctx context.Context, userID uuid.UUID, examCode
 		return TrialStartData{}, err
 	}
 
-	year, variant, err := s.resolveTrialVariant(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		data.Reason = "Для выбранного учебного года нет опубликованного контента. Попробуйте позже."
+
+		return data, nil
+	}
+
+	variant, err := s.resolveTrialVariant(ctx, exam.ID, year)
 	if errors.Is(err, ErrTrialUnavailable) {
-		data.Reason = "Для последнего учебного года нет полного опубликованного пробника. Попробуйте позже."
+		data.Reason = "Для выбранного учебного года нет полного опубликованного пробника. Попробуйте позже."
 
 		return data, nil
 	}
@@ -110,7 +117,11 @@ func (s *Service) StartTrial(ctx context.Context, userID uuid.UUID, examCode str
 		return nil, err
 	}
 
-	year, variant, err := s.resolveTrialVariant(ctx, exam.ID)
+	year, err := s.resolveExamYear(ctx, userID, exam.ID)
+	if err != nil {
+		return nil, ErrTrialUnavailable
+	}
+	variant, err := s.resolveTrialVariant(ctx, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +145,7 @@ func (s *Service) StartTrial(ctx context.Context, userID uuid.UUID, examCode str
 	session := &Session{
 		UserID:     userID,
 		ExamID:     exam.ID,
+		ExamYearID: &yearID,
 		Kind:       SessionKindMock,
 		VariantID:  &variantID,
 		Status:     SessionInProgress,
@@ -301,18 +313,14 @@ func (s *Service) completeIfExpired(ctx context.Context, session *Session) (bool
 	return true, nil
 }
 
-func (s *Service) resolveTrialVariant(ctx context.Context, examID uuid.UUID) (*content.ExamYear, *content.Variant, error) {
-	year, err := s.content.GetLatestPublishedExamYear(ctx, examID)
-	if err != nil {
-		return nil, nil, ErrTrialUnavailable
-	}
+func (s *Service) resolveTrialVariant(ctx context.Context, examID uuid.UUID, year *content.ExamYear) (*content.Variant, error) {
 	yearID := year.ID
 	kims, err := s.content.ListKimNumbers(ctx, content.KimNumberFilter{ExamYearID: &yearID, Limit: contentPageLimit})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(kims) == 0 {
-		return nil, nil, ErrTrialUnavailable
+		return nil, ErrTrialUnavailable
 	}
 
 	status := content.StatusPublished
@@ -321,7 +329,7 @@ func (s *Service) resolveTrialVariant(ctx context.Context, examID uuid.UUID) (*c
 		ExamYearID: &yearID, Status: &status, Kind: &kind, Limit: contentPageLimit,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	sort.Slice(variants, func(i, j int) bool {
 		if !variants[i].CreatedAt.Equal(variants[j].CreatedAt) {
@@ -338,14 +346,14 @@ func (s *Service) resolveTrialVariant(ctx context.Context, examID uuid.UUID) (*c
 		}
 		complete, err := s.isCompleteMock(ctx, variant, year, kims)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if complete {
-			return year, variant, nil
+			return variant, nil
 		}
 	}
 
-	return nil, nil, ErrTrialUnavailable
+	return nil, ErrTrialUnavailable
 }
 
 func (s *Service) isCompleteMock(ctx context.Context, variant *content.Variant, year *content.ExamYear, kims []content.KimNumber) (bool, error) {
