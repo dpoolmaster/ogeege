@@ -165,9 +165,9 @@ func (s *Service) GetTask(ctx context.Context, id uuid.UUID) (*Task, error) {
 	return task, nil
 }
 
-// GetTaskByHash возвращает задание по хешу условия.
-func (s *Service) GetTaskByHash(ctx context.Context, hash []byte) (*Task, error) {
-	return s.repo.GetTaskByHash(ctx, s.db, hash)
+// GetTaskByHashInYear возвращает задание учебного года по хешу условия.
+func (s *Service) GetTaskByHashInYear(ctx context.Context, examYearID uuid.UUID, hash []byte) (*Task, error) {
+	return s.repo.GetTaskByHashInYear(ctx, s.db, examYearID, hash)
 }
 
 // ListTasks возвращает страницу заданий.

@@ -72,12 +72,6 @@ FROM content.tasks
 WHERE id = $1
 `
 
-const getTaskByHashQuery = `
-SELECT ` + taskColumns + `
-FROM content.tasks
-WHERE content_hash = $1
-`
-
 const getTaskByHashInYearQuery = `
 SELECT ` + taskColumns + `
 FROM content.tasks
@@ -229,11 +223,6 @@ func (r *PgRepository) UpdateTask(ctx context.Context, q db.Querier, task *Task)
 // GetTask возвращает задание по идентификатору.
 func (r *PgRepository) GetTask(ctx context.Context, q db.Querier, id uuid.UUID) (*Task, error) {
 	return scanTask(q.QueryRow(ctx, getTaskQuery, id))
-}
-
-// GetTaskByHash возвращает задание по хешу условия.
-func (r *PgRepository) GetTaskByHash(ctx context.Context, q db.Querier, hash []byte) (*Task, error) {
-	return scanTask(q.QueryRow(ctx, getTaskByHashQuery, hash))
 }
 
 // GetTaskByHashInYear возвращает задание года по хешу условия.

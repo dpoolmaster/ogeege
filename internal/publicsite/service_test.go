@@ -149,6 +149,14 @@ func (c *fakeContent) GetLatestPublishedExamYear(_ context.Context, _ uuid.UUID)
 	return c.year, nil
 }
 
+func (c *fakeContent) GetExamYear(_ context.Context, _ uuid.UUID) (*content.ExamYear, error) {
+	if c.year == nil {
+		return nil, content.ErrNotFound
+	}
+
+	return c.year, nil
+}
+
 func (c *fakeContent) ListKimNumbers(_ context.Context, _ content.KimNumberFilter) ([]content.KimNumber, error) {
 	return c.kimList, nil
 }

@@ -7,6 +7,8 @@ import HelpButton from '../components/HelpButton.vue'
 const role = ref('')
 const jobs = ref([])
 const items = ref([])
+const examYears = ref([])
+const exams = ref([])
 const loading = ref(true)
 const itemsLoading = ref(false)
 const error = ref('')
@@ -71,6 +73,17 @@ const remaining = computed(() => {
 })
 const proposedMatches = computed(() => (card.value?.matches || []).filter((match) => match.status === 'proposed'))
 
+const examYearLabels = computed(() => {
+  const examTitles = {}
+  for (const exam of exams.value) examTitles[exam.id] = exam.title
+  const map = {}
+  for (const year of examYears.value) {
+    const title = examTitles[year.exam_id]
+    map[year.id] = title ? `${title} — ${year.year}` : String(year.year)
+  }
+  return map
+})
+
 function label(dictionary, value) {
   return dictionary[value] || value || '—'
 }
@@ -85,6 +98,19 @@ async function loadRole() {
     role.value = data.role || ''
   } catch (err) {
     role.value = ''
+  }
+}
+
+async function loadExamYears() {
+  try {
+    const [years, examList] = await Promise.all([
+      api('/admin/exam-years?limit=200'),
+      api('/admin/exams?limit=200')
+    ])
+    examYears.value = years.items || []
+    exams.value = examList.items || []
+  } catch (err) {
+    error.value = err.message
   }
 }
 
@@ -255,6 +281,9 @@ async function decide(match, status) {
 
 onMounted(async () => {
   await loadRole()
+  if (isAdmin.value) {
+    await loadExamYears()
+  }
   await loadJobs()
 })
 </script>
@@ -280,8 +309,11 @@ onMounted(async () => {
         </select>
       </label>
       <label>
-        Учебный год (ID)
-        <input v-model="createForm.exam_year_id" required placeholder="UUID учебного года" @change="loadPreset" />
+        Учебный год
+        <select v-model="createForm.exam_year_id" required @change="loadPreset">
+          <option value="" disabled>Выберите учебный год</option>
+          <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
+        </select>
       </label>
       <label>
         Проект банка ФИПИ (proj)
@@ -434,12 +466,18 @@ onMounted(async () => {
     </p>
     <form class="admin-form" @submit.prevent="cloneYear">
       <label>
-        Исходный год (ID)
-        <input v-model="cloneForm.source_exam_year_id" required placeholder="UUID прошлого учебного года" />
+        Исходный год
+        <select v-model="cloneForm.source_exam_year_id" required>
+          <option value="" disabled>Выберите прошлый учебный год</option>
+          <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
+        </select>
       </label>
       <label>
-        Новый год (ID)
-        <input v-model="cloneForm.target_exam_year_id" required placeholder="UUID нового учебного года" />
+        Новый год
+        <select v-model="cloneForm.target_exam_year_id" required>
+          <option value="" disabled>Выберите новый учебный год</option>
+          <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
+        </select>
       </label>
       <button type="submit" :disabled="cloning">{{ cloning ? 'Перенос...' : 'Перенести' }}</button>
     </form>

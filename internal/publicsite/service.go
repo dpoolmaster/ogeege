@@ -27,6 +27,7 @@ import (
 type ContentProvider interface {
 	GetExamByCode(ctx context.Context, code string) (*content.Exam, error)
 	GetLatestPublishedExamYear(ctx context.Context, examID uuid.UUID) (*content.ExamYear, error)
+	GetExamYear(ctx context.Context, id uuid.UUID) (*content.ExamYear, error)
 	ListKimNumbers(ctx context.Context, filter content.KimNumberFilter) ([]content.KimNumber, error)
 	GetKimNumber(ctx context.Context, id uuid.UUID) (*content.KimNumber, error)
 	GetKimNumberByNumber(ctx context.Context, examYearID uuid.UUID, number int) (*content.KimNumber, error)
@@ -188,6 +189,7 @@ type DemoStart struct {
 type DemoStep struct {
 	Step     int
 	Total    int
+	Year     *content.ExamYear
 	Task     content.Task
 	TaskHTML string
 	TaskIDs  []uuid.UUID
@@ -602,9 +604,15 @@ func (s *Service) DemoStep(ctx context.Context, payload *DemoPayload, answers ma
 		return nil, fmt.Errorf("отрендерить задание демо: %w", err)
 	}
 
+	year, err := s.content.GetExamYear(ctx, payload.ExamYearID)
+	if err != nil {
+		year = nil
+	}
+
 	return &DemoStep{
 		Step:     step,
 		Total:    total,
+		Year:     year,
 		Task:     *task,
 		TaskHTML: taskHTML,
 		TaskIDs:  append([]uuid.UUID(nil), payload.TaskIDs...),

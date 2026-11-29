@@ -191,7 +191,7 @@ templ LandingView(page *LandingPage) {
 				</div>
 			</div>
 			<div class="v-hero__aside">
-				@ui.Card(ui.CardProps{Title: "Факты экзамена", Meta: "Актуальный учебный год"}) {
+				@ui.Card(ui.CardProps{Title: "Факты экзамена", Meta: "Актуальный год экзамена"}) {
 					if page.Year != nil {
 						<ul class="v-facts">
 							for _, fact := range examFacts(page) {
@@ -209,7 +209,7 @@ templ LandingView(page *LandingPage) {
 				<div>
 					<h2>Структура экзамена</h2>
 					if page.Year != nil {
-						<p>Учебный год { page.Year.Year }, длительность { page.Year.DurationMinutes } минут.</p>
+						<p>Год экзамена { intString(page.Year.Year) }, учебный год { page.Year.AcademicYearLabel() }, длительность { intString(page.Year.DurationMinutes) } минут.</p>
 						@ui.Table(ui.TableProps{
 							Head: []string{"№", "Часть", "Тип ответа", "Баллы"},
 							Rows: kimRows(page.KimNumbers),
@@ -283,6 +283,9 @@ templ BankView(page *BankPage) {
 		<hgroup>
 			<h1>Открытый банк заданий</h1>
 			<p>Только опубликованные задания с автоматической проверкой.</p>
+			if page.Year != nil {
+				<p>Год экзамена { intString(page.Year.Year) }, учебный год { page.Year.AcademicYearLabel() }.</p>
+			}
 		</hgroup>
 		<form method="get" action="/bank" hx-get="/hx/bank" hx-target="#bank-results" hx-push-url="true" class="v-form v-bank-filter">
 			<div class="v-grid-3">
@@ -436,6 +439,9 @@ templ DemoStepPageView(step *DemoStep, token, brand string, viewer Viewer) {
 		<hgroup>
 			<h1>Демо-диагностика</h1>
 			<p>Одно задание за шаг. Введённые ответы сохраняются при переходе.</p>
+			if step.Year != nil {
+				<p>Год экзамена { intString(step.Year.Year) }, учебный год { step.Year.AcademicYearLabel() }.</p>
+			}
 		</hgroup>
 		<div id="demo-step">
 			@demoStepForm(step, token)

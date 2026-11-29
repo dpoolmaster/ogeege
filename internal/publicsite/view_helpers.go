@@ -86,7 +86,8 @@ func examFacts(page *LandingPage) []Fact {
 	}
 
 	return []Fact{
-		{Value: intString(page.Year.Year), Label: "учебный год"},
+		{Value: intString(page.Year.Year), Label: "год экзамена"},
+		{Value: page.Year.AcademicYearLabel(), Label: "учебный год"},
 		{Value: intString(page.Year.DurationMinutes), Label: "минут на экзамен"},
 		{Value: intString(len(page.KimNumbers)), Label: "номеров КИМ"},
 	}

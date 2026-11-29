@@ -64,7 +64,6 @@ type Repository interface {
 	CreateTask(ctx context.Context, q db.Querier, task *Task) error
 	UpdateTask(ctx context.Context, q db.Querier, task *Task) error
 	GetTask(ctx context.Context, q db.Querier, id uuid.UUID) (*Task, error)
-	GetTaskByHash(ctx context.Context, q db.Querier, hash []byte) (*Task, error)
 	GetTaskByHashInYear(ctx context.Context, q db.Querier, examYearID uuid.UUID, hash []byte) (*Task, error)
 	ListTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
 	ListPublicTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
@@ -328,10 +327,10 @@ LIMIT 1
 const listExamYearsQuery = `
 SELECT ` + examYearColumns + `
 FROM content.exam_years
-WHERE ($1::uuid IS NULL OR id > $1)
+WHERE ($1::uuid IS NULL OR id < $1)
   AND ($2::uuid IS NULL OR exam_id = $2)
   AND ($3::text IS NULL OR status = $3)
-ORDER BY id
+ORDER BY id DESC
 LIMIT $4
 `
 

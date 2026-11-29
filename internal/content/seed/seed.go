@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/content"
+	"oge-ege/internal/shared/ids"
 )
 
 type trackSpec struct {
@@ -36,7 +37,7 @@ var tracks = []trackSpec{
 
 // Run создаёт демонстрационный контент; повторный запуск не создаёт дубликатов.
 func Run(ctx context.Context, service *content.Service, logger *slog.Logger) error {
-	year := time.Now().Year()
+	year := examYearForDate(time.Now())
 
 	for _, spec := range tracks {
 		if err := seedTrack(ctx, service, logger, spec, year); err != nil {
@@ -45,6 +46,15 @@ func Run(ctx context.Context, service *content.Service, logger *slog.Logger) err
 	}
 
 	return nil
+}
+
+// examYearForDate возвращает календарный год экзамена по сентябрьской границе.
+func examYearForDate(now time.Time) int {
+	if now.Month() >= time.September {
+		return now.Year() + 1
+	}
+
+	return now.Year()
 }
 
 func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logger, spec trackSpec, year int) error {
@@ -209,7 +219,7 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 		hash := content.ContentHash(statement)
 		reference := referenceSolution(kim)
 
-		task, err := service.GetTaskByHash(ctx, hash)
+		task, err := service.GetTaskByHashInYear(ctx, examYearID, hash)
 		if errors.Is(err, content.ErrNotFound) {
 			task, err = service.CreateTask(ctx, content.TaskInput{
 				ExamYearID: examYearID, KimNumberID: kim.ID, TopicID: &topicID,
@@ -255,26 +265,34 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 }
 
 func ensureChoiceTask(ctx context.Context, service *content.Service, examYearID uuid.UUID, kim content.KimNumber, topicID uuid.UUID) (*content.Task, error) {
-	const (
-		statement = "Демонстрационное задание с выбором ответа. Выберите верное равенство."
-		optionA   = "01930000-0000-7000-8000-000000000001"
-		optionB   = "01930000-0000-7000-8000-000000000002"
-		optionC   = "01930000-0000-7000-8000-000000000003"
-	)
+	const statement = "Демонстрационное задание с выбором ответа. Выберите верное равенство."
 
 	hash := content.ContentHash(statement)
-	task, err := service.GetTaskByHash(ctx, hash)
+	task, err := service.GetTaskByHashInYear(ctx, examYearID, hash)
 	if errors.Is(err, content.ErrNotFound) {
+		optionA, err := ids.New()
+		if err != nil {
+			return nil, err
+		}
+		optionB, err := ids.New()
+		if err != nil {
+			return nil, err
+		}
+		optionC, err := ids.New()
+		if err != nil {
+			return nil, err
+		}
+
 		task, err = service.CreateTask(ctx, content.TaskInput{
 			ExamYearID: examYearID, KimNumberID: kim.ID, TopicID: &topicID,
 			Difficulty: content.DifficultyEasy, StatementMD: statement,
-			AnswerSpec:    json.RawMessage(`{"kind":"choice","option_ids":["` + optionA + `"]}`),
+			AnswerSpec:    json.RawMessage(`{"kind":"choice","option_ids":["` + optionA.String() + `"]}`),
 			AnswerDisplay: "1 + 1 = 2",
 			Source:        "seed", SourceRef: "https://fipi.ru",
 			Options: []content.TaskOptionInput{
-				{ID: uuid.MustParse(optionA), Position: 1, ContentMD: "1 + 1 = 2", IsCorrect: true},
-				{ID: uuid.MustParse(optionB), Position: 2, ContentMD: "1 + 1 = 3"},
-				{ID: uuid.MustParse(optionC), Position: 3, ContentMD: "1 + 1 = 4"},
+				{ID: optionA, Position: 1, ContentMD: "1 + 1 = 2", IsCorrect: true},
+				{ID: optionB, Position: 2, ContentMD: "1 + 1 = 3"},
+				{ID: optionC, Position: 3, ContentMD: "1 + 1 = 4"},
 			},
 		})
 		if err != nil {

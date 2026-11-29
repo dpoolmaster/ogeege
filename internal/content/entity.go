@@ -135,6 +135,12 @@ type ExamYear struct {
 	UpdatedAt       time.Time
 }
 
+// AcademicYearLabel возвращает подпись учебного года «<год−1>/<год>».
+// Год экзамена хранится в Year, а подпись вычисляется и не хранится отдельно.
+func (y ExamYear) AcademicYearLabel() string {
+	return fmt.Sprintf("%d/%d", y.Year-1, y.Year)
+}
+
 // KimNumber — номер КИМ в структуре варианта.
 type KimNumber struct {
 	ID              uuid.UUID

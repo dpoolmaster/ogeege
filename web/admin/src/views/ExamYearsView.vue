@@ -5,13 +5,21 @@ import { api } from '../api'
 const items = ref([])
 const exams = ref([])
 const error = ref('')
-const form = reactive({ exam_id: '', year: new Date().getFullYear(), duration_minutes: 235 })
+const form = reactive({ exam_id: '', year: examYearForDate(new Date()), duration_minutes: 235 })
+
+function examYearForDate(date) {
+  return date.getMonth() >= 8 ? date.getFullYear() + 1 : date.getFullYear()
+}
 
 const examTitles = computed(() => {
   const map = {}
   for (const exam of exams.value) map[exam.id] = exam.title
   return map
 })
+
+function academicYear(year) {
+  return `${year - 1}/${year}`
+}
 
 async function load() {
   try {
@@ -76,18 +84,19 @@ onMounted(() => {
       <option value="" disabled>Выберите трек</option>
       <option v-for="exam in exams" :key="exam.id" :value="exam.id">{{ exam.title }}</option>
     </select>
-    <input v-model.number="form.year" type="number" placeholder="Год" required />
+    <input v-model.number="form.year" type="number" placeholder="Год экзамена" required />
     <input v-model.number="form.duration_minutes" type="number" placeholder="Длительность, мин" required />
     <button type="submit">Создать</button>
   </form>
   <table>
     <thead>
-      <tr><th>Трек</th><th>Год</th><th>Минуты</th><th>Статус</th><th></th></tr>
+      <tr><th>Трек</th><th>Год экзамена</th><th>Учебный год</th><th>Минуты</th><th>Статус</th><th></th></tr>
     </thead>
     <tbody>
       <tr v-for="item in items" :key="item.id">
         <td>{{ examTitles[item.exam_id] || item.exam_id }}</td>
         <td>{{ item.year }}</td>
+        <td>{{ academicYear(item.year) }}</td>
         <td>{{ item.duration_minutes }}</td>
         <td>{{ item.status }}</td>
         <td class="admin-actions">

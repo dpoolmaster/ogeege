@@ -104,6 +104,63 @@ func TestLandingViewWithoutTaskHidesCheckBlock(t *testing.T) {
 	}
 }
 
+func TestLandingViewShowsExamYearAndAcademicYear(t *testing.T) {
+	page := &LandingPage{
+		SEO:  SEOMetadata{Title: "Трек"},
+		Exam: content.Exam{Code: "oge_math", Title: "ОГЭ математика"},
+		Year: &content.ExamYear{Year: 2027},
+	}
+
+	var buf bytes.Buffer
+	if err := LandingView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить лендинг: %v", err)
+	}
+	html := buf.String()
+	for _, part := range []string{"2027", "2026/2027", "Год экзамена"} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("лендинг не содержит %q: %s", part, html)
+		}
+	}
+}
+
+func TestBankViewShowsExamYearAndAcademicYear(t *testing.T) {
+	page := &BankPage{
+		SEO:  SEOMetadata{Title: "Банк"},
+		Year: &content.ExamYear{Year: 2027},
+	}
+
+	var buf bytes.Buffer
+	if err := BankView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить банк: %v", err)
+	}
+	html := buf.String()
+	for _, part := range []string{"2027", "2026/2027", "Год экзамена"} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("банк не содержит %q: %s", part, html)
+		}
+	}
+}
+
+func TestDemoStepPageViewShowsExamYearAndAcademicYear(t *testing.T) {
+	step := &DemoStep{
+		Step:  1,
+		Total: 5,
+		Year:  &content.ExamYear{Year: 2027},
+		Task:  content.Task{ID: uuid.Must(uuid.NewV7()), StatementMD: "Задание"},
+	}
+
+	var buf bytes.Buffer
+	if err := DemoStepPageView(step, "token", "", Viewer{}).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить шаг демо: %v", err)
+	}
+	html := buf.String()
+	for _, part := range []string{"2027", "2026/2027", "Год экзамена"} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("шаг демо не содержит %q: %s", part, html)
+		}
+	}
+}
+
 func TestLandingViewWithTaskHasCSRFAndFragmentTarget(t *testing.T) {
 	task := content.Task{ID: uuid.Must(uuid.NewV7()), StatementMD: "Вычислите 1 + 1"}
 	page := &LandingPage{
