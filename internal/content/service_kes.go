@@ -59,7 +59,7 @@ func (s *Service) GetKesSnapshot(ctx context.Context, examYearID uuid.UUID) (*Ke
 	if err != nil {
 		return nil, err
 	}
-	topics, err := s.listAllTopics(ctx, year.ExamID)
+	topics, err := s.listAllTopics(ctx, s.db, year.ExamID)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (s *Service) PreviewKesImport(ctx context.Context, examYearID uuid.UUID) (*
 	if err != nil {
 		return nil, err
 	}
-	topics, err := s.listAllTopics(ctx, year.ExamID)
+	topics, err := s.listAllTopics(ctx, s.db, year.ExamID)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +226,122 @@ func (s *Service) BindKesElementTopic(ctx context.Context, elementID uuid.UUID, 
 	return element, nil
 }
 
+// PreviewKesTopicGeneration строит план генерации тем по сохранённому снимку года.
+func (s *Service) PreviewKesTopicGeneration(ctx context.Context, examYearID uuid.UUID) (*KesTopicGenerationPreview, error) {
+	year, err := s.repo.GetExamYear(ctx, s.db, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	codifier, err := s.repo.GetKesCodifierByExamYear(ctx, s.db, examYearID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrKesSnapshotMissing
+	}
+	if err != nil {
+		return nil, err
+	}
+	elements, err := s.repo.ListKesElements(ctx, s.db, codifier.ID, false)
+	if err != nil {
+		return nil, err
+	}
+	topics, err := s.listAllTopics(ctx, s.db, year.ExamID)
+	if err != nil {
+		return nil, err
+	}
+	plan := PlanKesTopicGeneration(elements, topics)
+
+	return &KesTopicGenerationPreview{
+		Create:       plan.Create,
+		Skipped:      plan.Skipped,
+		BindingCount: len(plan.Bindings),
+	}, nil
+}
+
+// ApplyKesTopicGeneration создаёт недостающие темы и привязывает элементы снимка одной транзакцией.
+func (s *Service) ApplyKesTopicGeneration(ctx context.Context, examYearID uuid.UUID) (*KesTopicGenerationResult, error) {
+	year, err := s.repo.GetExamYear(ctx, s.db, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+
+	var result *KesTopicGenerationResult
+	err = s.tx.WithTx(ctx, func(q db.Querier) error {
+		codifier, err := s.repo.GetKesCodifierByExamYear(ctx, q, examYearID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrKesSnapshotMissing
+		}
+		if err != nil {
+			return err
+		}
+		elements, err := s.repo.ListKesElements(ctx, q, codifier.ID, false)
+		if err != nil {
+			return err
+		}
+		topics, err := s.listAllTopics(ctx, q, year.ExamID)
+		if err != nil {
+			return err
+		}
+		plan := PlanKesTopicGeneration(elements, topics)
+
+		topicIDs := make(map[string]uuid.UUID, len(topics)+len(plan.Create))
+		for _, topic := range topics {
+			code := strings.TrimSpace(topic.Code)
+			if code == "" {
+				continue
+			}
+			if _, ok := topicIDs[code]; !ok {
+				topicIDs[code] = topic.ID
+			}
+		}
+
+		created := 0
+		for _, creation := range plan.Create {
+			id, err := ids.New()
+			if err != nil {
+				return err
+			}
+			topic := &Topic{
+				ID:         id,
+				ExamID:     year.ExamID,
+				Code:       creation.Code,
+				Title:      creation.Title,
+				OrderIndex: creation.OrderIndex,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}
+			if parentID, ok := topicIDs[creation.ParentCode]; ok && creation.ParentCode != "" {
+				topic.ParentID = &parentID
+			}
+			if err := s.repo.CreateTopic(ctx, q, topic); err != nil {
+				return err
+			}
+			topicIDs[creation.Code] = id
+			created++
+		}
+
+		bound := 0
+		for _, binding := range plan.Bindings {
+			topicID, ok := topicIDs[binding.Code]
+			if !ok {
+				continue
+			}
+			if err := s.repo.SetKesElementTopic(ctx, q, binding.ElementID, &topicID, now); err != nil {
+				return err
+			}
+			bound++
+		}
+
+		result = &KesTopicGenerationResult{Created: created, Bound: bound, Skipped: len(plan.Skipped)}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
 func buildKesElements(codifierID uuid.UUID, snapshot *KesSnapshot, existing []KesElement, now time.Time) ([]KesElement, int, int, error) {
 	existingByCode := make(map[string]KesElement, len(existing))
 	current := make(map[string]struct{}, len(existing))
@@ -352,13 +468,13 @@ func (s *Service) resolveKesElementID(ctx context.Context, examYearID uuid.UUID,
 	return nil, nil
 }
 
-func (s *Service) listAllTopics(ctx context.Context, examID uuid.UUID) ([]Topic, error) {
+func (s *Service) listAllTopics(ctx context.Context, q db.Querier, examID uuid.UUID) ([]Topic, error) {
 	var (
 		result []Topic
 		cursor uuid.UUID
 	)
 	for {
-		page, err := s.repo.ListTopics(ctx, s.db, TopicFilter{ExamID: &examID, Cursor: cursor, Limit: 200})
+		page, err := s.repo.ListTopics(ctx, q, TopicFilter{ExamID: &examID, Cursor: cursor, Limit: 200})
 		if err != nil {
 			return nil, fmt.Errorf("прочитать темы трека: %w", err)
 		}

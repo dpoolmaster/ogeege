@@ -34,6 +34,8 @@ export async function api(path, options = {}) {
     const error = data.error || {}
     const failure = new Error(error.message || 'Ошибка запроса')
     failure.status = response.status
+    failure.code = error.code || ''
+    failure.details = Array.isArray(error.details) ? error.details : []
     throw failure
   }
 

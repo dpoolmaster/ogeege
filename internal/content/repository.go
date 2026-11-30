@@ -48,6 +48,7 @@ type Repository interface {
 	GetTopicByCode(ctx context.Context, q db.Querier, examID uuid.UUID, code string) (*Topic, error)
 	ListTopics(ctx context.Context, q db.Querier, filter TopicFilter) ([]Topic, error)
 	DeleteTopic(ctx context.Context, q db.Querier, id uuid.UUID) error
+	ListDeleteBlockers(ctx context.Context, q db.Querier, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error)
 	ReplaceKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID, topics []KimTopic) error
 	ListKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) ([]KimTopic, error)
 	ListKimTopicsByExamYear(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]KimTopic, error)
@@ -81,6 +82,7 @@ type Repository interface {
 	GetVariant(ctx context.Context, q db.Querier, id uuid.UUID) (*Variant, error)
 	ListVariants(ctx context.Context, q db.Querier, filter VariantFilter) ([]Variant, error)
 	SetVariantStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error
+	DeleteVariant(ctx context.Context, q db.Querier, id uuid.UUID) error
 	CountVariants(ctx context.Context, q db.Querier, examYearID uuid.UUID) (int, error)
 
 	CreateRubric(ctx context.Context, q db.Querier, rubric *Rubric) error
@@ -290,7 +292,7 @@ func (r *PgRepository) SetExamStatus(ctx context.Context, q db.Querier, id uuid.
 // DeleteExam удаляет трек.
 func (r *PgRepository) DeleteExam(ctx context.Context, q db.Querier, id uuid.UUID) error {
 	if _, err := q.Exec(ctx, deleteExamQuery, id); err != nil {
-		return fmt.Errorf("удалить трек: %w", err)
+		return wrapWriteError("удалить трек", err)
 	}
 
 	return nil
@@ -429,7 +431,7 @@ func (r *PgRepository) SetExamYearStatus(ctx context.Context, q db.Querier, id u
 // DeleteExamYear удаляет учебный год.
 func (r *PgRepository) DeleteExamYear(ctx context.Context, q db.Querier, id uuid.UUID) error {
 	if _, err := q.Exec(ctx, deleteExamYearQuery, id); err != nil {
-		return fmt.Errorf("удалить учебный год: %w", err)
+		return wrapWriteError("удалить учебный год", err)
 	}
 
 	return nil
@@ -483,7 +485,7 @@ type rowScanner interface {
 
 func wrapWriteError(action string, err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if errors.As(err, &pgErr) && (pgErr.Code == "23505" || pgErr.Code == "23503") {
 		return fmt.Errorf("%s: %w", action, ErrConflict)
 	}
 

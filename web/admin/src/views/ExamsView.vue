@@ -1,10 +1,13 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
+import ErrorToast from '../components/ErrorToast.vue'
 
 const items = ref([])
 const subjects = ref([])
 const error = ref('')
+const actionError = ref('')
+const actionDetails = ref([])
 const form = reactive({ code: '', title: '', subject: 'math' })
 
 async function load() {
@@ -50,11 +53,15 @@ async function publish(item) {
 
 async function remove(item) {
   error.value = ''
+  actionError.value = ''
+  actionDetails.value = []
+  if (!window.confirm(`Удалить трек «${item.title}»?`)) return
   try {
     await api(`/admin/exams/${item.id}`, { method: 'DELETE' })
     await load()
   } catch (err) {
-    error.value = err.message
+    actionError.value = err.message
+    actionDetails.value = err.details || []
   }
 }
 
@@ -64,6 +71,7 @@ onMounted(loadSubjects)
 
 <template>
   <h2>Треки</h2>
+  <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
   <p v-if="error" class="admin-error">{{ error }}</p>
   <form class="admin-form" @submit.prevent="create">
     <input v-model="form.code" placeholder="Код" required />

@@ -283,7 +283,7 @@ func (r *PgRepository) ListTopics(ctx context.Context, q db.Querier, filter Topi
 // DeleteTopic удаляет тему.
 func (r *PgRepository) DeleteTopic(ctx context.Context, q db.Querier, id uuid.UUID) error {
 	if _, err := q.Exec(ctx, deleteTopicQuery, id); err != nil {
-		return fmt.Errorf("удалить тему: %w", err)
+		return wrapWriteError("удалить тему", err)
 	}
 
 	return nil

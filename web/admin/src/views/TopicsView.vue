@@ -1,10 +1,15 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
+import ErrorToast from '../components/ErrorToast.vue'
 
+const route = useRoute()
 const allItems = ref([])
 const exams = ref([])
 const error = ref('')
+const actionError = ref('')
+const actionDetails = ref([])
 const filter = reactive({ exam_id: '', parent_id: '', code: '' })
 const form = reactive({ exam_id: '', parent_id: '', code: '', title: '', order_index: 1 })
 
@@ -115,6 +120,7 @@ async function loadExams() {
 
 async function create() {
   error.value = ''
+  actionError.value = ''
   try {
     const payload = { ...form, parent_id: form.parent_id || null }
     await api('/admin/topics', { method: 'POST', body: JSON.stringify(payload) })
@@ -122,22 +128,38 @@ async function create() {
     form.title = ''
     await load()
   } catch (err) {
-    error.value = err.message
+    actionError.value = err.message
   }
 }
 
 async function remove(item) {
   error.value = ''
+  actionError.value = ''
+  actionDetails.value = []
   if (!window.confirm(`Удалить тему «${item.title}»?`)) return
   try {
     await api(`/admin/topics/${item.id}`, { method: 'DELETE' })
     await load()
   } catch (err) {
-    error.value = err.message
+    actionError.value = err.message
+    actionDetails.value = err.details || []
   }
 }
 
+function applyRouteQuery() {
+  filter.exam_id = route.query.exam_id ? String(route.query.exam_id) : ''
+}
+
+watch(
+  () => route.query,
+  () => {
+    applyRouteQuery()
+    load()
+  },
+)
+
 onMounted(() => {
+  applyRouteQuery()
   load()
   loadExams()
 })
@@ -145,6 +167,7 @@ onMounted(() => {
 
 <template>
   <h2>Темы</h2>
+  <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
   <p v-if="error" class="admin-error">{{ error }}</p>
   <form class="admin-form" @submit.prevent="load">
     <label>

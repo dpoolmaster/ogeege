@@ -15,15 +15,19 @@ import (
 
 type kesContent struct {
 	ContentAdmin
-	snapshot    *content.KesSnapshotView
-	snapshotErr error
-	preview     *content.KesImportPreview
-	previewErr  error
-	applyResult *content.KesImportResult
-	applyErr    error
-	element     *content.KesElement
-	bindErr     error
-	boundTopic  *uuid.UUID
+	snapshot        *content.KesSnapshotView
+	snapshotErr     error
+	preview         *content.KesImportPreview
+	previewErr      error
+	applyResult     *content.KesImportResult
+	applyErr        error
+	topicPreview    *content.KesTopicGenerationPreview
+	topicPreviewErr error
+	topicApply      *content.KesTopicGenerationResult
+	topicApplyErr   error
+	element         *content.KesElement
+	bindErr         error
+	boundTopic      *uuid.UUID
 }
 
 func (f *kesContent) GetKesSnapshot(context.Context, uuid.UUID) (*content.KesSnapshotView, error) {
@@ -36,6 +40,14 @@ func (f *kesContent) PreviewKesImport(context.Context, uuid.UUID) (*content.KesI
 
 func (f *kesContent) ApplyKesImport(context.Context, uuid.UUID, []byte) (*content.KesImportResult, error) {
 	return f.applyResult, f.applyErr
+}
+
+func (f *kesContent) PreviewKesTopicGeneration(context.Context, uuid.UUID) (*content.KesTopicGenerationPreview, error) {
+	return f.topicPreview, f.topicPreviewErr
+}
+
+func (f *kesContent) ApplyKesTopicGeneration(context.Context, uuid.UUID) (*content.KesTopicGenerationResult, error) {
+	return f.topicApply, f.topicApplyErr
 }
 
 func (f *kesContent) BindKesElementTopic(_ context.Context, _ uuid.UUID, topicID *uuid.UUID) (*content.KesElement, error) {
@@ -163,6 +175,58 @@ func TestKesHandlerOperations(t *testing.T) {
 		}
 	})
 
+	t.Run("генерация тем: предпросмотр и применение", func(t *testing.T) {
+		repo := &fakeAuditRepo{}
+		contentAdmin := &kesContent{
+			topicPreview: &content.KesTopicGenerationPreview{
+				Create:       []content.KesTopicCreation{{Code: "1", Title: "Числа", OrderIndex: 0}},
+				Skipped:      []string{"1.1"},
+				BindingCount: 2,
+			},
+			topicApply: &content.KesTopicGenerationResult{Created: 1, Bound: 2, Skipped: 1},
+		}
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/kes-codifier/topics/preview", `{"exam_year_id":"`+examYearID.String()+`"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("предпросмотр: статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var preview kesTopicGenerationPreviewResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if len(preview.Create) != 1 || preview.Create[0].Code != "1" || preview.BindingCount != 2 || len(preview.Skipped) != 1 {
+			t.Fatalf("предпросмотр = %+v", preview)
+		}
+
+		rec = perform(t, router, http.MethodPost, "/api/admin/kes-codifier/topics/apply", `{"exam_year_id":"`+examYearID.String()+`"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("применение: статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var applied kesTopicGenerationApplyResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &applied); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if applied.Created != 1 || applied.Bound != 2 || applied.Skipped != 1 {
+			t.Fatalf("результат = %+v", applied)
+		}
+		if len(repo.entries) != 2 || repo.entries[0].Action != "generate_topics" || repo.entries[1].Action != "generate_topics" {
+			t.Fatalf("аудит = %+v", repo.entries)
+		}
+	})
+
+	t.Run("генерация тем без снимка", func(t *testing.T) {
+		contentAdmin := &kesContent{topicPreviewErr: content.ErrKesSnapshotMissing}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/kes-codifier/topics/preview", `{"exam_year_id":"`+examYearID.String()+`"}`)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+
 	t.Run("доступ ученику запрещён", func(t *testing.T) {
 		contentAdmin := &kesContent{}
 		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
@@ -173,6 +237,14 @@ func TestKesHandlerOperations(t *testing.T) {
 			t.Fatalf("статус = %d", rec.Code)
 		}
 		rec = perform(t, router, http.MethodPut, "/api/admin/kes-codifier/elements/"+elementID.String()+"/topic", `{"topic_id":null}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+		rec = perform(t, router, http.MethodPost, "/api/admin/kes-codifier/topics/preview", `{"exam_year_id":"`+examYearID.String()+`"}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+		rec = perform(t, router, http.MethodPost, "/api/admin/kes-codifier/topics/apply", `{"exam_year_id":"`+examYearID.String()+`"}`)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("статус = %d", rec.Code)
 		}

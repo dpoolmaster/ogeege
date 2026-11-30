@@ -1,9 +1,11 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import MarkdownView from '../components/MarkdownView.vue'
 import HelpButton from '../components/HelpButton.vue'
 
+const route = useRoute()
 const role = ref('')
 const jobs = ref([])
 const items = ref([])
@@ -24,7 +26,7 @@ const refreshing = ref(false)
 let pollTimer = null
 const pollInterval = 5000
 
-const jobFilters = reactive({ status: '', kind: '' })
+const jobFilters = reactive({ status: '', kind: '', exam_year_id: '' })
 const itemFilters = reactive({ status: '', source: '', min_score: '' })
 const createForm = reactive({
   kind: 'fipi_scan',
@@ -128,6 +130,7 @@ async function loadJobs(silent = false) {
     const params = new URLSearchParams({ limit: '100' })
     if (jobFilters.status) params.set('status', jobFilters.status)
     if (jobFilters.kind) params.set('kind', jobFilters.kind)
+    if (jobFilters.exam_year_id) params.set('exam_year_id', jobFilters.exam_year_id)
     const data = await api('/admin/import/jobs?' + params.toString())
     jobs.value = data.items || []
     if (selectedJob.value) {
@@ -333,11 +336,22 @@ function stopPolling() {
   }
 }
 
+function applyRouteQuery() {
+  jobFilters.exam_year_id = route.query.exam_year_id ? String(route.query.exam_year_id) : ''
+}
+
+watch(
+  () => route.query,
+  () => {
+    applyRouteQuery()
+    loadJobs()
+  },
+)
+
 onMounted(async () => {
+  applyRouteQuery()
   await loadRole()
-  if (isAdmin.value) {
-    await loadExamYears()
-  }
+  await loadExamYears()
   await loadJobs()
   startPolling()
 })
@@ -441,6 +455,13 @@ onUnmounted(stopPolling)
         <select v-model="jobFilters.kind">
           <option value="">Все</option>
           <option v-for="(text, value) in kindLabels" :key="value" :value="value">{{ text }}</option>
+        </select>
+      </label>
+      <label>
+        Учебный год
+        <select v-model="jobFilters.exam_year_id">
+          <option value="">Все годы</option>
+          <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
         </select>
       </label>
       <button type="submit">Применить</button>

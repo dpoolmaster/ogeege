@@ -79,6 +79,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.DELETE("/tasks/:id", h.deleteTask)
 	group.POST("/tasks/:id/publish", h.publishTask)
 	group.POST("/tasks/:id/archive", h.archiveTask)
+	group.POST("/tasks/:id/draft", h.draftTask)
 	group.GET("/tasks/:id/versions", h.listTaskVersions)
 	group.GET("/tasks/:id/attachments", h.listTaskAttachments)
 	group.POST("/tasks/:id/attachments", h.uploadTaskAttachment)
@@ -88,7 +89,9 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/variants/generate", h.generateVariant)
 	group.POST("/variants/generate-full", h.generateFullMockVariant)
 	group.GET("/variants/:id", h.getVariant)
+	group.DELETE("/variants/:id", h.deleteVariant)
 	group.POST("/variants/:id/publish", h.publishVariant)
+	group.POST("/variants/:id/draft", h.draftVariant)
 
 	group.GET("/rubrics", h.listRubrics)
 	group.POST("/rubrics", h.createRubric)
@@ -113,6 +116,8 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/kes-codifier", h.getKesSnapshot)
 	group.POST("/kes-codifier/preview", h.previewKesImport)
 	group.POST("/kes-codifier/apply", h.applyKesImport)
+	group.POST("/kes-codifier/topics/preview", h.previewKesTopicGeneration)
+	group.POST("/kes-codifier/topics/apply", h.applyKesTopicGeneration)
 	group.PUT("/kes-codifier/elements/:id/topic", h.bindKesTopic)
 
 	group.GET("/score-scales", h.listScoreScales)
@@ -802,6 +807,23 @@ func (h *Handler) archiveTask(c *gin.Context) {
 	c.JSON(http.StatusOK, toTaskResponse(task))
 }
 
+func (h *Handler) draftTask(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	task, err := h.service.DraftTask(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toTaskResponse(task))
+}
+
 func (h *Handler) listTaskVersions(c *gin.Context) {
 	id, ok := h.pathID(c)
 	if !ok {
@@ -1081,6 +1103,39 @@ func (h *Handler) publishVariant(c *gin.Context) {
 		return
 	}
 	variant, err := h.service.PublishVariant(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toVariantResponse(variant))
+}
+
+func (h *Handler) deleteVariant(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteVariant(c.Request.Context(), actor, id); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) draftVariant(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	variant, err := h.service.DraftVariant(c.Request.Context(), actor, id)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -1740,6 +1795,52 @@ func (h *Handler) applyKesImport(c *gin.Context) {
 	c.JSON(http.StatusOK, toKesApplyResponse(result))
 }
 
+func (h *Handler) previewKesTopicGeneration(c *gin.Context) {
+	var req kesTopicGenerationRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := parseUUID(req.ExamYearID)
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+
+	preview, err := h.service.PreviewKesTopicGeneration(c.Request.Context(), actor, examYearID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKesTopicGenerationPreviewResponse(preview))
+}
+
+func (h *Handler) applyKesTopicGeneration(c *gin.Context) {
+	var req kesTopicGenerationRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := parseUUID(req.ExamYearID)
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+
+	result, err := h.service.ApplyKesTopicGeneration(c.Request.Context(), actor, examYearID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKesTopicGenerationApplyResponse(result))
+}
+
 func (h *Handler) bindKesTopic(c *gin.Context) {
 	id, ok := h.pathID(c)
 	if !ok {
@@ -1773,7 +1874,10 @@ func (h *Handler) bindKesTopic(c *gin.Context) {
 
 func (h *Handler) writeError(c *gin.Context, err error) {
 	var validationErr *content.ValidationError
+	var deleteConflict *content.DeleteConflictError
 	switch {
+	case errors.As(err, &deleteConflict):
+		httpserver.AbortWithDetails(c, http.StatusConflict, "conflict", deleteConflict.Message, relatedDetails(deleteConflict.Related))
 	case errors.As(err, &validationErr):
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", validationErr.Message, map[string]string{validationErr.Field: validationErr.Message})
 	case errors.Is(err, content.ErrConflict):
@@ -1786,7 +1890,7 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrInsufficient):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
-	case errors.Is(err, content.ErrKesConfig):
+	case errors.Is(err, content.ErrKesConfig), errors.Is(err, content.ErrKesSnapshotMissing):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrKesSource):
 		httpserver.AbortWithError(c, http.StatusBadGateway, "source_error", err.Error())
@@ -1796,6 +1900,20 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		h.logger.Error("ошибка административного запроса", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
 	}
+}
+
+func relatedDetails(items []content.RelatedObject) []httpserver.ErrorDetail {
+	details := make([]httpserver.ErrorDetail, 0, len(items))
+	for _, item := range items {
+		details = append(details, httpserver.ErrorDetail{
+			Kind:   item.Kind,
+			Filter: item.Filter,
+			ID:     item.ID.String(),
+			Count:  item.Count,
+		})
+	}
+
+	return details
 }
 
 func parseUUID(value string) (uuid.UUID, bool) {
@@ -2057,6 +2175,9 @@ func (h *Handler) listImportJobs(c *gin.Context) {
 	}
 	if kind := parseImportJobKind(c.Query("kind")); kind != nil {
 		filter.Kind = kind
+	}
+	if examYearID, ok := optionalUUID(c.Query("exam_year_id")); ok {
+		filter.ExamYearID = examYearID
 	}
 	jobs, err := h.service.ListImportJobs(c.Request.Context(), actor, filter)
 	if err != nil {

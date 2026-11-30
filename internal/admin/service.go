@@ -67,6 +67,7 @@ type ContentAdmin interface {
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
 	PublishTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	ArchiveTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
+	DraftTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	DeleteTask(ctx context.Context, id uuid.UUID) error
 	ImportTasks(ctx context.Context, items []content.ImportItem) (*content.ImportReport, error)
 	ListTaskVersions(ctx context.Context, taskID uuid.UUID) ([]content.TaskVersion, error)
@@ -79,6 +80,8 @@ type ContentAdmin interface {
 	GenerateVariant(ctx context.Context, in content.GenerateVariantInput) (*content.Variant, error)
 	GenerateFullMockVariant(ctx context.Context, in content.FullMockVariantInput) (*content.Variant, error)
 	PublishVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
+	DraftVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
+	DeleteVariant(ctx context.Context, id uuid.UUID) error
 
 	ListRubrics(ctx context.Context, filter content.RubricFilter) ([]content.Rubric, error)
 	GetRubric(ctx context.Context, id uuid.UUID) (*content.Rubric, error)
@@ -110,6 +113,8 @@ type ContentAdmin interface {
 	GetKesSnapshot(ctx context.Context, examYearID uuid.UUID) (*content.KesSnapshotView, error)
 	PreviewKesImport(ctx context.Context, examYearID uuid.UUID) (*content.KesImportPreview, error)
 	ApplyKesImport(ctx context.Context, examYearID uuid.UUID, sourceHash []byte) (*content.KesImportResult, error)
+	PreviewKesTopicGeneration(ctx context.Context, examYearID uuid.UUID) (*content.KesTopicGenerationPreview, error)
+	ApplyKesTopicGeneration(ctx context.Context, examYearID uuid.UUID) (*content.KesTopicGenerationResult, error)
 	BindKesElementTopic(ctx context.Context, elementID uuid.UUID, topicID *uuid.UUID) (*content.KesElement, error)
 }
 
@@ -636,6 +641,25 @@ func (s *Service) ArchiveTask(ctx context.Context, actor Actor, id uuid.UUID) (*
 	return task, nil
 }
 
+// DraftTask возвращает задание в черновик и пишет аудит.
+func (s *Service) DraftTask(ctx context.Context, actor Actor, id uuid.UUID) (*content.Task, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	before, err := s.content.GetTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	task, err := s.content.DraftTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "draft", "task", &id, before, task)
+
+	return task, nil
+}
+
 // DeleteTask удаляет задание и пишет аудит.
 func (s *Service) DeleteTask(ctx context.Context, actor Actor, id uuid.UUID) error {
 	if err := requireContent(actor); err != nil {
@@ -746,6 +770,43 @@ func (s *Service) PublishVariant(ctx context.Context, actor Actor, id uuid.UUID)
 	s.recordAudit(ctx, actor, "publish", "variant", &id, before, variant)
 
 	return variant, nil
+}
+
+// DraftVariant возвращает вариант в черновик и пишет аудит.
+func (s *Service) DraftVariant(ctx context.Context, actor Actor, id uuid.UUID) (*content.Variant, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	before, err := s.content.GetVariant(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	variant, err := s.content.DraftVariant(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "draft", "variant", &id, before, variant)
+
+	return variant, nil
+}
+
+// DeleteVariant удаляет вариант и пишет аудит.
+func (s *Service) DeleteVariant(ctx context.Context, actor Actor, id uuid.UUID) error {
+	if err := requireContent(actor); err != nil {
+		return err
+	}
+
+	before, err := s.content.GetVariant(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.content.DeleteVariant(ctx, id); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actor, "delete", "variant", &id, before, nil)
+
+	return nil
 }
 
 // CreateRubric создаёт рубрику и пишет аудит.
@@ -1015,6 +1076,36 @@ func (s *Service) ApplyKesImport(ctx context.Context, actor Actor, examYearID uu
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "apply", "kes_codifier", &examYearID, nil, result)
+
+	return result, nil
+}
+
+// PreviewKesTopicGeneration строит предпросмотр генерации тем и пишет аудит.
+func (s *Service) PreviewKesTopicGeneration(ctx context.Context, actor Actor, examYearID uuid.UUID) (*content.KesTopicGenerationPreview, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	preview, err := s.content.PreviewKesTopicGeneration(ctx, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "generate_topics", "kes_codifier", &examYearID, nil, preview)
+
+	return preview, nil
+}
+
+// ApplyKesTopicGeneration создаёт темы из снимка и пишет аудит.
+func (s *Service) ApplyKesTopicGeneration(ctx context.Context, actor Actor, examYearID uuid.UUID) (*content.KesTopicGenerationResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	result, err := s.content.ApplyKesTopicGeneration(ctx, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "generate_topics", "kes_codifier", &examYearID, nil, result)
 
 	return result, nil
 }

@@ -63,6 +63,8 @@ SET status = $2, updated_at = $3
 WHERE id = $1
 `
 
+const deleteVariantQuery = `DELETE FROM content.variants WHERE id = $1`
+
 const countVariantsQuery = `
 SELECT count(*)
 FROM content.variants
@@ -163,6 +165,15 @@ func (r *PgRepository) SetVariantStatus(ctx context.Context, q db.Querier, id uu
 	return nil
 }
 
+// DeleteVariant удаляет вариант. Позиции варианта удаляются каскадно.
+func (r *PgRepository) DeleteVariant(ctx context.Context, q db.Querier, id uuid.UUID) error {
+	if _, err := q.Exec(ctx, deleteVariantQuery, id); err != nil {
+		return wrapWriteError("удалить вариант", err)
+	}
+
+	return nil
+}
+
 // CountVariants считает варианты учебного года.
 func (r *PgRepository) CountVariants(ctx context.Context, q db.Querier, examYearID uuid.UUID) (int, error) {
 	var count int
@@ -172,7 +183,6 @@ func (r *PgRepository) CountVariants(ctx context.Context, q db.Querier, examYear
 
 	return count, nil
 }
-
 func scanVariant(row rowScanner) (*Variant, error) {
 	var variant Variant
 	err := row.Scan(

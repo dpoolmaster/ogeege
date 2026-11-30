@@ -212,6 +212,76 @@ body {
   color: var(--pico-del-color);
 }
 
+.admin-toast {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  max-width: min(28rem, calc(100vw - 2rem));
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--pico-del-color);
+  border-left-width: 4px;
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-card-background-color);
+  box-shadow: var(--pico-card-box-shadow);
+  color: var(--pico-del-color);
+}
+
+.admin-toast__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-toast__text {
+  overflow-wrap: anywhere;
+}
+
+.admin-toast__links {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.admin-toast__links li {
+  margin: 0.25rem 0;
+}
+
+.admin-toast__links a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.admin-toast__links a:focus-visible {
+  outline: 2px solid var(--pico-del-color);
+  outline-offset: 2px;
+}
+
+.admin-toast__close {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.admin-toast__close:hover {
+  background: transparent;
+  color: var(--pico-del-color);
+}
+
+.admin-toast__close:focus-visible {
+  outline: 2px solid var(--pico-del-color);
+  outline-offset: 2px;
+}
+
 .variant-task-statement {
   white-space: pre-wrap;
   max-width: 48rem;

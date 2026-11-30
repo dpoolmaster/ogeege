@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
+import ErrorToast from '../components/ErrorToast.vue'
 
 const items = ref([])
 const examYears = ref([])
 const exams = ref([])
 const error = ref('')
+const actionError = ref('')
+const actionDetails = ref([])
 const filter = reactive({ exam_year_id: '' })
 const form = reactive({
   exam_year_id: '',
@@ -68,11 +71,15 @@ async function create() {
 
 async function remove(item) {
   error.value = ''
+  actionError.value = ''
+  actionDetails.value = []
+  if (!window.confirm(`Удалить номер КИМ №${item.number}?`)) return
   try {
     await api(`/admin/kim-numbers/${item.id}`, { method: 'DELETE' })
     await load()
   } catch (err) {
-    error.value = err.message
+    actionError.value = err.message
+    actionDetails.value = err.details || []
   }
 }
 
@@ -84,6 +91,7 @@ onMounted(() => {
 
 <template>
   <h2>Номера КИМ</h2>
+  <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
   <p v-if="error" class="admin-error">{{ error }}</p>
   <form class="admin-form" @submit.prevent="load">
     <label>

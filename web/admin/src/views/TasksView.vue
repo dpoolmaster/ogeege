@@ -1,7 +1,11 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import Editor from '../components/Editor.vue'
+import ErrorToast from '../components/ErrorToast.vue'
+
+const route = useRoute()
 
 const items = ref([])
 const examYears = ref([])
@@ -9,11 +13,13 @@ const kimNumbers = ref([])
 const topics = ref([])
 const exams = ref([])
 const error = ref('')
+const actionError = ref('')
+const actionDetails = ref([])
 const editingId = ref('')
 const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
-const filter = reactive({ exam_year_id: '', kim_number_id: '', status: '', query: '' })
+const filter = reactive({ exam_year_id: '', kim_number_id: '', topic_id: '', status: '', query: '' })
 const form = reactive({
   exam_year_id: '',
   kim_number_id: '',
@@ -24,6 +30,7 @@ const form = reactive({
   answer_display: '1',
   source: 'seed',
   source_ref: '',
+  status: 'draft',
   options: []
 })
 
@@ -57,6 +64,15 @@ const filterKimNumbers = computed(() => {
   return kimNumbers.value.filter((number) => number.exam_year_id === filter.exam_year_id)
 })
 
+const filterTopics = computed(() => {
+  if (!filter.exam_year_id) {
+    return filter.topic_id ? topics.value.filter((topic) => topic.id === filter.topic_id) : []
+  }
+  const year = examYears.value.find((item) => item.id === filter.exam_year_id)
+  if (!year) return []
+  return topics.value.filter((topic) => topic.exam_id === year.exam_id)
+})
+
 const formKimNumbers = computed(() =>
   kimNumbers.value.filter((number) => number.exam_year_id === form.exam_year_id),
 )
@@ -69,6 +85,7 @@ const formTopics = computed(() => {
 
 function onFilterYearChange() {
   filter.kim_number_id = ''
+  filter.topic_id = ''
 }
 
 function onFormYearChange() {
@@ -120,6 +137,7 @@ function edit(item) {
   form.answer_display = item.answer_display
   form.source = item.source
   form.source_ref = item.source_ref
+  form.status = item.status
   form.options = (item.options || []).map((option) => ({ ...option }))
 }
 
@@ -128,6 +146,7 @@ function resetForm() {
   form.statement_md = ''
   form.answer_spec = '{"kind":"number","accepted":["1"]}'
   form.answer_display = '1'
+  form.status = 'draft'
   form.options = []
 }
 
@@ -149,17 +168,33 @@ function removeOption(index) {
 
 async function save() {
   error.value = ''
-  const payload = { ...form, topic_id: form.topic_id || null, answer_spec: JSON.parse(form.answer_spec) }
+  const desiredStatus = form.status
   try {
+    const payload = { ...form, topic_id: form.topic_id || null, answer_spec: JSON.parse(form.answer_spec) }
+    delete payload.status
+    let task
     if (editingId.value) {
-      await api(`/admin/tasks/${editingId.value}`, { method: 'PATCH', body: JSON.stringify(payload) })
+      task = await api(`/admin/tasks/${editingId.value}`, { method: 'PATCH', body: JSON.stringify(payload) })
     } else {
-      await api('/admin/tasks', { method: 'POST', body: JSON.stringify(payload) })
+      task = await api('/admin/tasks', { method: 'POST', body: JSON.stringify(payload) })
+      editingId.value = task.id
     }
+    await applyStatus(task, desiredStatus)
     resetForm()
     await load()
   } catch (err) {
     error.value = err.message
+  }
+}
+
+async function applyStatus(task, desired) {
+  if (!desired || desired === task.status) return
+  if (desired === 'published') {
+    await api(`/admin/tasks/${task.id}/publish`, { method: 'POST' })
+  } else if (desired === 'archived') {
+    await api(`/admin/tasks/${task.id}/archive`, { method: 'POST' })
+  } else if (desired === 'draft') {
+    await api(`/admin/tasks/${task.id}/draft`, { method: 'POST' })
   }
 }
 
@@ -171,8 +206,22 @@ async function archive(item) {
   await act(`/admin/tasks/${item.id}/archive`, 'POST')
 }
 
+async function toDraft(item) {
+  await act(`/admin/tasks/${item.id}/draft`, 'POST')
+}
+
 async function remove(item) {
-  await act(`/admin/tasks/${item.id}`, 'DELETE')
+  error.value = ''
+  actionError.value = ''
+  actionDetails.value = []
+  if (!window.confirm('Удалить задание? Удалять можно только черновики.')) return
+  try {
+    await api(`/admin/tasks/${item.id}`, { method: 'DELETE' })
+    await load()
+  } catch (err) {
+    actionError.value = err.message
+    actionDetails.value = err.details || []
+  }
 }
 
 async function act(path, method) {
@@ -212,7 +261,22 @@ async function upload() {
   }
 }
 
+function applyRouteQuery() {
+  for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
+    filter[key] = route.query[key] ? String(route.query[key]) : ''
+  }
+}
+
+watch(
+  () => route.query,
+  () => {
+    applyRouteQuery()
+    load()
+  },
+)
+
 onMounted(() => {
+  applyRouteQuery()
   load()
   loadRefs()
 })
@@ -220,6 +284,7 @@ onMounted(() => {
 
 <template>
   <h2>Задания</h2>
+  <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
   <p v-if="error" class="admin-error">{{ error }}</p>
 
   <form class="admin-form" @submit.prevent="load">
@@ -235,6 +300,13 @@ onMounted(() => {
       <select v-model="filter.kim_number_id">
         <option value="">Все номера</option>
         <option v-for="number in filterKimNumbers" :key="number.id" :value="number.id">{{ kimNumberLabels[number.id] }}</option>
+      </select>
+    </label>
+    <label>
+      Тема
+      <select v-model="filter.topic_id" :disabled="!filter.exam_year_id">
+        <option value="">{{ filter.exam_year_id ? 'Все темы' : 'Сначала выберите год' }}</option>
+        <option v-for="topic in filterTopics" :key="topic.id" :value="topic.id">{{ topic.code }}. {{ topic.title }}</option>
       </select>
     </label>
     <label>
@@ -282,6 +354,14 @@ onMounted(() => {
         <option value="easy">Лёгкое</option>
         <option value="medium">Среднее</option>
         <option value="hard">Сложное</option>
+      </select>
+    </label>
+    <label>
+      Статус
+      <select v-model="form.status">
+        <option value="draft">Черновик</option>
+        <option value="published">Опубликовано</option>
+        <option value="archived">Архив</option>
       </select>
     </label>
     <label>
@@ -354,6 +434,7 @@ onMounted(() => {
           <button @click="edit(item)">Изменить</button>
           <button v-if="item.status !== 'published'" @click="publish(item)">Опубликовать</button>
           <button v-if="item.status === 'published'" class="secondary" @click="archive(item)">В архив</button>
+          <button v-if="item.status !== 'draft'" class="secondary" @click="toDraft(item)">В черновик</button>
           <button class="secondary" @click="remove(item)">Удалить</button>
         </td>
       </tr>

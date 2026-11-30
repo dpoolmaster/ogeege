@@ -9,8 +9,10 @@ const selectedExam = ref('')
 const selectedYear = ref('')
 const snapshot = ref(null)
 const preview = ref(null)
+const topicPreview = ref(null)
 const loading = ref(false)
 const busy = ref(false)
+const topicsBusy = ref(false)
 const error = ref('')
 const message = ref('')
 
@@ -157,6 +159,44 @@ async function applyImport() {
   }
 }
 
+async function previewTopicGeneration() {
+  if (!selectedYear.value) return
+  topicsBusy.value = true
+  error.value = ''
+  message.value = ''
+  topicPreview.value = null
+  try {
+    topicPreview.value = await api('/admin/kes-codifier/topics/preview', {
+      method: 'POST',
+      body: JSON.stringify({ exam_year_id: selectedYear.value }),
+    })
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    topicsBusy.value = false
+  }
+}
+
+async function applyTopicGeneration() {
+  if (!selectedYear.value || !topicPreview.value) return
+  topicsBusy.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    const result = await api('/admin/kes-codifier/topics/apply', {
+      method: 'POST',
+      body: JSON.stringify({ exam_year_id: selectedYear.value }),
+    })
+    message.value = `Создано тем: ${result.created}, привязано элементов: ${result.bound}, пропущено кодов: ${result.skipped}`
+    topicPreview.value = null
+    await Promise.all([loadSnapshot(), loadTopics()])
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    topicsBusy.value = false
+  }
+}
+
 async function bindTopic(element, event) {
   const value = event.target.value
   error.value = ''
@@ -176,12 +216,14 @@ async function bindTopic(element, event) {
 
 watch(selectedExam, () => {
   preview.value = null
+  topicPreview.value = null
   selectedYear.value = years.value.length > 0 ? years.value[0].id : ''
   loadSnapshot()
 })
 
 watch(selectedYear, () => {
   preview.value = null
+  topicPreview.value = null
   message.value = ''
   loadSnapshot()
 })
@@ -240,6 +282,33 @@ onMounted(async () => {
         получен {{ new Date(snapshot.codifier.fetched_at).toLocaleString('ru-RU') }}.
         Несопоставленных элементов: <strong>{{ unmatched }}</strong>.
       </p>
+      <section class="admin-preview">
+        <h3>Создание тем из КЭС</h3>
+        <p class="admin-hint">
+          Секции снимка станут корневыми темами, подкоды — дочерними. Существующие темы с теми же
+          кодами не пересоздаются и не переименовываются, а незанятые элементы привязываются к темам
+          по коду. Связь темы с номером КИМ остаётся ручной.
+        </p>
+        <button type="button" :disabled="topicsBusy" @click="previewTopicGeneration">
+          {{ topicsBusy ? 'Загрузка...' : 'Создать темы из КЭС' }}
+        </button>
+        <div v-if="topicPreview">
+          <h4>Будет создано тем ({{ topicPreview.create.length }})</h4>
+          <p v-if="topicPreview.create.length === 0">Новых тем нет — все коды уже существуют.</p>
+          <ul v-else>
+            <li v-for="item in topicPreview.create" :key="'topic-' + item.code">
+              {{ item.code }} {{ item.title }}<span v-if="item.parent_code"> → родитель {{ item.parent_code }}</span>
+            </li>
+          </ul>
+          <h4>Пропущенные коды ({{ topicPreview.skipped.length }})</h4>
+          <p v-if="topicPreview.skipped.length === 0">Пропусков нет.</p>
+          <p v-else>{{ topicPreview.skipped.join(', ') }}</p>
+          <p>Будет привязано элементов: <strong>{{ topicPreview.binding_count }}</strong>.</p>
+          <button type="button" :disabled="topicsBusy" @click="applyTopicGeneration">
+            {{ topicsBusy ? 'Применение...' : 'Применить генерацию' }}
+          </button>
+        </div>
+      </section>
       <p v-if="topics.length === 0" class="admin-hint">
         В треке нет тем. Создайте темы в разделе «Темы», чтобы привязывать к ним элементы КЭС.
       </p>

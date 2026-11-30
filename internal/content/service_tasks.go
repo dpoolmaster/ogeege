@@ -3,7 +3,6 @@ package content
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -298,6 +297,27 @@ func (s *Service) ArchiveTask(ctx context.Context, id uuid.UUID) (*Task, error) 
 	return task, nil
 }
 
+// DraftTask возвращает задание в черновик, снимая его с публикации.
+func (s *Service) DraftTask(ctx context.Context, id uuid.UUID) (*Task, error) {
+	task, err := s.repo.GetTask(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status == StatusDraft {
+		return task, nil
+	}
+
+	now := s.clock.Now()
+	if err := s.repo.SetTaskStatus(ctx, s.db, id, StatusDraft, false, now); err != nil {
+		return nil, err
+	}
+	task.Status = StatusDraft
+	task.IsPublic = false
+	task.UpdatedAt = now
+
+	return task, nil
+}
+
 // DeleteTask удаляет черновик задания.
 func (s *Service) DeleteTask(ctx context.Context, id uuid.UUID) error {
 	task, err := s.repo.GetTask(ctx, s.db, id)
@@ -305,10 +325,32 @@ func (s *Service) DeleteTask(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if task.Status != StatusDraft {
-		return fmt.Errorf("удалить задание в статусе %q: %w", task.Status, ErrConflict)
+		return &DeleteConflictError{Message: taskDeleteConflictMessage(task.Status)}
+	}
+
+	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetTask, id)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return &DeleteConflictError{
+			Message: "Нельзя удалить задание: оно входит в варианты. Сначала уберите задание из вариантов.",
+			Related: blockers,
+		}
 	}
 
 	return s.repo.DeleteTask(ctx, s.db, id)
+}
+
+func taskDeleteConflictMessage(status Status) string {
+	switch status {
+	case StatusPublished:
+		return "Нельзя удалить опубликованное задание: удалять можно только черновики. Используйте архивирование."
+	case StatusArchived:
+		return "Нельзя удалить задание из архива: удалять можно только черновики."
+	default:
+		return "Нельзя удалить задание: удалять можно только черновики."
+	}
 }
 
 // ListTaskVersions возвращает историю версий задания.

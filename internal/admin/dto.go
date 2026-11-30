@@ -1075,6 +1075,29 @@ type kesApplyResponse struct {
 	Removed    int    `json:"removed"`
 }
 
+type kesTopicGenerationRequest struct {
+	ExamYearID string `json:"exam_year_id"`
+}
+
+type kesTopicCreationResponse struct {
+	Code       string `json:"code"`
+	Title      string `json:"title"`
+	ParentCode string `json:"parent_code"`
+	OrderIndex int    `json:"order_index"`
+}
+
+type kesTopicGenerationPreviewResponse struct {
+	Create       []kesTopicCreationResponse `json:"create"`
+	Skipped      []string                   `json:"skipped"`
+	BindingCount int                        `json:"binding_count"`
+}
+
+type kesTopicGenerationApplyResponse struct {
+	Created int `json:"created"`
+	Bound   int `json:"bound"`
+	Skipped int `json:"skipped"`
+}
+
 func toKesSnapshotResponse(view *content.KesSnapshotView) kesSnapshotResponse {
 	response := kesSnapshotResponse{Elements: []kesElementResponse{}, TopicNames: map[string]string{}}
 	if view == nil {
@@ -1155,5 +1178,30 @@ func toKesApplyResponse(result *content.KesImportResult) kesApplyResponse {
 	return kesApplyResponse{
 		SourceHash: hex.EncodeToString(result.SourceHash),
 		Added:      result.Added, Updated: result.Updated, Removed: result.Removed,
+	}
+}
+
+func toKesTopicGenerationPreviewResponse(preview *content.KesTopicGenerationPreview) kesTopicGenerationPreviewResponse {
+	response := kesTopicGenerationPreviewResponse{
+		Create:       make([]kesTopicCreationResponse, 0, len(preview.Create)),
+		Skipped:      preview.Skipped,
+		BindingCount: preview.BindingCount,
+	}
+	if response.Skipped == nil {
+		response.Skipped = []string{}
+	}
+	for _, creation := range preview.Create {
+		response.Create = append(response.Create, kesTopicCreationResponse{
+			Code: creation.Code, Title: creation.Title,
+			ParentCode: creation.ParentCode, OrderIndex: creation.OrderIndex,
+		})
+	}
+
+	return response
+}
+
+func toKesTopicGenerationApplyResponse(result *content.KesTopicGenerationResult) kesTopicGenerationApplyResponse {
+	return kesTopicGenerationApplyResponse{
+		Created: result.Created, Bound: result.Bound, Skipped: result.Skipped,
 	}
 }

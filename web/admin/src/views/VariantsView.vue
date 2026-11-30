@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
+import ErrorToast from '../components/ErrorToast.vue'
 
 const items = ref([])
 const examYears = ref([])
 const exams = ref([])
 const error = ref('')
+const actionError = ref('')
+const actionDetails = ref([])
 const manualTasks = ref('[]')
 const rules = ref('[]')
 const form = reactive({ exam_year_id: '', title: 'Вариант', kind: 'mock', duration_minutes: 235 })
@@ -102,6 +105,34 @@ async function publish(item) {
   }
 }
 
+async function toDraft(item) {
+  error.value = ''
+  try {
+    await api(`/admin/variants/${item.id}/draft`, { method: 'POST' })
+    await load()
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
+async function remove(item) {
+  error.value = ''
+  actionError.value = ''
+  actionDetails.value = []
+  if (!window.confirm(`Удалить вариант «${item.title}»? Задания останутся в банке.`)) return
+  try {
+    await api(`/admin/variants/${item.id}`, { method: 'DELETE' })
+    if (details.value?.id === item.id) {
+      details.value = null
+      detailTasks.value = []
+    }
+    await load()
+  } catch (err) {
+    actionError.value = err.message
+    actionDetails.value = err.details || []
+  }
+}
+
 async function toggleDetails(item) {
   if (details.value?.id === item.id) {
     details.value = null
@@ -137,6 +168,7 @@ onMounted(() => {
 
 <template>
   <h2>Варианты</h2>
+  <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
   <p v-if="error" class="admin-error">{{ error }}</p>
   <form class="admin-form" @submit.prevent="create">
     <label>
@@ -201,6 +233,8 @@ onMounted(() => {
             {{ details?.id === item.id ? 'Скрыть состав' : 'Состав' }}
           </button>
           <button v-if="item.status !== 'published'" @click="publish(item)">Опубликовать</button>
+          <button v-if="item.status !== 'draft'" class="secondary" @click="toDraft(item)">В черновик</button>
+          <button v-if="item.status === 'draft'" class="secondary" @click="remove(item)">Удалить</button>
         </td>
       </tr>
     </tbody>

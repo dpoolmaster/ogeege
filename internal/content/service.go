@@ -187,7 +187,15 @@ func (s *Service) DeleteExam(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if exam.Status == StatusPublished {
-		return fmt.Errorf("удалить опубликованный трек: %w", ErrConflict)
+		return &DeleteConflictError{Message: "Нельзя удалить опубликованный трек"}
+	}
+
+	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetExam, id)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return &DeleteConflictError{Message: "Нельзя удалить трек: есть связанные данные", Related: blockers}
 	}
 
 	return s.repo.DeleteExam(ctx, s.db, id)
@@ -307,7 +315,15 @@ func (s *Service) DeleteExamYear(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if year.Status == StatusPublished {
-		return fmt.Errorf("удалить опубликованный учебный год: %w", ErrConflict)
+		return &DeleteConflictError{Message: "Нельзя удалить опубликованный учебный год"}
+	}
+
+	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetExamYear, id)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return &DeleteConflictError{Message: "Нельзя удалить учебный год: есть связанные данные", Related: blockers}
 	}
 
 	return s.repo.DeleteExamYear(ctx, s.db, id)
@@ -405,6 +421,14 @@ func (s *Service) ListKimNumbers(ctx context.Context, filter KimNumberFilter) ([
 
 // DeleteKimNumber удаляет номер КИМ.
 func (s *Service) DeleteKimNumber(ctx context.Context, id uuid.UUID) error {
+	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetKimNumber, id)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return &DeleteConflictError{Message: "Нельзя удалить номер КИМ: есть связанные задания", Related: blockers}
+	}
+
 	return s.repo.DeleteKimNumber(ctx, s.db, id)
 }
 
@@ -504,8 +528,24 @@ func (s *Service) ListTopics(ctx context.Context, filter TopicFilter) ([]Topic, 
 	return s.repo.ListTopics(ctx, s.db, filter)
 }
 
-// DeleteTopic удаляет тему.
+// DeleteTopic удаляет тему, если от неё не зависят дочерние темы, задания и теория.
 func (s *Service) DeleteTopic(ctx context.Context, id uuid.UUID) error {
+	topic, err := s.repo.GetTopic(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+
+	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetTopic, id)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return &DeleteConflictError{
+			Message: fmt.Sprintf("Нельзя удалить тему %q: есть связанные данные", topic.Code),
+			Related: blockers,
+		}
+	}
+
 	return s.repo.DeleteTopic(ctx, s.db, id)
 }
 

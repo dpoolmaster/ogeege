@@ -560,6 +560,51 @@ var (
 	ErrInsufficient = errors.New("недостаточно заданий для генерации варианта")
 )
 
+// Виды связанных объектов, которые могут мешать удалению.
+const (
+	RelatedTasks      = "tasks"
+	RelatedImportJobs = "import_jobs"
+	RelatedTopics     = "topics"
+	RelatedTheory     = "theory"
+	RelatedVariants   = "variants"
+)
+
+// DeleteTarget — тип объекта, для которого ищутся связанные данные.
+type DeleteTarget string
+
+// Поддерживаемые типы удаляемых объектов.
+const (
+	DeleteTargetExam      DeleteTarget = "exam"
+	DeleteTargetExamYear  DeleteTarget = "exam_year"
+	DeleteTargetKimNumber DeleteTarget = "kim_number"
+	DeleteTargetTopic     DeleteTarget = "topic"
+	DeleteTargetTask      DeleteTarget = "task"
+)
+
+// RelatedObject описывает связанные данные, мешающие удалению.
+type RelatedObject struct {
+	Kind   string
+	Filter string
+	ID     uuid.UUID
+	Count  int
+}
+
+// DeleteConflictError сообщает, что удаление невозможно из-за связанных данных.
+type DeleteConflictError struct {
+	Message string
+	Related []RelatedObject
+}
+
+// Error возвращает текст ошибки.
+func (e *DeleteConflictError) Error() string {
+	return e.Message
+}
+
+// Is сохраняет совместимость с errors.Is(err, ErrConflict).
+func (e *DeleteConflictError) Is(target error) bool {
+	return target == ErrConflict
+}
+
 // ValidationError описывает ошибку проверки поля.
 type ValidationError struct {
 	Field   string

@@ -179,6 +179,47 @@ func (s *Service) PublishVariant(ctx context.Context, id uuid.UUID) (*Variant, e
 	return variant, nil
 }
 
+// DraftVariant возвращает вариант в черновик, снимая его с публикации.
+func (s *Service) DraftVariant(ctx context.Context, id uuid.UUID) (*Variant, error) {
+	variant, err := s.repo.GetVariant(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if variant.Status == StatusDraft {
+		return variant, nil
+	}
+
+	now := s.clock.Now()
+	if err := s.repo.SetVariantStatus(ctx, s.db, id, StatusDraft, now); err != nil {
+		return nil, err
+	}
+	variant.Status = StatusDraft
+	variant.UpdatedAt = now
+
+	return variant, nil
+}
+
+// DeleteVariant удаляет черновик варианта. Задания остаются в банке.
+func (s *Service) DeleteVariant(ctx context.Context, id uuid.UUID) error {
+	variant, err := s.repo.GetVariant(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	if variant.Status != StatusDraft {
+		return &DeleteConflictError{Message: variantDeleteConflictMessage(variant.Status)}
+	}
+
+	return s.repo.DeleteVariant(ctx, s.db, id)
+}
+
+func variantDeleteConflictMessage(status Status) string {
+	if status == StatusPublished {
+		return "Нельзя удалить опубликованный вариант: удалять можно только черновики."
+	}
+
+	return "Нельзя удалить вариант: удалять можно только черновики."
+}
+
 // CountVariants считает варианты учебного года.
 func (s *Service) CountVariants(ctx context.Context, examYearID uuid.UUID) (int, error) {
 	return s.repo.CountVariants(ctx, s.db, examYearID)

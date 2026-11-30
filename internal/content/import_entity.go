@@ -269,10 +269,11 @@ type ImportJobInput struct {
 
 // ImportJobFilter — фильтр списка работ.
 type ImportJobFilter struct {
-	Cursor uuid.UUID
-	Limit  int
-	Status *ImportJobStatus
-	Kind   *ImportJobKind
+	Cursor     uuid.UUID
+	Limit      int
+	Status     *ImportJobStatus
+	Kind       *ImportJobKind
+	ExamYearID *uuid.UUID
 }
 
 // ImportItemFilter — фильтр списка элементов.

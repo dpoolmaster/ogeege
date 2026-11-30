@@ -273,7 +273,7 @@ func (r *PgRepository) SetTaskStatus(ctx context.Context, q db.Querier, id uuid.
 // DeleteTask удаляет задание.
 func (r *PgRepository) DeleteTask(ctx context.Context, q db.Querier, id uuid.UUID) error {
 	if _, err := q.Exec(ctx, deleteTaskQuery, id); err != nil {
-		return fmt.Errorf("удалить задание: %w", err)
+		return wrapWriteError("удалить задание", err)
 	}
 
 	return nil
