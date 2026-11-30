@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"time"
 
@@ -993,4 +994,166 @@ func toAIUsageResponses(usage []ai.UsageDaily) []aiUsageResponse {
 	}
 
 	return result
+}
+
+type kesPreviewRequest struct {
+	ExamYearID string `json:"exam_year_id"`
+}
+
+type kesApplyRequest struct {
+	ExamYearID string `json:"exam_year_id"`
+	SourceHash string `json:"source_hash"`
+}
+
+type kesBindTopicRequest struct {
+	TopicID *string `json:"topic_id"`
+}
+
+type kesCodifierResponse struct {
+	ID         uuid.UUID `json:"id"`
+	ExamYearID uuid.UUID `json:"exam_year_id"`
+	Source     string    `json:"source"`
+	SourceURL  string    `json:"source_url"`
+	SourceHash string    `json:"source_hash"`
+	FetchedAt  time.Time `json:"fetched_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type kesElementResponse struct {
+	ID              uuid.UUID  `json:"id"`
+	ParentID        *uuid.UUID `json:"parent_id"`
+	Code            string     `json:"code"`
+	Title           string     `json:"title"`
+	OrderIndex      int        `json:"order_index"`
+	Level           string     `json:"level"`
+	StudyClass      string     `json:"study_class"`
+	InPreviousYears *bool      `json:"in_previous_years"`
+	Included        bool       `json:"included"`
+	RemovedAt       *time.Time `json:"removed_at"`
+	TopicID         *uuid.UUID `json:"topic_id"`
+	TopicTitle      string     `json:"topic_title"`
+}
+
+type kesSnapshotResponse struct {
+	Codifier                *kesCodifierResponse `json:"codifier"`
+	Elements                []kesElementResponse `json:"elements"`
+	TopicNames              map[string]string    `json:"topic_names"`
+	ImportAvailable         bool                 `json:"import_available"`
+	ImportUnavailableReason string               `json:"import_unavailable_reason"`
+}
+
+type kesDiffItemResponse struct {
+	Code          string `json:"code"`
+	Title         string `json:"title"`
+	PreviousTitle string `json:"previous_title,omitempty"`
+}
+
+type kesSuggestionResponse struct {
+	ElementCode  string    `json:"element_code"`
+	ElementTitle string    `json:"element_title"`
+	TopicID      uuid.UUID `json:"topic_id"`
+	TopicCode    string    `json:"topic_code"`
+	TopicTitle   string    `json:"topic_title"`
+}
+
+type kesPreviewResponse struct {
+	Source       string                  `json:"source"`
+	SourceURL    string                  `json:"source_url"`
+	SourceHash   string                  `json:"source_hash"`
+	FetchedAt    time.Time               `json:"fetched_at"`
+	ElementCount int                     `json:"element_count"`
+	Added        []kesDiffItemResponse   `json:"added"`
+	Removed      []kesDiffItemResponse   `json:"removed"`
+	Renamed      []kesDiffItemResponse   `json:"renamed"`
+	Suggestions  []kesSuggestionResponse `json:"suggestions"`
+}
+
+type kesApplyResponse struct {
+	SourceHash string `json:"source_hash"`
+	Added      int    `json:"added"`
+	Updated    int    `json:"updated"`
+	Removed    int    `json:"removed"`
+}
+
+func toKesSnapshotResponse(view *content.KesSnapshotView) kesSnapshotResponse {
+	response := kesSnapshotResponse{Elements: []kesElementResponse{}, TopicNames: map[string]string{}}
+	if view == nil {
+		return response
+	}
+	response.ImportAvailable = view.ImportAvailable
+	response.ImportUnavailableReason = view.ImportUnavailableReason
+	if view.Codifier == nil {
+		return response
+	}
+	response.Codifier = &kesCodifierResponse{
+		ID: view.Codifier.ID, ExamYearID: view.Codifier.ExamYearID,
+		Source: view.Codifier.Source, SourceURL: view.Codifier.SourceURL,
+		SourceHash: hex.EncodeToString(view.Codifier.SourceHash),
+		FetchedAt:  view.Codifier.FetchedAt, UpdatedAt: view.Codifier.UpdatedAt,
+	}
+	response.Elements = toKesElementResponses(view.Elements, view.TopicNames)
+	for id, title := range view.TopicNames {
+		response.TopicNames[id.String()] = title
+	}
+
+	return response
+}
+
+func toKesElementResponse(element content.KesElement, topicNames map[uuid.UUID]string) kesElementResponse {
+	response := kesElementResponse{
+		ID: element.ID, ParentID: element.ParentID, Code: element.Code, Title: element.Title,
+		OrderIndex: element.OrderIndex, Level: element.Level, StudyClass: element.StudyClass,
+		InPreviousYears: element.InPreviousYears, Included: element.Included,
+		RemovedAt: element.RemovedAt, TopicID: element.TopicID,
+	}
+	if element.TopicID != nil {
+		response.TopicTitle = topicNames[*element.TopicID]
+	}
+
+	return response
+}
+
+func toKesElementResponses(elements []content.KesElement, topicNames map[uuid.UUID]string) []kesElementResponse {
+	result := make([]kesElementResponse, 0, len(elements))
+	for _, element := range elements {
+		result = append(result, toKesElementResponse(element, topicNames))
+	}
+
+	return result
+}
+
+func toKesPreviewResponse(preview *content.KesImportPreview) kesPreviewResponse {
+	response := kesPreviewResponse{
+		Source: preview.Source, SourceURL: preview.SourceURL,
+		SourceHash: hex.EncodeToString(preview.SourceHash), FetchedAt: preview.FetchedAt,
+		ElementCount: preview.ElementCount,
+		Added:        toKesDiffItemResponses(preview.Diff.Added),
+		Removed:      toKesDiffItemResponses(preview.Diff.Removed),
+		Renamed:      toKesDiffItemResponses(preview.Diff.Renamed),
+		Suggestions:  make([]kesSuggestionResponse, 0, len(preview.Suggestions)),
+	}
+	for _, suggestion := range preview.Suggestions {
+		response.Suggestions = append(response.Suggestions, kesSuggestionResponse{
+			ElementCode: suggestion.ElementCode, ElementTitle: suggestion.ElementTitle,
+			TopicID: suggestion.TopicID, TopicCode: suggestion.TopicCode, TopicTitle: suggestion.TopicTitle,
+		})
+	}
+
+	return response
+}
+
+func toKesDiffItemResponses(items []content.KesDiffItem) []kesDiffItemResponse {
+	result := make([]kesDiffItemResponse, 0, len(items))
+	for _, item := range items {
+		result = append(result, kesDiffItemResponse{Code: item.Code, Title: item.Title, PreviousTitle: item.PreviousTitle})
+	}
+
+	return result
+}
+
+func toKesApplyResponse(result *content.KesImportResult) kesApplyResponse {
+	return kesApplyResponse{
+		SourceHash: hex.EncodeToString(result.SourceHash),
+		Added:      result.Added, Updated: result.Updated, Removed: result.Removed,
+	}
 }

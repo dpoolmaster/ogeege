@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api } from '../api'
 import MarkdownView from '../components/MarkdownView.vue'
 import HelpButton from '../components/HelpButton.vue'
@@ -20,6 +20,9 @@ const saving = ref(false)
 const cloneForm = reactive({ source_exam_year_id: '', target_exam_year_id: '' })
 const cloneResult = ref(null)
 const cloning = ref(false)
+const refreshing = ref(false)
+let pollTimer = null
+const pollInterval = 5000
 
 const jobFilters = reactive({ status: '', kind: '' })
 const itemFilters = reactive({ status: '', source: '', min_score: '' })
@@ -65,6 +68,8 @@ const itemStatusLabels = {
 
 const isAdmin = computed(() => role.value === 'admin')
 const canDecide = computed(() => ['methodist', 'admin'].includes(role.value))
+const canControl = computed(() => isAdmin.value)
+const hasActiveJobs = computed(() => jobs.value.some((job) => ['pending', 'running', 'paused'].includes(job.status)))
 const remaining = computed(() => {
   if (!selectedJob.value) {
     return 0
@@ -114,9 +119,11 @@ async function loadExamYears() {
   }
 }
 
-async function loadJobs() {
-  loading.value = true
-  error.value = ''
+async function loadJobs(silent = false) {
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+  }
   try {
     const params = new URLSearchParams({ limit: '100' })
     if (jobFilters.status) params.set('status', jobFilters.status)
@@ -226,12 +233,14 @@ async function selectJob(job) {
   await loadItems()
 }
 
-async function loadItems() {
+async function loadItems(silent = false) {
   if (!selectedJob.value) {
     return
   }
-  itemsLoading.value = true
-  error.value = ''
+  if (!silent) {
+    itemsLoading.value = true
+    error.value = ''
+  }
   try {
     const params = new URLSearchParams({ limit: '200' })
     if (itemFilters.status) params.set('status', itemFilters.status)
@@ -264,6 +273,19 @@ function onDialogClose() {
   card.value = null
 }
 
+async function retryItem(item) {
+  error.value = ''
+  try {
+    await api(`/admin/import/items/${item.id}/retry`, { method: 'POST' })
+    await loadItems()
+    if (card.value) {
+      card.value = await api(`/admin/import/items/${card.value.item.id}`)
+    }
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
 async function decide(match, status) {
   error.value = ''
   try {
@@ -279,13 +301,48 @@ async function decide(match, status) {
   }
 }
 
+async function refresh() {
+  if (refreshing.value) {
+    return
+  }
+  refreshing.value = true
+  error.value = ''
+  try {
+    await loadJobs(true)
+    if (selectedJob.value) {
+      await loadItems(true)
+    }
+  } finally {
+    refreshing.value = false
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  pollTimer = setInterval(() => {
+    if (hasActiveJobs.value) {
+      refresh()
+    }
+  }, pollInterval)
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
 onMounted(async () => {
   await loadRole()
   if (isAdmin.value) {
     await loadExamYears()
   }
   await loadJobs()
+  startPolling()
 })
+
+onUnmounted(stopPolling)
 </script>
 
 <template>
@@ -322,7 +379,8 @@ onMounted(async () => {
       </label>
       <label>
         Шаблон ссылки списка
-        <input v-model="createForm.list_url" placeholder="https://…/bank/index.php?proj={project}&page={page}" />
+        <input v-model="createForm.list_url" placeholder="https://oge.fipi.ru/bank/questions.php?proj={project}&page={page}" />
+        <small>Можно вставить готовую ссылку банка: страница и размер подставятся из полей ниже.</small>
       </label>
       <label>
         КЭС
@@ -366,6 +424,10 @@ onMounted(async () => {
 
   <section class="admin-panel">
     <h3>Работы импорта</h3>
+    <p class="review-work__meta">
+      Пока есть активная работа, список обновляется автоматически каждые {{ pollInterval / 1000 }} секунд.
+      <button type="button" class="secondary" :disabled="refreshing" @click="refresh">Обновить</button>
+    </p>
     <form class="admin-form" @submit.prevent="loadJobs">
       <label>
         Статус работы
@@ -394,7 +456,7 @@ onMounted(async () => {
         <tr v-for="job in jobs" :key="job.id">
           <td>{{ label(kindLabels, job.kind) }}</td>
           <td>{{ label(bankLabels, job.settings?.source_bank || 'ege') }}</td>
-          <td>{{ label(statusLabels, job.status) }}</td>
+          <td :title="job.last_error || ''">{{ label(statusLabels, job.status) }}</td>
           <td>{{ job.processed }} / {{ job.total }}</td>
           <td>{{ job.verified }}</td>
           <td>{{ job.needs_review }}</td>
@@ -405,7 +467,7 @@ onMounted(async () => {
           </td>
           <td class="admin-actions">
             <button @click="selectJob(job)">Элементы</button>
-            <button v-if="isAdmin && job.status === 'pending'" @click="selectedJob = job; control('start')">Запустить</button>
+            <button v-if="isAdmin && ['pending', 'failed'].includes(job.status)" @click="selectedJob = job; control('start')">Запустить</button>
             <button v-if="isAdmin && job.status === 'running'" @click="selectedJob = job; control('pause')">Пауза</button>
             <button v-if="isAdmin && job.status === 'paused'" @click="selectedJob = job; control('resume')">Продолжить</button>
             <button v-if="canControl && ['pending', 'running', 'paused'].includes(job.status)" class="secondary" @click="selectedJob = job; control('cancel')">Отменить</button>
@@ -417,6 +479,17 @@ onMounted(async () => {
 
   <section v-if="selectedJob" class="admin-panel">
     <h3>Элементы работы</h3>
+    <p class="review-work__meta">
+      Состояние: {{ label(statusLabels, selectedJob.status) }} · обновлено: {{ formatDate(selectedJob.updated_at) }} ·
+      страница: {{ selectedJob.cursor?.page ?? 0 }}
+    </p>
+    <p v-if="selectedJob.status === 'running'" class="admin-notice" role="status">
+      Работа выполняется. Прогресс и ошибки обновляются автоматически каждые {{ pollInterval / 1000 }} секунд.
+    </p>
+    <p v-if="selectedJob.last_error" class="admin-error" role="alert">{{ selectedJob.last_error }}</p>
+    <p v-if="isAdmin && selectedJob.status === 'failed'" class="admin-actions">
+      <button @click="control('start')">Запустить снова</button>
+    </p>
     <p v-if="selectedJob.limit_reached" class="admin-notice" role="status">
       Работа остановлена по суточному пределу. Осталось элементов: {{ remaining }}.
     </p>
@@ -449,11 +522,18 @@ onMounted(async () => {
       <thead><tr><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
       <tbody>
         <tr v-for="item in items" :key="item.id">
-          <td>{{ item.source }} · {{ item.external_id }}</td>
+          <td>
+            {{ item.source }} ·
+            <a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.source_url }}</a>
+            <span v-else>{{ item.external_id }}</span>
+          </td>
           <td>{{ label(itemStatusLabels, item.status) }}</td>
           <td>{{ item.answer_type || '—' }}</td>
           <td>{{ item.review_reason || item.error || '—' }}</td>
-          <td class="admin-actions"><button @click="openItem(item)">Открыть</button></td>
+          <td class="admin-actions">
+            <button @click="openItem(item)">Открыть</button>
+            <button v-if="['needs_review', 'failed'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -504,6 +584,12 @@ onMounted(async () => {
           <p class="review-work__meta">
             Статус: {{ label(itemStatusLabels, card.item.status) }} · Тип: {{ card.item.answer_type || '—' }}
           </p>
+          <p v-if="card.item.source_url" class="review-work__meta">
+            <a :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
+          </p>
+          <p v-if="['needs_review', 'failed'].includes(card.item.status)" class="admin-actions">
+            <button @click="retryItem(card.item)">Повторить обработку</button>
+          </p>
         </div>
         <button type="button" class="review-dialog__close" aria-label="Закрыть" @click="closeDialog">×</button>
       </header>
@@ -514,6 +600,15 @@ onMounted(async () => {
         <div class="review-panel">
           <h4>Условие</h4>
           <MarkdownView :source="card.item.statement_md || ''" />
+          <template v-if="card.item.options?.length">
+            <h4>Варианты ответа</h4>
+            <ol class="review-options">
+              <li v-for="option in card.item.options" :key="option.label">
+                <strong>{{ option.label }})</strong>
+                <MarkdownView :source="option.content_md || ''" />
+              </li>
+            </ol>
+          </template>
           <h4>Ответ</h4>
           <p>{{ card.item.answer_display || card.item.answer_candidate || 'не подтверждён' }}</p>
           <p class="review-work__meta">

@@ -89,6 +89,27 @@ func (r *importTestRepo) CreateImportItems(_ context.Context, _ db.Querier, item
 	return nil
 }
 
+func (r *importTestRepo) GetImportItem(_ context.Context, _ db.Querier, id uuid.UUID) (*ImportQueueItem, error) {
+	for index := range r.items {
+		if r.items[index].ID == id {
+			return &r.items[index], nil
+		}
+	}
+
+	return nil, ErrNotFound
+}
+
+func (r *importTestRepo) UpdateImportItem(_ context.Context, _ db.Querier, item *ImportQueueItem) error {
+	for index := range r.items {
+		if r.items[index].ID == item.ID {
+			r.items[index] = *item
+			return nil
+		}
+	}
+
+	return ErrNotFound
+}
+
 func (r *importTestRepo) GetTaskByHashInYear(_ context.Context, _ db.Querier, examYearID uuid.UUID, hash []byte) (*Task, error) {
 	for index := range r.tasks {
 		task := r.tasks[index]
@@ -178,7 +199,7 @@ func TestCreateImportJobRejectsSecondActive(t *testing.T) {
 	repo.years[yearID] = &ExamYear{ID: yearID}
 	service := newImportTestService(repo, now)
 
-	first, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearID})
+	first, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearID, Settings: ImportJobSettings{ProjectGUID: "PROJECT"}})
 	if err != nil {
 		t.Fatalf("создать работу: %v", err)
 	}
@@ -189,7 +210,7 @@ func TestCreateImportJobRejectsSecondActive(t *testing.T) {
 		t.Fatalf("настройки по умолчанию не применены: %+v", first.Settings)
 	}
 
-	_, err = service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearID})
+	_, err = service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearID, Settings: ImportJobSettings{ProjectGUID: "PROJECT"}})
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("ожидался ErrConflict, получено %v", err)
 	}
@@ -298,7 +319,7 @@ func TestValidateImportSettingsSourceBank(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateImportSettings(withImportDefaults(ImportJobSettings{SourceBank: tt.bank}))
+			err := validateImportSettings(withImportDefaults(ImportJobSettings{SourceBank: tt.bank, ProjectGUID: "PROJECT"}))
 			if tt.want && err != nil {
 				t.Fatalf("ожидалось отсутствие ошибки, получено %v", err)
 			}
@@ -369,7 +390,7 @@ func TestValidateImportSettingsPageRange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			settings := ImportJobSettings{PageSize: 50, MaxAttempts: 3, Concurrency: 1}
+			settings := ImportJobSettings{PageSize: 50, MaxAttempts: 3, Concurrency: 1, ProjectGUID: "PROJECT"}
 			settings.PageFrom = tt.settings.PageFrom
 			settings.PageTo = tt.settings.PageTo
 			if settings.PageFrom == 0 && tt.field == "" {
@@ -400,7 +421,7 @@ func TestAddImportItemsScopesDuplicatesByYear(t *testing.T) {
 	repo.years[yearB] = &ExamYear{ID: yearB, ExamID: examID}
 	service := newImportTestService(repo, now)
 
-	jobA, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearA})
+	jobA, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearA, Settings: ImportJobSettings{ProjectGUID: "PROJECT"}})
 	if err != nil {
 		t.Fatalf("создать работу года A: %v", err)
 	}
@@ -425,7 +446,7 @@ func TestAddImportItemsScopesDuplicatesByYear(t *testing.T) {
 	}
 
 	repo.active = nil
-	jobB, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearB})
+	jobB, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearB, Settings: ImportJobSettings{ProjectGUID: "PROJECT"}})
 	if err != nil {
 		t.Fatalf("создать работу года B: %v", err)
 	}
@@ -462,5 +483,129 @@ func TestFindDuplicateTaskScopedByYear(t *testing.T) {
 	}
 	if missing != nil {
 		t.Fatal("в другом году дубликата быть не должно")
+	}
+}
+
+func TestFailImportJobMarksRunningJobFailed(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	id := uuid.Must(uuid.NewV7())
+	repo.jobs[id] = &ImportJob{ID: id, Status: ImportJobRunning}
+	service := newImportTestService(repo, now)
+
+	if err := service.FailImportJob(context.Background(), id, "источник недоступен"); err != nil {
+		t.Fatalf("пометить работу ошибкой: %v", err)
+	}
+	job := repo.jobs[id]
+	if job.Status != ImportJobFailed {
+		t.Fatalf("состояние работы = %s, ожидалось %s", job.Status, ImportJobFailed)
+	}
+	if job.LastError != "источник недоступен" {
+		t.Fatalf("ошибка работы = %q", job.LastError)
+	}
+	if !job.UpdatedAt.Equal(now) {
+		t.Fatalf("время обновления = %s, ожидалось %s", job.UpdatedAt, now)
+	}
+}
+
+func TestFailImportJobKeepsNonRunningJob(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	id := uuid.Must(uuid.NewV7())
+	repo.jobs[id] = &ImportJob{ID: id, Status: ImportJobCancelled}
+	service := newImportTestService(repo, now)
+
+	if err := service.FailImportJob(context.Background(), id, "ошибка"); err != nil {
+		t.Fatalf("пометить отменённую работу ошибкой: %v", err)
+	}
+	job := repo.jobs[id]
+	if job.Status != ImportJobCancelled {
+		t.Fatalf("состояние работы = %s, ожидалось %s", job.Status, ImportJobCancelled)
+	}
+	if job.LastError != "" {
+		t.Fatalf("ошибка работы = %q, ожидалась пустая", job.LastError)
+	}
+}
+
+func TestStartImportJobFromFailed(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	id := uuid.Must(uuid.NewV7())
+	repo.jobs[id] = &ImportJob{ID: id, Status: ImportJobFailed, LastError: "ошибка источника"}
+	service := newImportTestService(repo, now)
+
+	job, err := service.StartImportJob(context.Background(), id)
+	if err != nil {
+		t.Fatalf("перезапустить работу: %v", err)
+	}
+	if job.Status != ImportJobRunning {
+		t.Fatalf("состояние работы = %s, ожидалось %s", job.Status, ImportJobRunning)
+	}
+	if job.LastError != "" {
+		t.Fatalf("ошибка работы = %q, ожидалась пустая", job.LastError)
+	}
+}
+
+func TestCreateImportJobRequiresSource(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	yearID := uuid.Must(uuid.NewV7())
+	repo.years[yearID] = &ExamYear{ID: yearID}
+	service := newImportTestService(repo, now)
+
+	_, err := service.CreateImportJob(context.Background(), ImportJobInput{Kind: ImportKindFipiScan, ExamYearID: yearID})
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Field != "project_guid" {
+		t.Fatalf("ожидалась ошибка поля project_guid, получено %v", err)
+	}
+}
+
+func TestRetryImportItemResetsItemAndCounters(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{
+		ID: jobID, Status: ImportJobRunning,
+		Total: 5, Processed: 3, NeedsReview: 1, Failed: 1,
+	}
+	repo.items = []ImportQueueItem{{
+		ID: itemID, JobID: jobID, Status: ImportItemNeedsReview,
+		ReviewReason: "нет темы", Error: "ошибка", AnswerCandidate: "5", AnswerVerified: true, AIAttempts: 2,
+	}}
+	service := newImportTestService(repo, now)
+
+	item, err := service.RetryImportItem(context.Background(), itemID)
+	if err != nil {
+		t.Fatalf("повторить элемент: %v", err)
+	}
+	if item.Status != ImportItemPending {
+		t.Fatalf("статус элемента = %s", item.Status)
+	}
+	if item.ReviewReason != "" || item.Error != "" || item.AnswerCandidate != "" || item.AnswerVerified || item.AIAttempts != 0 {
+		t.Fatalf("поля элемента не очищены: %+v", item)
+	}
+	if repo.items[0].Status != ImportItemPending {
+		t.Fatalf("элемент не сохранён: %+v", repo.items[0])
+	}
+	job := repo.jobs[jobID]
+	if job.Processed != 2 || job.NeedsReview != 0 {
+		t.Fatalf("счётчики работы = processed %d, needs_review %d", job.Processed, job.NeedsReview)
+	}
+}
+
+func TestRetryImportItemRejectsProcessedItem(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobRunning}
+	repo.items = []ImportQueueItem{{ID: itemID, JobID: jobID, Status: ImportItemImported}}
+	service := newImportTestService(repo, now)
+
+	_, err := service.RetryImportItem(context.Background(), itemID)
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Field != "status" {
+		t.Fatalf("ожидалась ошибка поля status, получено %v", err)
 	}
 }

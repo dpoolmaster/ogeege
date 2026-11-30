@@ -225,12 +225,14 @@ func TestParseVerdict(t *testing.T) {
 }
 
 func TestSolveURLFor(t *testing.T) {
-	got, err := solveURLFor("https://ege.fipi.ru/bank/task.html?guid=ABC")
-	if err != nil {
-		t.Fatalf("построить ссылку: %v", err)
+	tests := map[string]string{
+		"https://ege.fipi.ru/bank/task.html?guid=ABC":       "https://ege.fipi.ru/bank/solve.php",
+		"https://oge.fipi.ru/bank/questions.php?qid=45B944": "https://oge.fipi.ru/bank/solve.php",
 	}
-	if got != "https://ege.fipi.ru/bank/solve.php" {
-		t.Fatalf("ссылка = %q", got)
+	for taskURL, want := range tests {
+		if got := solveURLFor(taskURL); got != want {
+			t.Fatalf("solveURLFor(%q) = %q, ожидалось %q", taskURL, got, want)
+		}
 	}
 }
 

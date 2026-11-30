@@ -2,6 +2,7 @@ package fipi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,7 +15,7 @@ import (
 // Catalog описывает справочники трека, нужные для сопоставления.
 type Catalog interface {
 	GetExamYear(ctx context.Context, id uuid.UUID) (*content.ExamYear, error)
-	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
+	GetKesElementByYearCode(ctx context.Context, examYearID uuid.UUID, code string) (*content.KesElement, error)
 	ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.UUID) ([]content.KimTopic, error)
 	GetKimNumber(ctx context.Context, id uuid.UUID) (*content.KimNumber, error)
 }
@@ -23,6 +24,7 @@ type Catalog interface {
 type MatchResult struct {
 	TopicID         *uuid.UUID
 	KimNumberID     *uuid.UUID
+	KesElementID    *uuid.UUID
 	Difficulty      content.Difficulty
 	MaxPrimaryScore float64
 	Reason          string
@@ -33,7 +35,7 @@ func (r MatchResult) Matched() bool {
 	return r.TopicID != nil && r.KimNumberID != nil
 }
 
-// Matcher сопоставляет КЭС с темой и номером КИМ по данным учебного года.
+// Matcher сопоставляет КЭС с темой и номером КИМ по снимку учебного года.
 type Matcher struct {
 	catalog Catalog
 }
@@ -45,30 +47,25 @@ func NewMatcher(catalog Catalog) *Matcher {
 
 // Match находит единственную тему и номер КИМ для набора КЭС.
 func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []string, difficultyHint content.Difficulty) (MatchResult, error) {
-	year, err := m.catalog.GetExamYear(ctx, examYearID)
-	if err != nil {
+	if _, err := m.catalog.GetExamYear(ctx, examYearID); err != nil {
 		return MatchResult{}, fmt.Errorf("прочитать учебный год: %w", err)
 	}
 	if len(kesCodes) == 0 {
 		return MatchResult{Reason: "у задания не указан раздел кодификатора"}, nil
 	}
 
-	topics, err := m.listAllTopics(ctx, year.ExamID)
+	elements, err := m.lookupElements(ctx, examYearID, kesCodes)
 	if err != nil {
 		return MatchResult{}, err
 	}
-	if len(topics) == 0 {
-		return MatchResult{Reason: "в треке не заполнены темы"}, nil
+	if len(elements) == 0 {
+		return MatchResult{Reason: fmt.Sprintf("КЭС %s отсутствует в кодификаторе года: импортируйте или обновите снимок", strings.Join(kesCodes, ", "))}, nil
 	}
 
-	matched := matchTopics(topics, kesCodes)
-	if len(matched) == 0 {
-		return MatchResult{Reason: fmt.Sprintf("нет темы для КЭС %s", strings.Join(kesCodes, ", "))}, nil
+	topicID, reason := singleKesTopic(elements)
+	if topicID == nil {
+		return MatchResult{Reason: reason}, nil
 	}
-	if len(matched) > 1 {
-		return MatchResult{Reason: fmt.Sprintf("КЭС %s соответствует нескольким темам", strings.Join(kesCodes, ", "))}, nil
-	}
-	topic := matched[0]
 
 	links, err := m.catalog.ListKimTopicsByExamYear(ctx, examYearID)
 	if err != nil {
@@ -77,7 +74,7 @@ func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []st
 	kimIDs := make([]uuid.UUID, 0, len(links))
 	seen := make(map[uuid.UUID]struct{})
 	for _, link := range links {
-		if link.TopicID != topic.ID {
+		if link.TopicID != *topicID {
 			continue
 		}
 		if _, ok := seen[link.KimNumberID]; ok {
@@ -91,10 +88,10 @@ func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []st
 	})
 
 	if len(kimIDs) == 0 {
-		return MatchResult{Reason: fmt.Sprintf("тема %q не связана с номером КИМ", topic.Title)}, nil
+		return MatchResult{Reason: "тема элемента КЭС не связана с номером КИМ"}, nil
 	}
 	if len(kimIDs) > 1 {
-		return MatchResult{Reason: fmt.Sprintf("тема %q связана с несколькими номерами КИМ", topic.Title)}, nil
+		return MatchResult{Reason: "тема элемента КЭС связана с несколькими номерами КИМ"}, nil
 	}
 
 	kim, err := m.catalog.GetKimNumber(ctx, kimIDs[0])
@@ -102,7 +99,7 @@ func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []st
 		return MatchResult{}, fmt.Errorf("прочитать номер КИМ: %w", err)
 	}
 
-	topicID := topic.ID
+	elementID := elements[0].ID
 	kimID := kim.ID
 	difficulty := difficultyHint
 	if !difficulty.Valid() {
@@ -110,73 +107,52 @@ func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []st
 	}
 
 	return MatchResult{
-		TopicID:         &topicID,
+		TopicID:         topicID,
 		KimNumberID:     &kimID,
+		KesElementID:    &elementID,
 		Difficulty:      difficulty,
 		MaxPrimaryScore: float64(kim.MaxPrimaryScore),
 	}, nil
 }
 
-func (m *Matcher) listAllTopics(ctx context.Context, examID uuid.UUID) ([]content.Topic, error) {
-	var (
-		result []content.Topic
-		cursor uuid.UUID
-	)
-	for {
-		page, err := m.catalog.ListTopics(ctx, content.TopicFilter{ExamID: &examID, Cursor: cursor, Limit: 200})
+func (m *Matcher) lookupElements(ctx context.Context, examYearID uuid.UUID, kesCodes []string) ([]content.KesElement, error) {
+	byID := make(map[uuid.UUID]content.KesElement)
+	for _, code := range kesCodes {
+		element, err := m.catalog.GetKesElementByYearCode(ctx, examYearID, strings.TrimSpace(code))
 		if err != nil {
-			return nil, fmt.Errorf("прочитать темы трека: %w", err)
+			if errors.Is(err, content.ErrNotFound) {
+				continue
+			}
+			return nil, fmt.Errorf("прочитать элемент кодификатора: %w", err)
 		}
-		result = append(result, page...)
-		if len(page) < 200 {
-			break
-		}
-		cursor = page[len(page)-1].ID
+		byID[element.ID] = *element
 	}
+
+	result := make([]content.KesElement, 0, len(byID))
+	for _, element := range byID {
+		result = append(result, element)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Code < result[j].Code
+	})
 
 	return result, nil
 }
 
-func matchTopics(topics []content.Topic, kesCodes []string) []content.Topic {
-	exact := make(map[uuid.UUID]content.Topic)
-	for _, code := range kesCodes {
-		for _, topic := range topics {
-			if strings.EqualFold(strings.TrimSpace(topic.Code), code) {
-				exact[topic.ID] = topic
-			}
+func singleKesTopic(elements []content.KesElement) (*uuid.UUID, string) {
+	var topicID *uuid.UUID
+	for index := range elements {
+		if elements[index].TopicID == nil {
+			return nil, "КЭС не привязан к теме"
 		}
-	}
-	if len(exact) > 0 {
-		return sortedTopics(exact)
-	}
-
-	prefix := make(map[uuid.UUID]content.Topic)
-	for _, code := range kesCodes {
-		for _, topic := range topics {
-			topicCode := strings.TrimSpace(topic.Code)
-			if topicCode == "" {
-				continue
-			}
-			if strings.HasPrefix(topicCode, code+".") || strings.HasPrefix(code, topicCode+".") {
-				prefix[topic.ID] = topic
-			}
+		if topicID == nil {
+			topicID = elements[index].TopicID
+			continue
+		}
+		if *topicID != *elements[index].TopicID {
+			return nil, "КЭС соответствует нескольким элементам кодификатора с разными темами"
 		}
 	}
 
-	return sortedTopics(prefix)
-}
-
-func sortedTopics(values map[uuid.UUID]content.Topic) []content.Topic {
-	result := make([]content.Topic, 0, len(values))
-	for _, topic := range values {
-		result = append(result, topic)
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].Code != result[j].Code {
-			return result[i].Code < result[j].Code
-		}
-		return result[i].ID.String() < result[j].ID.String()
-	})
-
-	return result
+	return topicID, ""
 }

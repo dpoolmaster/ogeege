@@ -109,12 +109,15 @@ func (p *Pipeline) Run(ctx context.Context, jobID uuid.UUID) error {
 		return nil
 	}
 
+	p.logger.Info("импорт: работа запущена", "job", job.ID, "page_from", job.Settings.PageFrom, "page_to", job.Settings.PageTo, "total", job.Total, "processed", job.Processed)
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
 		if reached, reason := p.store.DailyLimitReached(ctx, job); reached {
+			p.logger.Info("импорт: работа приостановлена", "job", job.ID, "reason", reason)
 			_, err := p.store.PauseImportJobForLimit(ctx, job.ID, reason)
 			return err
 		}
@@ -144,9 +147,19 @@ func (p *Pipeline) Run(ctx context.Context, jobID uuid.UUID) error {
 				return err
 			}
 			if current.Status != content.ImportJobRunning {
+				p.logger.Info("импорт: работа остановлена", "job", job.ID, "status", current.Status)
 				return nil
 			}
 			job = current
+			p.logger.Info("импорт: элемент обработан",
+				"job", job.ID,
+				"item", items[index].ExternalID,
+				"processed", job.Processed,
+				"total", job.Total,
+				"verified", job.Verified,
+				"needs_review", job.NeedsReview,
+				"failed", job.Failed,
+			)
 		}
 	}
 }
@@ -156,6 +169,7 @@ func (p *Pipeline) fillBatch(ctx context.Context, job *content.ImportJob) (bool,
 		if err := p.store.SetImportJobStatus(ctx, job.ID, content.ImportJobCompleted, ""); err != nil {
 			return false, err
 		}
+		p.logger.Info("импорт: работа завершена", "job", job.ID, "total", job.Total, "processed", job.Processed, "reason", "достигнута последняя страница")
 
 		return true, nil
 	}
@@ -188,6 +202,7 @@ func (p *Pipeline) fillBatch(ctx context.Context, job *content.ImportJob) (bool,
 		if len(entries) > 0 {
 			job.Cursor.LastID = entries[len(entries)-1].ExternalID
 		}
+		p.logger.Info("импорт: добавлена страница", "job", job.ID, "page", job.Cursor.Page, "found", len(entries), "added", len(created), "total", job.Total)
 	}
 	if err := p.store.SaveImportJob(ctx, job); err != nil {
 		return false, err
@@ -197,6 +212,8 @@ func (p *Pipeline) fillBatch(ctx context.Context, job *content.ImportJob) (bool,
 		if err := p.store.SetImportJobStatus(ctx, job.ID, content.ImportJobCompleted, ""); err != nil {
 			return false, err
 		}
+		p.logger.Info("импорт: работа завершена", "job", job.ID, "total", job.Total, "processed", job.Processed, "reason", "источник исчерпан")
+
 		return true, nil
 	}
 
@@ -274,6 +291,7 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 		return p.failItem(ctx, job, item, err)
 	}
 	if result.Pause {
+		p.logger.Info("импорт: работа приостановлена", "job", job.ID, "reason", result.PauseReason)
 		_, err := p.store.PauseImportJobForLimit(ctx, job.ID, result.PauseReason)
 		return err
 	}
@@ -374,7 +392,15 @@ func NewHTTPLister(client *Client, baseURL string) *HTTPLister {
 
 // List загружает очередную страницу списка.
 func (l *HTTPLister) List(ctx context.Context, job *content.ImportJob) ([]ListEntry, bool, error) {
-	raw, err := l.client.Get(ctx, listURL(l.baseURL, job))
+	var (
+		raw []byte
+		err error
+	)
+	if job.Settings.ListURL == "" && len(job.Settings.KesCodes) > 0 {
+		raw, err = l.client.PostForm(ctx, bankQuestionsURL(l.baseURL), bankListForm(job))
+	} else {
+		raw, err = l.client.Get(ctx, listURL(l.baseURL, job))
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -382,8 +408,42 @@ func (l *HTTPLister) List(ctx context.Context, job *content.ImportJob) ([]ListEn
 	if err != nil {
 		return nil, false, err
 	}
+	if count, ok := extractQuestionCount(raw); ok {
+		pageSize := bankPageSize(job.Settings.PageSize)
+		totalPages := (count + pageSize - 1) / pageSize
+		if job.Cursor.Page >= totalPages {
+			return nil, true, nil
+		}
+	}
 
 	return entries, len(entries) == 0, nil
+}
+
+// bankMaxPageSize ограничивает размер страницы банка: ФИПИ отдаёт не больше
+// 100 заданий на страницу и при большем значении молча теряет часть списка.
+const bankMaxPageSize = 100
+
+// bankPageSize возвращает размер страницы, который реально отдаст банк.
+func bankPageSize(size int) int {
+	switch {
+	case size <= 0:
+		return 50
+	case size > bankMaxPageSize:
+		return bankMaxPageSize
+	default:
+		return size
+	}
+}
+
+func bankListForm(job *content.ImportJob) url.Values {
+	values := url.Values{}
+	values.Set("search", "1")
+	values.Set("proj", job.Settings.ProjectGUID)
+	values.Set("page", strconv.Itoa(job.Cursor.Page))
+	values.Set("pagesize", strconv.Itoa(bankPageSize(job.Settings.PageSize)))
+	values.Set("theme", strings.Join(job.Settings.KesCodes, ","))
+
+	return values
 }
 
 // BankBaseURL выбирает адрес открытого банка по настройке работы.
@@ -395,18 +455,43 @@ func BankBaseURL(bank content.ImportBank, egeURL, ogeURL string) string {
 	return egeURL
 }
 
+// listURL собирает адрес очередной страницы списка. Параметр page в банке
+// ФИПИ нумеруется с нуля, поэтому в шаблон подставляется значение курсора.
 func listURL(baseURL string, job *content.ImportJob) string {
-	page := job.Cursor.Page + 1
-	if job.Settings.ListURL != "" {
-		replacer := strings.NewReplacer(
-			"{project}", url.QueryEscape(job.Settings.ProjectGUID),
-			"{page}", strconv.Itoa(page),
-			"{kes}", url.QueryEscape(strings.Join(job.Settings.KesCodes, ",")),
-		)
-		return replacer.Replace(job.Settings.ListURL)
+	raw := job.Settings.ListURL
+	if raw == "" {
+		raw = bankQuestionsURL(baseURL)
 	}
+	hasPage := strings.Contains(raw, "{page}")
+	hasProject := strings.Contains(raw, "{project}")
+	hasKES := strings.Contains(raw, "{kes}")
+	page := strconv.Itoa(job.Cursor.Page)
+	raw = strings.NewReplacer(
+		"{project}", job.Settings.ProjectGUID,
+		"{page}", page,
+		"{kes}", strings.Join(job.Settings.KesCodes, ","),
+	).Replace(raw)
 
-	return fmt.Sprintf("%s/bank/index.php?proj=%s&page=%d", strings.TrimRight(baseURL, "/"), url.QueryEscape(job.Settings.ProjectGUID), page)
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	query := parsed.Query()
+	if !hasPage {
+		query.Set("page", page)
+	}
+	if !hasProject && job.Settings.ProjectGUID != "" {
+		query.Set("proj", job.Settings.ProjectGUID)
+	}
+	if !hasKES && len(job.Settings.KesCodes) > 0 {
+		query.Set("theme", strings.Join(job.Settings.KesCodes, ","))
+	}
+	if job.Settings.PageSize > 0 {
+		query.Set("pagesize", strconv.Itoa(bankPageSize(job.Settings.PageSize)))
+	}
+	parsed.RawQuery = query.Encode()
+
+	return parsed.String()
 }
 
 // HTTPFetcher загружает и разбирает страницу задания.
@@ -422,9 +507,37 @@ func NewHTTPFetcher(client *Client, baseURL string) *HTTPFetcher {
 
 // Fetch загружает страницу задания.
 func (f *HTTPFetcher) Fetch(ctx context.Context, rawURL string) (*ParsedTask, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("разобрать ссылку задания: %w", err)
+	}
+	query := parsed.Query()
+	if qid := query.Get("qid"); qid != "" && query.Get("proj") != "" {
+		form := url.Values{}
+		form.Set("search", "1")
+		form.Set("pagesize", "10")
+		form.Set("proj", query.Get("proj"))
+		form.Set("qid", qid)
+		raw, err := f.client.PostForm(ctx, bankQuestionsURL(f.baseURL), form)
+		if err != nil {
+			return nil, err
+		}
+		if token := extractCSRFToken(raw); token != "" {
+			f.client.SetCSRFToken(token)
+		}
+		if doc, err := parseDocument(raw); err != nil || bankQBlock(doc) == nil {
+			return nil, fmt.Errorf("источник не вернул задание %s", qid)
+		}
+
+		return ParseTask(f.baseURL, rawURL, raw)
+	}
+
 	raw, err := f.client.Get(ctx, rawURL)
 	if err != nil {
 		return nil, err
+	}
+	if token := extractCSRFToken(raw); token != "" {
+		f.client.SetCSRFToken(token)
 	}
 
 	return ParseTask(f.baseURL, rawURL, raw)

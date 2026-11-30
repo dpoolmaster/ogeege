@@ -17,6 +17,7 @@ const taskColumns = `
     exam_year_id,
     kim_number_id,
     topic_id,
+    kes_element_id,
     difficulty,
     statement_md,
     statement_raw,
@@ -36,13 +37,13 @@ const taskColumns = `
 
 const createTaskQuery = `
 INSERT INTO content.tasks (
-    id, exam_year_id, kim_number_id, topic_id, difficulty, statement_md, statement_raw, answer_spec,
+    id, exam_year_id, kim_number_id, topic_id, kes_element_id, difficulty, statement_md, statement_raw, answer_spec,
     answer_display, reference_solution_md, source, source_ref, status, is_public, content_hash,
     version, created_by, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8::jsonb,
-    NULLIF($9, ''), NULLIF($10, ''), $11, NULLIF($12, ''), $13, $14, $15,
-    $16, $17, $18, $18
+    $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,
+    NULLIF($10, ''), NULLIF($11, ''), $12, NULLIF($13, ''), $14, $15, $16,
+    $17, $18, $19, $19
 )
 `
 
@@ -50,19 +51,20 @@ const updateTaskQuery = `
 UPDATE content.tasks
 SET kim_number_id = $2,
     topic_id = $3,
-    difficulty = $4,
-    statement_md = $5,
-    statement_raw = $6,
-    answer_spec = $7::jsonb,
-    answer_display = NULLIF($8, ''),
-    reference_solution_md = NULLIF($9, ''),
-    source = $10,
-    source_ref = NULLIF($11, ''),
-    status = $12,
-    is_public = $13,
-    content_hash = $14,
-    version = $15,
-    updated_at = $16
+    kes_element_id = $4,
+    difficulty = $5,
+    statement_md = $6,
+    statement_raw = $7,
+    answer_spec = $8::jsonb,
+    answer_display = NULLIF($9, ''),
+    reference_solution_md = NULLIF($10, ''),
+    source = $11,
+    source_ref = NULLIF($12, ''),
+    status = $13,
+    is_public = $14,
+    content_hash = $15,
+    version = $16,
+    updated_at = $17
 WHERE id = $1
 `
 
@@ -196,7 +198,7 @@ VALUES ($1, $2, $3, $4, $5)
 // CreateTask сохраняет активную версию задания.
 func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, createTaskQuery,
-		task.ID, task.ExamYearID, task.KimNumberID, task.TopicID, string(task.Difficulty),
+		task.ID, task.ExamYearID, task.KimNumberID, task.TopicID, task.KesElementID, string(task.Difficulty),
 		task.StatementMD, task.StatementRaw, []byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD,
 		task.Source, task.SourceRef, string(task.Status), task.IsPublic, task.ContentHash, task.Version,
 		task.CreatedBy, task.CreatedAt,
@@ -210,7 +212,7 @@ func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task)
 // UpdateTask обновляет активную версию задания.
 func (r *PgRepository) UpdateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, updateTaskQuery,
-		task.ID, task.KimNumberID, task.TopicID, string(task.Difficulty), task.StatementMD, task.StatementRaw,
+		task.ID, task.KimNumberID, task.TopicID, task.KesElementID, string(task.Difficulty), task.StatementMD, task.StatementRaw,
 		[]byte(task.AnswerSpec), task.AnswerDisplay, task.ReferenceSolutionMD, task.Source,
 		task.SourceRef, string(task.Status), task.IsPublic, task.ContentHash, task.Version, task.UpdatedAt,
 	); err != nil {
@@ -429,6 +431,7 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.ExamYearID,
 		&task.KimNumberID,
 		&task.TopicID,
+		&task.KesElementID,
 		&task.Difficulty,
 		&task.StatementMD,
 		&task.StatementRaw,

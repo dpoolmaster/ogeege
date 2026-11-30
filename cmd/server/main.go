@@ -104,6 +104,9 @@ func run() error {
 	}
 	aiService := ai.NewService(ai.NewPgRepository(), pool, txManager, clk, aiClient, cfg.AI, logger)
 	contentService.SetAIBudget(aiService)
+	contentService.SetKesLoader(fipi.NewKesLoader(
+		contentService, cfg.Import.FipiBaseURL, cfg.Import.OgeBaseURL, cfg.Import.UserAgent, logger,
+	))
 	reviewService := review.NewService(review.NewPgRepository(), pool, txManager, clk, cfg.Review.SLAHours, logger)
 	reviewWorker := review.NewWorker(reviewService, reviewEscalation, logger)
 

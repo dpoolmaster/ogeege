@@ -191,6 +191,7 @@ type Task struct {
 	ExamYearID          uuid.UUID
 	KimNumberID         uuid.UUID
 	TopicID             *uuid.UUID
+	KesElementID        *uuid.UUID
 	Difficulty          Difficulty
 	StatementMD         string
 	StatementRaw        string
@@ -355,6 +356,7 @@ type TaskInput struct {
 	ExamYearID          uuid.UUID
 	KimNumberID         uuid.UUID
 	TopicID             *uuid.UUID
+	KesElementID        *uuid.UUID
 	Difficulty          Difficulty
 	StatementMD         string
 	StatementRaw        string
@@ -447,6 +449,7 @@ type ImportItem struct {
 	ExamYearID          uuid.UUID
 	KimNumberID         uuid.UUID
 	TopicID             *uuid.UUID
+	KesElementID        *uuid.UUID
 	Difficulty          Difficulty
 	StatementMD         string
 	StatementRaw        string

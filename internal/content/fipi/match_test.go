@@ -2,6 +2,7 @@ package fipi
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -11,26 +12,27 @@ import (
 )
 
 type fakeCatalog struct {
-	year   *content.ExamYear
-	topics []content.Topic
-	links  []content.KimTopic
-	kims   map[uuid.UUID]*content.KimNumber
+	year     *content.ExamYear
+	elements map[string]*content.KesElement
+	links    []content.KimTopic
+	kims     map[uuid.UUID]*content.KimNumber
 }
 
 func (c *fakeCatalog) GetExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
+	if c.year == nil {
+		return nil, content.ErrNotFound
+	}
+
 	return c.year, nil
 }
 
-func (c *fakeCatalog) ListTopics(_ context.Context, filter content.TopicFilter) ([]content.Topic, error) {
-	var result []content.Topic
-	for _, topic := range c.topics {
-		if filter.Cursor != uuid.Nil && topic.ID.String() <= filter.Cursor.String() {
-			continue
-		}
-		result = append(result, topic)
+func (c *fakeCatalog) GetKesElementByYearCode(_ context.Context, _ uuid.UUID, code string) (*content.KesElement, error) {
+	element, ok := c.elements[code]
+	if !ok {
+		return nil, content.ErrNotFound
 	}
 
-	return result, nil
+	return element, nil
 }
 
 func (c *fakeCatalog) ListKimTopicsByExamYear(context.Context, uuid.UUID) ([]content.KimTopic, error) {
@@ -50,16 +52,17 @@ func TestMatcherMatch(t *testing.T) {
 	examID := uuid.Must(uuid.NewV7())
 	yearID := uuid.Must(uuid.NewV7())
 	topicID := uuid.Must(uuid.NewV7())
-	kimID := uuid.Must(uuid.NewV7())
 	otherTopicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
 	otherKimID := uuid.Must(uuid.NewV7())
+	elementID := uuid.Must(uuid.NewV7())
 
 	newCatalog := func() *fakeCatalog {
 		return &fakeCatalog{
 			year: &content.ExamYear{ID: yearID, ExamID: examID},
-			topics: []content.Topic{
-				{ID: topicID, ExamID: examID, Code: "1.1", Title: "Тема 1"},
-				{ID: otherTopicID, ExamID: examID, Code: "1.2", Title: "Тема 2"},
+			elements: map[string]*content.KesElement{
+				"1.1": {ID: elementID, Code: "1.1", Title: "Тема 1", TopicID: &topicID},
+				"1.2": {ID: uuid.Must(uuid.NewV7()), Code: "1.2", Title: "Тема 2", TopicID: &otherTopicID},
 			},
 			links: []content.KimTopic{
 				{KimNumberID: kimID, TopicID: topicID},
@@ -86,28 +89,43 @@ func TestMatcherMatch(t *testing.T) {
 			wantMatch: true,
 		},
 		{
-			name:       "несколько тем",
+			name:      "несколько кодов одной темы",
+			catalog:   newCatalog(),
+			kes:       []string{"1.1", "1.1"},
+			wantMatch: true,
+		},
+		{
+			name:       "элементы с разными темами",
 			catalog:    newCatalog(),
 			kes:        []string{"1.1", "1.2"},
-			wantReason: "нескольким темам",
+			wantReason: "нескольким элементам",
 		},
 		{
-			name:       "ни одной темы",
+			name:       "КЭС отсутствует в снимке",
 			catalog:    newCatalog(),
 			kes:        []string{"9.9"},
-			wantReason: "нет темы",
+			wantReason: "отсутствует в кодификаторе года",
 		},
 		{
-			name:       "нет тем в треке",
+			name:       "пустой снимок",
 			catalog:    &fakeCatalog{year: &content.ExamYear{ID: yearID, ExamID: examID}},
 			kes:        []string{"1.1"},
-			wantReason: "не заполнены темы",
+			wantReason: "отсутствует в кодификаторе года",
+		},
+		{
+			name: "элемент без темы",
+			catalog: &fakeCatalog{
+				year:     &content.ExamYear{ID: yearID, ExamID: examID},
+				elements: map[string]*content.KesElement{"1.1": {ID: elementID, Code: "1.1", Title: "Тема 1"}},
+			},
+			kes:        []string{"1.1"},
+			wantReason: "не привязан к теме",
 		},
 		{
 			name: "нет связи с номером КИМ",
 			catalog: &fakeCatalog{
-				year:   &content.ExamYear{ID: yearID, ExamID: examID},
-				topics: []content.Topic{{ID: topicID, ExamID: examID, Code: "1.1", Title: "Тема 1"}},
+				year:     &content.ExamYear{ID: yearID, ExamID: examID},
+				elements: map[string]*content.KesElement{"1.1": {ID: elementID, Code: "1.1", Title: "Тема 1", TopicID: &topicID}},
 			},
 			kes:        []string{"1.1"},
 			wantReason: "не связана с номером КИМ",
@@ -115,8 +133,8 @@ func TestMatcherMatch(t *testing.T) {
 		{
 			name: "несколько номеров КИМ",
 			catalog: &fakeCatalog{
-				year:   &content.ExamYear{ID: yearID, ExamID: examID},
-				topics: []content.Topic{{ID: topicID, ExamID: examID, Code: "1.1", Title: "Тема 1"}},
+				year:     &content.ExamYear{ID: yearID, ExamID: examID},
+				elements: map[string]*content.KesElement{"1.1": {ID: elementID, Code: "1.1", Title: "Тема 1", TopicID: &topicID}},
 				links: []content.KimTopic{
 					{KimNumberID: kimID, TopicID: topicID},
 					{KimNumberID: otherKimID, TopicID: topicID},
@@ -125,6 +143,12 @@ func TestMatcherMatch(t *testing.T) {
 			},
 			kes:        []string{"1.1"},
 			wantReason: "несколькими номерами КИМ",
+		},
+		{
+			name:       "нет кода КЭС",
+			catalog:    newCatalog(),
+			kes:        nil,
+			wantReason: "не указан раздел кодификатора",
 		},
 	}
 
@@ -148,6 +172,9 @@ func TestMatcherMatch(t *testing.T) {
 				if result.KimNumberID == nil || *result.KimNumberID != kimID {
 					t.Fatalf("номер КИМ = %v", result.KimNumberID)
 				}
+				if result.KesElementID == nil || *result.KesElementID != elementID {
+					t.Fatalf("элемент КЭС = %v", result.KesElementID)
+				}
 				if result.MaxPrimaryScore != 2 {
 					t.Fatalf("максимальный балл = %v, ожидался 2", result.MaxPrimaryScore)
 				}
@@ -156,5 +183,13 @@ func TestMatcherMatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMatcherMissingExamYear(t *testing.T) {
+	matcher := NewMatcher(&fakeCatalog{})
+	_, err := matcher.Match(context.Background(), uuid.Must(uuid.NewV7()), []string{"1.1"}, content.DifficultyEasy)
+	if !errors.Is(err, content.ErrNotFound) {
+		t.Fatalf("ожидалась ошибка отсутствия учебного года, получено %v", err)
 	}
 }

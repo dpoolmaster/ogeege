@@ -97,6 +97,14 @@ func (f *fakeImportContent) GetImportItem(context.Context, uuid.UUID) (*content.
 	return f.item, nil
 }
 
+func (f *fakeImportContent) RetryImportItem(context.Context, uuid.UUID) (*content.ImportQueueItem, error) {
+	f.item.Status = content.ImportItemPending
+	f.item.Error = ""
+	f.item.ReviewReason = ""
+
+	return f.item, nil
+}
+
 func (f *fakeImportContent) ImportItemCounts(context.Context, uuid.UUID) (map[content.ImportItemStatus]int, error) {
 	return map[content.ImportItemStatus]int{content.ImportItemVerified: 2}, nil
 }
@@ -273,6 +281,34 @@ func TestAdminImportItemCardAndMatchDecision(t *testing.T) {
 	rec = perform(t, router, http.MethodPost, "/api/admin/import/matches/"+contentAdmin.matches[0].ID.String()+"/decide", `{"status":"bad"}`)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("статус = %d", rec.Code)
+	}
+}
+
+func TestAdminRetryImportItem(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	contentAdmin := newImportContent()
+	contentAdmin.item.Status = content.ImportItemNeedsReview
+	contentAdmin.item.ReviewReason = "нет темы"
+	repo := &fakeAuditRepo{}
+	service := newAdminService(contentAdmin, newFakeUsers(), repo)
+	router := newAdminRouter(methodist, contentAdmin, service)
+
+	rec := perform(t, router, http.MethodPost, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/retry", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	var item importItemResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if item.Status != string(content.ImportItemPending) {
+		t.Fatalf("статус элемента = %q", item.Status)
+	}
+	if item.ReviewReason != "" || item.Error != "" {
+		t.Fatalf("причина не очищена: %q / %q", item.ReviewReason, item.Error)
+	}
+	if len(repo.entries) != 1 || repo.entries[0].Action != "retry" {
+		t.Fatalf("аудит = %+v", repo.entries)
 	}
 }
 

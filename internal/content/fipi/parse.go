@@ -52,6 +52,10 @@ func ParseList(baseURL string, raw []byte) ([]ListEntry, error) {
 		return nil, err
 	}
 
+	if blocks := bankQBlocks(doc); len(blocks) > 0 {
+		return parseBankList(doc, baseURL, blocks, extractBankProj(doc, raw))
+	}
+
 	seen := make(map[string]struct{})
 	var entries []ListEntry
 	walk(doc, func(node *html.Node) {
@@ -89,11 +93,48 @@ func ParseList(baseURL string, raw []byte) ([]ListEntry, error) {
 	return entries, nil
 }
 
+func parseBankList(doc *html.Node, baseURL string, blocks []*html.Node, proj string) ([]ListEntry, error) {
+	seen := make(map[string]struct{})
+	entries := make([]ListEntry, 0, len(blocks))
+	for _, block := range blocks {
+		info := bankTaskInfo(doc, block)
+		guid := findInputValue(block, "guid")
+		number := bankTaskNumber(info)
+		externalID := number
+		if externalID == "" {
+			externalID = guid
+		}
+		if externalID == "" {
+			continue
+		}
+		if _, ok := seen[externalID]; ok {
+			continue
+		}
+		seen[externalID] = struct{}{}
+		entries = append(entries, ListEntry{
+			GUID:       guid,
+			ExternalID: externalID,
+			URL:        bankTaskURL(baseURL, proj, number, guid),
+			KESCodes:   bankKES(bankParam(info, "КЭС")),
+			AnswerType: extractAnswerType(info),
+		})
+	}
+	if err := walkErr(doc); err != nil {
+		return nil, err
+	}
+
+	return entries, nil
+}
+
 // ParseTask разбирает страницу отдельного задания.
 func ParseTask(baseURL, rawURL string, raw []byte) (*ParsedTask, error) {
 	doc, err := parseDocument(raw)
 	if err != nil {
 		return nil, err
+	}
+
+	if block := bankQBlock(doc); block != nil {
+		return parseBankTask(doc, block, baseURL, rawURL)
 	}
 
 	statement := findStatementNode(doc)
@@ -139,6 +180,51 @@ func ParseTask(baseURL, rawURL string, raw []byte) (*ParsedTask, error) {
 	}
 
 	return task, nil
+}
+
+func parseBankTask(doc, block *html.Node, baseURL, rawURL string) (*ParsedTask, error) {
+	statement := findByClass(block, "cell_0")
+	if statement == nil {
+		return nil, fmt.Errorf("не удалось найти условие задания")
+	}
+
+	statementMD, err := renderStatement(statement, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(statementMD) == "" {
+		return nil, fmt.Errorf("условие задания пустое")
+	}
+	if err := markdown.ValidateFormulas(statementMD); err != nil {
+		return nil, fmt.Errorf("проверить формулы условия: %w", err)
+	}
+
+	rawHTML, err := outerHTML(statement)
+	if err != nil {
+		return nil, err
+	}
+
+	info := bankTaskInfo(doc, block)
+	guid := findInputValue(block, "guid")
+	externalID := bankTaskNumber(info)
+	if externalID == "" {
+		externalID = guid
+	}
+	if externalID == "" {
+		externalID = rawURL
+	}
+
+	return &ParsedTask{
+		GUID:         guid,
+		ExternalID:   externalID,
+		URL:          rawURL,
+		KESCodes:     bankKES(bankParam(info, "КЭС")),
+		AnswerType:   extractAnswerType(info),
+		StatementMD:  statementMD,
+		StatementRaw: rawHTML,
+		Images:       extractImages(baseURL, statement),
+		Options:      bankOptions(block, baseURL),
+	}, nil
 }
 
 func parseDocument(raw []byte) (*html.Node, error) {
@@ -391,18 +477,31 @@ func normalizeAnswerType(value string) string {
 
 func extractImages(baseURL string, root *html.Node) []content.ImportImage {
 	var images []content.ImportImage
-	walk(root, func(node *html.Node) {
-		if node.Type != html.ElementNode || node.Data != "img" {
-			return
-		}
-		src := attrValue(node, "src")
+	seen := make(map[string]struct{})
+	add := func(src, alt string) {
+		src = strings.TrimSpace(src)
 		if src == "" {
 			return
 		}
-		images = append(images, content.ImportImage{
-			URL: resolveURL(baseURL, src),
-			Alt: strings.TrimSpace(attrValue(node, "alt")),
-		})
+		resolved := resolveURL(baseURL, src)
+		if _, ok := seen[resolved]; ok {
+			return
+		}
+		seen[resolved] = struct{}{}
+		images = append(images, content.ImportImage{URL: resolved, Alt: strings.TrimSpace(alt)})
+	}
+	walk(root, func(node *html.Node) {
+		if node.Type != html.ElementNode {
+			return
+		}
+		switch node.Data {
+		case "img":
+			add(attrValue(node, "src"), attrValue(node, "alt"))
+		case "script":
+			for _, src := range showPictureSources(textContent(node)) {
+				add(src, "")
+			}
+		}
 	})
 
 	return images

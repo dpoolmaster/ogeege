@@ -58,6 +58,7 @@ func (s *Service) importOne(ctx context.Context, item ImportItem) (*Task, error)
 		ExamYearID:          item.ExamYearID,
 		KimNumberID:         item.KimNumberID,
 		TopicID:             item.TopicID,
+		KesElementID:        item.KesElementID,
 		Difficulty:          item.Difficulty,
 		StatementMD:         strings.TrimSpace(item.StatementMD),
 		StatementRaw:        strings.TrimSpace(item.StatementRaw),

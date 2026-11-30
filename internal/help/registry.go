@@ -24,6 +24,7 @@ var sections = []Section{
 	{ID: "admin-exam-years", Title: "Учебные годы", File: "docs/admin-exam-years.md", Roles: contentRoles()},
 	{ID: "admin-kim-numbers", Title: "Номера КИМ", File: "docs/admin-kim-numbers.md", Roles: contentRoles()},
 	{ID: "admin-topics", Title: "Темы", File: "docs/admin-topics.md", Roles: contentRoles()},
+	{ID: "admin-kes-codifier", Title: "Кодификатор КЭС", File: "docs/admin-kes-codifier.md", Roles: contentRoles()},
 	{ID: "admin-theory", Title: "Теория", File: "docs/admin-theory.md", Roles: contentRoles()},
 	{ID: "admin-tasks", Title: "Задания", File: "docs/admin-tasks.md", Roles: contentRoles()},
 	{ID: "admin-variants", Title: "Варианты", File: "docs/admin-variants.md", Roles: contentRoles()},

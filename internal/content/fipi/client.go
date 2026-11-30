@@ -53,14 +53,23 @@ type Client struct {
 	logger      *slog.Logger
 	mu          sync.Mutex
 	lastByHost  map[string]time.Time
+	csrfToken   string
 }
 
 // NewClient создаёт клиент источника.
 func NewClient(opts Options) *Client {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
 		jar, _ := cookiejar.New(nil)
 		httpClient = &http.Client{Timeout: opts.Timeout, Jar: jar}
+		if tlsConfig, err := defaultTLSConfig(); err != nil {
+			opts.Logger.Warn("не удалось собрать TLS-конфигурацию источника", "error", err)
+		} else {
+			httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig}
+		}
 	} else if httpClient.Jar == nil {
 		jar, _ := cookiejar.New(nil)
 		httpClient.Jar = jar
@@ -80,9 +89,6 @@ func NewClient(opts Options) *Client {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	if opts.Logger == nil {
-		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
 
 	return &Client{
 		baseURL:     strings.TrimRight(opts.BaseURL, "/"),
@@ -97,6 +103,42 @@ func NewClient(opts Options) *Client {
 		logger:      opts.Logger,
 		lastByHost:  make(map[string]time.Time),
 	}
+}
+
+// SetCSRFToken сохраняет токен формы источника.
+func (c *Client) SetCSRFToken(token string) {
+	c.mu.Lock()
+	c.csrfToken = token
+	c.mu.Unlock()
+}
+
+// InvalidateCSRFToken сбрасывает сохранённый токен формы источника.
+func (c *Client) InvalidateCSRFToken() {
+	c.SetCSRFToken("")
+}
+
+// CSRFToken возвращает токен формы источника, загружая его при необходимости.
+func (c *Client) CSRFToken(ctx context.Context, proj string) (string, error) {
+	c.mu.Lock()
+	token := c.csrfToken
+	c.mu.Unlock()
+	if token != "" {
+		return token, nil
+	}
+	if proj == "" {
+		return "", errors.New("не указан проект источника")
+	}
+	raw, err := c.Get(ctx, bankIndexURL(c.baseURL, proj))
+	if err != nil {
+		return "", err
+	}
+	token = extractCSRFToken(raw)
+	if token == "" {
+		return "", errors.New("источник не вернул токен формы")
+	}
+	c.SetCSRFToken(token)
+
+	return token, nil
 }
 
 // Get загружает страницу и декодирует её в UTF-8.
@@ -197,6 +239,7 @@ func (c *Client) doRequest(request *http.Request) ([]byte, int, error) {
 
 func (c *Client) recreateSession(ctx context.Context) error {
 	c.logger.Warn("пересоздание сессии источника")
+	c.InvalidateCSRFToken()
 	if c.http.Jar != nil {
 		c.http.Jar = newJar()
 	}

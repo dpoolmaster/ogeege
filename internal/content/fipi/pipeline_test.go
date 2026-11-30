@@ -2,6 +2,7 @@ package fipi
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,11 +170,15 @@ func (f *fakeFetcher) Fetch(_ context.Context, rawURL string) (*ParsedTask, erro
 }
 
 type pipelineFixture struct {
-	store    *fakePipelineStore
-	ai       *fakeSuggester
-	source   *fakeSource
-	pipeline *Pipeline
-	url      string
+	store     *fakePipelineStore
+	ai        *fakeSuggester
+	source    *fakeSource
+	pipeline  *Pipeline
+	url       string
+	catalog   *fakeCatalog
+	yearID    uuid.UUID
+	topicID   uuid.UUID
+	elementID uuid.UUID
 }
 
 func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Verdict, answers []string, degraded bool) *pipelineFixture {
@@ -195,11 +200,14 @@ func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Ver
 	}
 	store := newFakePipelineStore(job)
 
+	elementID := uuid.Must(uuid.NewV7())
 	catalog := &fakeCatalog{
-		year:   &content.ExamYear{ID: yearID, ExamID: examID},
-		topics: []content.Topic{{ID: topicID, ExamID: examID, Code: "1.1", Title: "Тема 1"}},
-		links:  []content.KimTopic{{KimNumberID: kimID, TopicID: topicID}},
-		kims:   map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, Part: 1, MaxPrimaryScore: 2}},
+		year: &content.ExamYear{ID: yearID, ExamID: examID},
+		elements: map[string]*content.KesElement{
+			"1.1": {ID: elementID, Code: "1.1", Title: "Тема 1", TopicID: &topicID},
+		},
+		links: []content.KimTopic{{KimNumberID: kimID, TopicID: topicID}},
+		kims:  map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, Part: 1, MaxPrimaryScore: 2}},
 	}
 
 	lister := &fakeLister{entries: []ListEntry{{
@@ -227,7 +235,10 @@ func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Ver
 		Source:   source,
 	})
 
-	return &pipelineFixture{store: store, ai: ai, source: source, pipeline: pipeline, url: taskURL}
+	return &pipelineFixture{
+		store: store, ai: ai, source: source, pipeline: pipeline, url: taskURL,
+		catalog: catalog, yearID: yearID, topicID: topicID, elementID: elementID,
+	}
 }
 
 func (f *pipelineFixture) onlyItem(t *testing.T) *content.ImportQueueItem {
@@ -377,9 +388,9 @@ func TestListURL(t *testing.T) {
 	}{
 		{
 			name:     "адрес по умолчанию",
-			settings: content.ImportJobSettings{ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0"},
+			settings: content.ImportJobSettings{ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0", PageSize: 50},
 			cursor:   content.ImportCursor{Page: 2},
-			want:     "https://oge.fipi.ru/bank/index.php?proj=DE0E276E497AB3784C3FC4CC20248DC0&page=3",
+			want:     "https://oge.fipi.ru/bank/questions.php?page=2&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0",
 		},
 		{
 			name: "шаблон ссылки",
@@ -389,7 +400,27 @@ func TestListURL(t *testing.T) {
 				KesCodes:    []string{"1.1", "1.2"},
 			},
 			cursor: content.ImportCursor{Page: 0},
-			want:   "https://example.invalid/list?proj=ABC&page=1&kes=1.1%2C1.2",
+			want:   "https://example.invalid/list?kes=1.1%2C1.2&page=0&proj=ABC",
+		},
+		{
+			name: "готовая ссылка банка подменяет страницу",
+			settings: content.ImportJobSettings{
+				ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0",
+				ListURL:     "https://oge.fipi.ru/bank/questions.php?proj=DE0E276E497AB3784C3FC4CC20248DC0&page=3",
+				PageSize:    50,
+			},
+			cursor: content.ImportCursor{Page: 0},
+			want:   "https://oge.fipi.ru/bank/questions.php?page=0&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0",
+		},
+		{
+			name: "размер страницы ограничен возможностями банка",
+			settings: content.ImportJobSettings{
+				ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0",
+				ListURL:     "https://oge.fipi.ru/bank/questions.php?proj={project}&page={page}",
+				PageSize:    200,
+			},
+			cursor: content.ImportCursor{Page: 5},
+			want:   "https://oge.fipi.ru/bank/questions.php?page=5&pagesize=100&proj=DE0E276E497AB3784C3FC4CC20248DC0",
 		},
 	}
 
@@ -455,5 +486,38 @@ func TestFillBatchAdvancesWithinPageRange(t *testing.T) {
 	}
 	if job.Total != 1 {
 		t.Fatalf("всего элементов = %d, ожидался 1", job.Total)
+	}
+}
+
+func TestPipelineKesBindingUnblocksItem(t *testing.T) {
+	fixture := newPipelineFixture(t, "extended", nil, nil, false)
+	fixture.catalog.elements["1.1"].TopicID = nil
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemNeedsReview {
+		t.Fatalf("статус элемента = %s, ожидался needs_review", item.Status)
+	}
+	if !strings.Contains(item.ReviewReason, "не привязан к теме") {
+		t.Fatalf("причина = %q", item.ReviewReason)
+	}
+
+	topicID := fixture.topicID
+	fixture.catalog.elements["1.1"].TopicID = &topicID
+	item.Status = content.ImportItemPending
+	item.ReviewReason = ""
+	fixture.store.job.Status = content.ImportJobRunning
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("повторно запустить конвейер: %v", err)
+	}
+	item = fixture.onlyItem(t)
+	if item.Status != content.ImportItemImported {
+		t.Fatalf("статус элемента после привязки = %s, ожидался imported", item.Status)
+	}
+	if item.TaskID == nil {
+		t.Fatal("задание не материализовано после привязки темы")
 	}
 }

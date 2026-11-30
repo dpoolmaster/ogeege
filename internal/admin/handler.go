@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -106,7 +107,13 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/import/jobs/:id/cancel", h.cancelImportJob)
 	group.GET("/import/jobs/:id/items", h.listImportItems)
 	group.GET("/import/items/:id", h.getImportItem)
+	group.POST("/import/items/:id/retry", h.retryImportItem)
 	group.POST("/import/matches/:id/decide", h.decideImportMatch)
+
+	group.GET("/kes-codifier", h.getKesSnapshot)
+	group.POST("/kes-codifier/preview", h.previewKesImport)
+	group.POST("/kes-codifier/apply", h.applyKesImport)
+	group.PUT("/kes-codifier/elements/:id/topic", h.bindKesTopic)
 
 	group.GET("/score-scales", h.listScoreScales)
 	group.PUT("/score-scales/:examYearId", h.replaceScoreScales)
@@ -1663,6 +1670,107 @@ func (h *Handler) returnReview(c *gin.Context) {
 	c.JSON(http.StatusOK, toReviewResponse(item))
 }
 
+func (h *Handler) getKesSnapshot(c *gin.Context) {
+	examYearID, ok := parseUUID(c.Query("exam_year_id"))
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+
+	view, err := h.content.GetKesSnapshot(c.Request.Context(), examYearID)
+	if errors.Is(err, content.ErrNotFound) {
+		c.JSON(http.StatusOK, toKesSnapshotResponse(nil))
+		return
+	}
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKesSnapshotResponse(view))
+}
+
+func (h *Handler) previewKesImport(c *gin.Context) {
+	var req kesPreviewRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := parseUUID(req.ExamYearID)
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+
+	preview, err := h.service.PreviewKesImport(c.Request.Context(), actor, examYearID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKesPreviewResponse(preview))
+}
+
+func (h *Handler) applyKesImport(c *gin.Context) {
+	var req kesApplyRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := parseUUID(req.ExamYearID)
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	sourceHash, err := hex.DecodeString(strings.TrimSpace(req.SourceHash))
+	if err != nil || len(sourceHash) == 0 {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный хеш снимка", map[string]string{"source_hash": "ожидается hex-строка"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+
+	result, err := h.service.ApplyKesImport(c.Request.Context(), actor, examYearID, sourceHash)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKesApplyResponse(result))
+}
+
+func (h *Handler) bindKesTopic(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req kesBindTopicRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	var topicID *uuid.UUID
+	if req.TopicID != nil && strings.TrimSpace(*req.TopicID) != "" {
+		parsed, ok := parseUUID(*req.TopicID)
+		if !ok {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректная тема", map[string]string{"topic_id": "некорректный идентификатор"})
+			return
+		}
+		topicID = &parsed
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+
+	element, err := h.service.BindKesElementTopic(c.Request.Context(), actor, id, topicID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKesElementResponse(*element, nil))
+}
+
 func (h *Handler) writeError(c *gin.Context, err error) {
 	var validationErr *content.ValidationError
 	switch {
@@ -1678,12 +1786,25 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrInsufficient):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+	case errors.Is(err, content.ErrKesConfig):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+	case errors.Is(err, content.ErrKesSource):
+		httpserver.AbortWithError(c, http.StatusBadGateway, "source_error", err.Error())
 	case errors.Is(err, ErrForbidden):
 		httpserver.AbortWithError(c, http.StatusForbidden, "forbidden", "Недостаточно прав")
 	default:
 		h.logger.Error("ошибка административного запроса", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
 	}
+}
+
+func parseUUID(value string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(strings.TrimSpace(value))
+	if err != nil {
+		return uuid.Nil, false
+	}
+
+	return id, true
 }
 
 func parseCursor(c *gin.Context) uuid.UUID {
@@ -2068,6 +2189,23 @@ func (h *Handler) getImportItem(c *gin.Context) {
 		matches = append(matches, toExternalMatchResponse(match, card.External[match.ExternalTaskID]))
 	}
 	c.JSON(http.StatusOK, importItemCardResponse{Item: toImportItemResponse(card.Item), Matches: matches})
+}
+
+func (h *Handler) retryImportItem(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	item, err := h.service.RetryImportItem(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toImportItemResponse(item))
 }
 
 func (h *Handler) decideImportMatch(c *gin.Context) {

@@ -111,6 +111,19 @@ type Repository interface {
 	UpdateImportItem(ctx context.Context, q db.Querier, item *ImportQueueItem) error
 	CountImportItems(ctx context.Context, q db.Querier, jobID uuid.UUID) (map[ImportItemStatus]int, error)
 
+	GetKesCodifier(ctx context.Context, q db.Querier, id uuid.UUID) (*KesCodifier, error)
+	GetKesCodifierByExamYear(ctx context.Context, q db.Querier, examYearID uuid.UUID) (*KesCodifier, error)
+	CreateKesCodifier(ctx context.Context, q db.Querier, codifier *KesCodifier) error
+	UpdateKesCodifier(ctx context.Context, q db.Querier, codifier *KesCodifier) error
+	ListKesElements(ctx context.Context, q db.Querier, codifierID uuid.UUID, includeRemoved bool) ([]KesElement, error)
+	ListKesElementsByExamYear(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]KesElement, error)
+	GetKesElement(ctx context.Context, q db.Querier, id uuid.UUID) (*KesElement, error)
+	GetKesElementByYearCode(ctx context.Context, q db.Querier, examYearID uuid.UUID, code string) (*KesElement, error)
+	GetKesElementForYear(ctx context.Context, q db.Querier, id, examYearID uuid.UUID) (*KesElement, error)
+	UpsertKesElements(ctx context.Context, q db.Querier, elements []KesElement) error
+	MarkKesElementsRemoved(ctx context.Context, q db.Querier, codifierID uuid.UUID, keepCodes []string, now time.Time) error
+	SetKesElementTopic(ctx context.Context, q db.Querier, elementID uuid.UUID, topicID *uuid.UUID, now time.Time) error
+
 	UpsertExternalTask(ctx context.Context, q db.Querier, task *ExternalTask) error
 	GetExternalTask(ctx context.Context, q db.Querier, id uuid.UUID) (*ExternalTask, error)
 	CreateExternalMatch(ctx context.Context, q db.Querier, match *ExternalTaskMatch) error

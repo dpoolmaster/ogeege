@@ -30,6 +30,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 		ExamYearID:          in.ExamYearID,
 		KimNumberID:         in.KimNumberID,
 		TopicID:             in.TopicID,
+		KesElementID:        in.KesElementID,
 		Difficulty:          in.Difficulty,
 		StatementMD:         strings.TrimSpace(in.StatementMD),
 		StatementRaw:        strings.TrimSpace(in.StatementRaw),
@@ -80,6 +81,7 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 	updated := *task
 	updated.KimNumberID = in.KimNumberID
 	updated.TopicID = in.TopicID
+	updated.KesElementID = in.KesElementID
 	updated.Difficulty = in.Difficulty
 	updated.StatementMD = strings.TrimSpace(in.StatementMD)
 	updated.StatementRaw = strings.TrimSpace(in.StatementRaw)
@@ -252,6 +254,7 @@ func (s *Service) PublishTask(ctx context.Context, id uuid.UUID) (*Task, error) 
 		ExamYearID:          task.ExamYearID,
 		KimNumberID:         task.KimNumberID,
 		TopicID:             task.TopicID,
+		KesElementID:        task.KesElementID,
 		Difficulty:          task.Difficulty,
 		StatementMD:         task.StatementMD,
 		AnswerSpec:          task.AnswerSpec,
@@ -363,6 +366,15 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 	}
 	if kim.ExamYearID != in.ExamYearID {
 		return invalid("kim_number_id", "номер КИМ принадлежит другому учебному году")
+	}
+
+	if in.KesElementID != nil {
+		if _, err := s.repo.GetKesElementForYear(ctx, s.db, *in.KesElementID, in.ExamYearID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return invalid("kes_element_id", "элемент кодификатора принадлежит другому учебному году")
+			}
+			return err
+		}
 	}
 
 	if !in.Difficulty.Valid() {

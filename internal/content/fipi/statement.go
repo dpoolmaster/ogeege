@@ -41,7 +41,12 @@ func renderMarkdown(builder *strings.Builder, node *html.Node, baseURL string) e
 
 	tag := mathTag(node.Data)
 	switch tag {
-	case "script", "style", "noscript":
+	case "script":
+		for _, src := range showPictureSources(textContent(node)) {
+			builder.WriteString("![](" + resolveURL(baseURL, src) + ")")
+		}
+		return nil
+	case "style", "noscript":
 		return nil
 	case "math":
 		latex, err := ConvertMathML(node)
@@ -67,6 +72,9 @@ func renderMarkdown(builder *strings.Builder, node *html.Node, baseURL string) e
 		return nil
 	case "a":
 		href := attrValue(node, "href")
+		if href == "" || href == "#" {
+			return renderChildren(builder, node, baseURL)
+		}
 		builder.WriteString("[")
 		if err := renderChildren(builder, node, baseURL); err != nil {
 			return err
@@ -162,6 +170,18 @@ func renderChildren(builder *strings.Builder, node *html.Node, baseURL string) e
 }
 
 var multipleSpaces = regexp.MustCompile(`[ \t]{2,}`)
+
+var showPicturePattern = regexp.MustCompile(`ShowPictureQ\(\s*['"]([^'"]+)['"]`)
+
+func showPictureSources(script string) []string {
+	matches := showPicturePattern.FindAllStringSubmatch(script, -1)
+	sources := make([]string, 0, len(matches))
+	for _, match := range matches {
+		sources = append(sources, match[1])
+	}
+
+	return sources
+}
 
 func normalizeMarkdown(value string) string {
 	lines := strings.Split(value, "\n")

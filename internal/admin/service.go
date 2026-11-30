@@ -100,11 +100,17 @@ type ContentAdmin interface {
 	CancelImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
 	ListImportItems(ctx context.Context, filter content.ImportItemFilter) ([]content.ImportQueueItem, error)
 	GetImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
+	RetryImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
 	ImportItemCounts(ctx context.Context, jobID uuid.UUID) (map[content.ImportItemStatus]int, error)
 	ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]content.ImportReasonCount, error)
 	ListExternalMatches(ctx context.Context, itemID uuid.UUID) ([]content.ExternalTaskMatch, error)
 	GetExternalTask(ctx context.Context, id uuid.UUID) (*content.ExternalTask, error)
 	DecideExternalMatch(ctx context.Context, id uuid.UUID, decision content.ExternalMatchStatus, decidedBy *uuid.UUID) (*content.ExternalTaskMatch, error)
+
+	GetKesSnapshot(ctx context.Context, examYearID uuid.UUID) (*content.KesSnapshotView, error)
+	PreviewKesImport(ctx context.Context, examYearID uuid.UUID) (*content.KesImportPreview, error)
+	ApplyKesImport(ctx context.Context, examYearID uuid.UUID, sourceHash []byte) (*content.KesImportResult, error)
+	BindKesElementTopic(ctx context.Context, elementID uuid.UUID, topicID *uuid.UUID) (*content.KesElement, error)
 }
 
 // UserAdmin описывает административные операции над пользователями.
@@ -974,6 +980,60 @@ func (s *Service) ReturnReview(ctx context.Context, actor Actor, id uuid.UUID) (
 	return item, nil
 }
 
+// GetKesSnapshot возвращает снимок кодификатора учебного года.
+func (s *Service) GetKesSnapshot(ctx context.Context, actor Actor, examYearID uuid.UUID) (*content.KesSnapshotView, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.GetKesSnapshot(ctx, examYearID)
+}
+
+// PreviewKesImport загружает снимок источника и пишет аудит попытки импорта.
+func (s *Service) PreviewKesImport(ctx context.Context, actor Actor, examYearID uuid.UUID) (*content.KesImportPreview, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	preview, err := s.content.PreviewKesImport(ctx, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "import", "kes_codifier", &examYearID, nil, preview)
+
+	return preview, nil
+}
+
+// ApplyKesImport применяет снимок источника и пишет аудит.
+func (s *Service) ApplyKesImport(ctx context.Context, actor Actor, examYearID uuid.UUID, sourceHash []byte) (*content.KesImportResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	result, err := s.content.ApplyKesImport(ctx, examYearID, sourceHash)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "apply", "kes_codifier", &examYearID, nil, result)
+
+	return result, nil
+}
+
+// BindKesElementTopic меняет привязку элемента снимка к теме и пишет аудит.
+func (s *Service) BindKesElementTopic(ctx context.Context, actor Actor, elementID uuid.UUID, topicID *uuid.UUID) (*content.KesElement, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	element, err := s.content.BindKesElementTopic(ctx, elementID, topicID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "bind_topic", "kes_codifier", &elementID, nil, element)
+
+	return element, nil
+}
+
 func (s *Service) recordAudit(ctx context.Context, actor Actor, action, entity string, entityID *uuid.UUID, before, after any) {
 	id, err := ids.New()
 	if err != nil {
@@ -1198,6 +1258,20 @@ func (s *Service) GetImportItemCard(ctx context.Context, actor Actor, id uuid.UU
 	}
 
 	return &ImportItemCard{Item: item, Matches: matches, External: external}, nil
+}
+
+// RetryImportItem возвращает элемент импорта в очередь на повторную обработку.
+func (s *Service) RetryImportItem(ctx context.Context, actor Actor, id uuid.UUID) (*content.ImportQueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	item, err := s.content.RetryImportItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "retry", "import_item", &id, nil, item)
+
+	return item, nil
 }
 
 // DecideImportMatch принимает или отклоняет привязку внешнего снимка.

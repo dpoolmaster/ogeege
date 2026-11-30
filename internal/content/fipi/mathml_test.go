@@ -75,3 +75,38 @@ func TestNormalizeOperators(t *testing.T) {
 		t.Fatalf("нормализация = %q", got)
 	}
 }
+
+func TestConvertMathMLUnderOver(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			name:   "пустые пределы не ломают основание",
+			source: `<m:math><m:mi>y</m:mi><m:mo>=</m:mo><m:munderover><m:mi>x</m:mi><m:mrow></m:mrow><m:mrow></m:mrow></m:munderover></m:math>`,
+			want:   "y=x",
+		},
+		{
+			name:   "нижний и верхний пределы",
+			source: `<m:math><m:munderover><m:mo>∑</m:mo><m:mi>i</m:mi><m:mi>n</m:mi></m:munderover></m:math>`,
+			want:   `\underset{i}{\overset{n}{∑}}`,
+		},
+		{
+			name:   "пустой верхний индекс",
+			source: `<m:math><m:msubsup><m:mi>x</m:mi><m:mn>1</m:mn><m:mrow></m:mrow></m:msubsup></m:math>`,
+			want:   `{x}_{1}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ConvertMathML(parseMath(t, tt.source))
+			if err != nil {
+				t.Fatalf("конвертировать: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("получено %q, ожидалось %q", got, tt.want)
+			}
+		})
+	}
+}

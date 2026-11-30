@@ -49,6 +49,8 @@ func convertNode(node *html.Node) (string, error) {
 		return convertScript(node, "_")
 	case "msubsup":
 		return convertSubSup(node)
+	case "munderover":
+		return convertUnderOver(node)
 	case "msqrt":
 		inner, err := convertChildren(node)
 		if err != nil {
@@ -156,6 +158,9 @@ func convertScript(node *html.Node, operator string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(script) == "" {
+		return base, nil
+	}
 
 	return `{` + base + `}` + operator + `{` + script + `}`, nil
 }
@@ -177,8 +182,49 @@ func convertSubSup(node *html.Node) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	sub = strings.TrimSpace(sub)
+	sup = strings.TrimSpace(sup)
+	switch {
+	case sub == "" && sup == "":
+		return base, nil
+	case sub == "":
+		return `{` + base + `}^{` + sup + `}`, nil
+	case sup == "":
+		return `{` + base + `}_{` + sub + `}`, nil
+	default:
+		return `{` + base + `}_{` + sub + `}^{` + sup + `}`, nil
+	}
+}
 
-	return `{` + base + `}_{` + sub + `}^{` + sup + `}`, nil
+func convertUnderOver(node *html.Node) (string, error) {
+	children := elementChildren(node)
+	if len(children) != 3 {
+		return "", fmt.Errorf("munderover требует основание, подстрочный и надстрочный знак")
+	}
+	base, err := convertNode(children[0])
+	if err != nil {
+		return "", err
+	}
+	under, err := convertNode(children[1])
+	if err != nil {
+		return "", err
+	}
+	over, err := convertNode(children[2])
+	if err != nil {
+		return "", err
+	}
+	under = strings.TrimSpace(under)
+	over = strings.TrimSpace(over)
+	switch {
+	case under == "" && over == "":
+		return base, nil
+	case under == "":
+		return `\overset{` + over + `}{` + base + `}`, nil
+	case over == "":
+		return `\underset{` + under + `}{` + base + `}`, nil
+	default:
+		return `\underset{` + under + `}{\overset{` + over + `}{` + base + `}}`, nil
+	}
 }
 
 func convertRoot(node *html.Node) (string, error) {

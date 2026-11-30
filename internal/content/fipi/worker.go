@@ -3,16 +3,20 @@ package fipi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"oge-ege/internal/content"
 )
 
-// JobProvider возвращает активную работу импорта.
+// JobProvider возвращает активную работу импорта и фиксирует её ошибку.
 type JobProvider interface {
 	GetActiveImportJob(ctx context.Context) (*content.ImportJob, error)
+	FailImportJob(ctx context.Context, id uuid.UUID, reason string) error
 }
 
 // PipelineFactory создаёт конвейер для конкретной работы с её настройками.
@@ -70,5 +74,16 @@ func (w *Worker) tick(ctx context.Context) error {
 		return nil
 	}
 
-	return w.factory(job).Run(ctx, job.ID)
+	if err := w.factory(job).Run(ctx, job.ID); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		if failErr := w.jobs.FailImportJob(ctx, job.ID, err.Error()); failErr != nil {
+			return errors.Join(err, fmt.Errorf("сохранить ошибку работы импорта: %w", failErr))
+		}
+
+		return err
+	}
+
+	return nil
 }

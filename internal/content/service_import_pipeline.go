@@ -109,9 +109,65 @@ func (s *Service) ListImportJobs(ctx context.Context, filter ImportJobFilter) ([
 	return s.repo.ListImportJobs(ctx, s.db, filter)
 }
 
+// RetryImportItem возвращает элемент в очередь на повторную обработку.
+// Доступно для элементов, которые не были импортированы: требующих проверки и ошибочных.
+func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQueueItem, error) {
+	item, err := s.repo.GetImportItem(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if item.Status != ImportItemNeedsReview && item.Status != ImportItemFailed {
+		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке и с ошибкой")
+	}
+	previous := item.Status
+	now := s.clock.Now()
+	item.Status = ImportItemPending
+	item.Error = ""
+	item.ReviewReason = ""
+	item.AnswerCandidate = ""
+	item.AnswerDisplay = ""
+	item.AnswerVerified = false
+	item.AIAttempts = 0
+	item.SolveAttempts = 0
+	item.TaskID = nil
+	item.UpdatedAt = now
+	if err := s.repo.UpdateImportItem(ctx, s.db, item); err != nil {
+		return nil, err
+	}
+
+	job, err := s.repo.GetImportJob(ctx, s.db, item.JobID)
+	if err != nil {
+		return nil, err
+	}
+	if job.Processed > 0 {
+		job.Processed--
+	}
+	switch previous {
+	case ImportItemNeedsReview:
+		if job.NeedsReview > 0 {
+			job.NeedsReview--
+		}
+	case ImportItemFailed:
+		if job.Failed > 0 {
+			job.Failed--
+		}
+	}
+	job.UpdatedAt = now
+	if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
+		return nil, err
+	}
+	if job.Status == ImportJobCompleted || job.Status == ImportJobFailed {
+		if _, err := s.changeJobStatus(ctx, job.ID, []ImportJobStatus{ImportJobCompleted, ImportJobFailed}, ImportJobRunning); err != nil {
+			return nil, err
+		}
+	}
+
+	return item, nil
+}
+
 // StartImportJob переводит работу в running.
 func (s *Service) StartImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
-	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPending, ImportJobPaused}, ImportJobRunning)
+	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPending, ImportJobPaused, ImportJobFailed, ImportJobCompleted}, ImportJobRunning)
 }
 
 // PauseImportJob ставит работу на паузу.
@@ -300,6 +356,10 @@ func (s *Service) MaterializeImportItem(ctx context.Context, itemID uuid.UUID, a
 	if err != nil {
 		return nil, err
 	}
+	kesElementID, err := s.resolveKesElementID(ctx, job.ExamYearID, item.KesCodes)
+	if err != nil {
+		return nil, err
+	}
 	input, err := materializeInput(*item, job, actor)
 	if err != nil {
 		return nil, err
@@ -308,6 +368,7 @@ func (s *Service) MaterializeImportItem(ctx context.Context, itemID uuid.UUID, a
 		ExamYearID:          input.ExamYearID,
 		KimNumberID:         input.KimNumberID,
 		TopicID:             input.TopicID,
+		KesElementID:        kesElementID,
 		Difficulty:          input.Difficulty,
 		StatementMD:         input.StatementMD,
 		StatementRaw:        input.StatementRaw,
@@ -611,6 +672,9 @@ func validateImportSettings(settings ImportJobSettings) error {
 	if settings.SourceBank != "" && !settings.SourceBank.Valid() {
 		return invalid("source_bank", "банк источника должен быть ege или oge")
 	}
+	if settings.ProjectGUID == "" && settings.ListURL == "" {
+		return invalid("project_guid", "укажите проект банка ФИПИ или шаблон ссылки списка")
+	}
 	if settings.PageFrom < 1 {
 		return invalid("page_from", "начальная страница должна быть положительной")
 	}
@@ -745,6 +809,20 @@ func (s *Service) SetImportJobStatus(ctx context.Context, id uuid.UUID, status I
 	}
 
 	return s.repo.SetImportJobStatus(ctx, s.db, id, status, lastError, s.clock.Now())
+}
+
+// FailImportJob помечает выполняющуюся работу завершившейся ошибкой.
+// Работа в другом состоянии не меняется: отмена или пауза имеют приоритет.
+func (s *Service) FailImportJob(ctx context.Context, id uuid.UUID, reason string) error {
+	job, err := s.repo.GetImportJob(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	if job.Status != ImportJobRunning {
+		return nil
+	}
+
+	return s.repo.SetImportJobStatus(ctx, s.db, id, ImportJobFailed, reason, s.clock.Now())
 }
 
 // GetActiveImportJob возвращает единственную активную работу.
