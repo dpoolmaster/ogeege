@@ -112,6 +112,7 @@ func run() error {
 
 	profileRepo := profile.NewPgRepository()
 	profileService := profile.NewService(profileRepo, pool, txManager, clk, authService, logger, contentService)
+	profileService.SetPIIErasers(notifyService, authService)
 
 	storageStore, err := storage.NewMinIO(storage.Options{
 		Endpoint:  cfg.S3.Endpoint,
@@ -126,6 +127,7 @@ func run() error {
 
 	adminRepo := admin.NewPgRepository()
 	adminService := admin.NewService(contentService, authService, adminRepo, pool, txManager, clk, logger)
+	adminService.SetAccountDeleter(profileService)
 	adminHandler := admin.NewHandler(contentService, adminService, storageStore, logger)
 
 	helpService := help.NewService()
@@ -139,7 +141,9 @@ func run() error {
 		aiService, reviewService, nil, logger,
 	)
 	learningService.ConfigureAI(cfg.AI.ConfidenceAutoApprove, cfg.AI.ConfidenceHuman, cfg.AI.AuditShare)
+	contentService.SetUsageChecker(learningService, profileService)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
+	adminService.SetSessionInspector(learningService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 

@@ -189,6 +189,17 @@ func (s *Service) DraftVariant(ctx context.Context, id uuid.UUID) (*Variant, err
 		return variant, nil
 	}
 
+	blockers, err := s.usageBlockers(ctx, DeleteTargetVariant, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(blockers) > 0 {
+		return nil, &DeleteConflictError{
+			Message: "Нельзя вернуть вариант в черновик: он используется в сессиях",
+			Related: blockers,
+		}
+	}
+
 	now := s.clock.Now()
 	if err := s.repo.SetVariantStatus(ctx, s.db, id, StatusDraft, now); err != nil {
 		return nil, err
@@ -207,6 +218,17 @@ func (s *Service) DeleteVariant(ctx context.Context, id uuid.UUID) error {
 	}
 	if variant.Status != StatusDraft {
 		return &DeleteConflictError{Message: variantDeleteConflictMessage(variant.Status)}
+	}
+
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetVariant, id)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return &DeleteConflictError{
+			Message: "Нельзя удалить вариант: на него ссылаются сессии",
+			Related: blockers,
+		}
 	}
 
 	return s.repo.DeleteVariant(ctx, s.db, id)

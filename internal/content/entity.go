@@ -3,6 +3,7 @@
 package content
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -562,11 +563,19 @@ var (
 
 // Виды связанных объектов, которые могут мешать удалению.
 const (
-	RelatedTasks      = "tasks"
-	RelatedImportJobs = "import_jobs"
-	RelatedTopics     = "topics"
-	RelatedTheory     = "theory"
-	RelatedVariants   = "variants"
+	RelatedTasks        = "tasks"
+	RelatedImportJobs   = "import_jobs"
+	RelatedImportItems  = "import_items"
+	RelatedTopics       = "topics"
+	RelatedTheory       = "theory"
+	RelatedVariants     = "variants"
+	RelatedSessions     = "sessions"
+	RelatedSessionItems = "session_items"
+	RelatedPlans        = "study_plans"
+	RelatedPlanItems    = "plan_items"
+	RelatedTopicMastery = "topic_mastery"
+	RelatedKimMastery   = "kim_mastery"
+	RelatedStudyGoals   = "study_goals"
 )
 
 // DeleteTarget — тип объекта, для которого ищутся связанные данные.
@@ -579,7 +588,37 @@ const (
 	DeleteTargetKimNumber DeleteTarget = "kim_number"
 	DeleteTargetTopic     DeleteTarget = "topic"
 	DeleteTargetTask      DeleteTarget = "task"
+	DeleteTargetVariant   DeleteTarget = "variant"
 )
+
+// Usage — счётчики использования сущности контента в других модулях.
+// Реализации UsageChecker заполняют только относящиеся к сущности поля.
+type Usage struct {
+	Sessions     int
+	SessionItems int
+	Plans        int
+	PlanItems    int
+	TopicMastery int
+	KimMastery   int
+	StudyGoals   int
+}
+
+// UsageChecker сообщает, используется ли сущность контента в других модулях.
+// Интерфейс объявлен потребителем (content); реализуется learning и profile.
+type UsageChecker interface {
+	TaskUsage(ctx context.Context, taskID uuid.UUID) (Usage, error)
+	VariantUsage(ctx context.Context, variantID uuid.UUID) (Usage, error)
+	TopicUsage(ctx context.Context, topicID uuid.UUID) (Usage, error)
+	KimNumberUsage(ctx context.Context, kimNumberID uuid.UUID) (Usage, error)
+	ExamYearUsage(ctx context.Context, examYearID uuid.UUID) (Usage, error)
+	ExamUsage(ctx context.Context, examID uuid.UUID) (Usage, error)
+}
+
+// GoalUsageChecker сообщает об использовании трека в учебных целях.
+// Реализуется модулем profile.
+type GoalUsageChecker interface {
+	ExamUsage(ctx context.Context, examID uuid.UUID) (Usage, error)
+}
 
 // RelatedObject описывает связанные данные, мешающие удалению.
 type RelatedObject struct {

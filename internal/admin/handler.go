@@ -134,15 +134,19 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 
 	group.GET("/reviews", h.listReviews)
 	group.GET("/reviews/:id", h.getReview)
+	group.GET("/reviews/:id/session", h.getReviewSession)
 	group.POST("/reviews/:id/assign", h.assignReview)
 	group.POST("/reviews/:id/return", h.returnReview)
 	group.POST("/reviews/:id/decide", h.decideReview)
+
+	group.GET("/sessions/:id", h.getSession)
 }
 
 // RegisterAdminOnly регистрирует маршруты, доступные только администратору.
 func (h *Handler) RegisterAdminOnly(group *gin.RouterGroup) {
 	group.GET("/users", h.listUsers)
 	group.PATCH("/users/:id", h.patchUser)
+	group.GET("/users/:id/sessions", h.listUserSessions)
 	group.GET("/audit", h.listAudit)
 }
 
@@ -1371,6 +1375,60 @@ func (h *Handler) listAudit(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": toAuditResponses(entries), "next_cursor": nextCursor(len(entries), filter.Limit, auditIDs(entries))})
 }
 
+func (h *Handler) getSession(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	inspection, err := h.service.InspectSession(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toSessionInspectionResponse(inspection))
+}
+
+func (h *Handler) getReviewSession(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	inspection, err := h.service.InspectReviewSession(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toSessionInspectionResponse(inspection))
+}
+
+func (h *Handler) listUserSessions(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	items, err := h.service.ListUserSessions(c.Request.Context(), actor, id, parseLimit(c))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"items": toSessionSummaryResponses(items)})
+}
+
 func (h *Handler) actor(c *gin.Context) (Actor, bool) {
 	principal, ok := auth.PrincipalFrom(c)
 	if !ok {
@@ -1882,7 +1940,7 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", validationErr.Message, map[string]string{validationErr.Field: validationErr.Message})
 	case errors.Is(err, content.ErrConflict):
 		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, ai.ErrNotFound), errors.Is(err, review.ErrNotFound):
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, ai.ErrNotFound), errors.Is(err, review.ErrNotFound), errors.Is(err, learning.ErrNotFound):
 		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Объект не найден")
 	case errors.Is(err, ai.ErrConflict), errors.Is(err, review.ErrConflict):
 		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())

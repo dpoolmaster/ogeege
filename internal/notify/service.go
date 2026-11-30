@@ -10,6 +10,8 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/google/uuid"
+
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
@@ -87,6 +89,15 @@ func (s *Service) Enqueue(ctx context.Context, q db.Querier, msg Message) error 
 	}
 
 	return nil
+}
+
+// ErasePII заменяет прямые идентификаторы писем пользователя в outbox.
+func (s *Service) ErasePII(ctx context.Context, userID uuid.UUID) error {
+	recipient := fmt.Sprintf("deleted+%s@anonymized.invalid", userID)
+
+	return s.tx.WithTx(ctx, func(q db.Querier) error {
+		return s.repo.EraseRecipient(ctx, q, userID, recipient)
+	})
 }
 
 // ProcessDue отправляет пачку писем, срок которых наступил.

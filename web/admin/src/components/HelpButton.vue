@@ -18,8 +18,8 @@ function sectionId() {
   if (props.section) {
     return props.section
   }
-  const path = route.path.replace(/^\/+|\/+$/g, '')
-  return path ? 'admin-' + path : ''
+  const segment = route.path.split('/').filter(Boolean)[0] || ''
+  return segment ? 'admin-' + segment : ''
 }
 
 async function open() {

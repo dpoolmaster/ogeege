@@ -246,6 +246,15 @@ func (f *fakeRepo) ClearFailedLoginAttempts(_ context.Context, _ db.Querier, ema
 	return nil
 }
 
+func (f *fakeRepo) EraseLoginAttempts(_ context.Context, _ db.Querier, email, replacement string) error {
+	for _, attempt := range f.attempts {
+		if strings.EqualFold(attempt.Email, email) {
+			attempt.Email = replacement
+		}
+	}
+	return nil
+}
+
 func (f *fakeRepo) CreateSession(_ context.Context, _ db.Querier, session *Session) error {
 	copied := *session
 	f.sessions[string(session.TokenHash)] = &copied
@@ -991,5 +1000,25 @@ func TestListActiveAdminEmails(t *testing.T) {
 	}
 	if len(emails) != 1 || emails[0] != "admin@example.ru" {
 		t.Fatalf("email = %v", emails)
+	}
+}
+
+func TestErasePIIErasesLoginAttempts(t *testing.T) {
+	env := newTestEnv()
+	user := env.register(t)
+
+	email := user.Email
+	env.repo.attempts = []*LoginAttempt{
+		{ID: uuid.Must(uuid.NewV7()), Email: email, IP: "127.0.0.1", Success: false},
+		{ID: uuid.Must(uuid.NewV7()), Email: "other@example.ru", IP: "127.0.0.1", Success: false},
+	}
+
+	if err := env.service.ErasePII(context.Background(), user.ID); err != nil {
+		t.Fatalf("обезличивание: %v", err)
+	}
+	for _, attempt := range env.repo.attempts {
+		if strings.EqualFold(attempt.Email, email) {
+			t.Fatalf("email попытки входа не заменён: %+v", attempt)
+		}
 	}
 }

@@ -132,6 +132,13 @@ type SessionView struct {
 	Result           *SessionResult
 }
 
+// SessionInspection — состояние сессии для административного инспектора.
+type SessionInspection struct {
+	Session Session
+	Items   []SessionItemView
+	Result  *SessionResult
+}
+
 // AnswerResult описывает результат проверки ответа.
 type AnswerResult struct {
 	Correct    bool

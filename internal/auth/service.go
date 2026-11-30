@@ -616,6 +616,21 @@ func (s *Service) GetUser(ctx context.Context, id uuid.UUID) (*User, error) {
 	return s.repo.GetUserByID(ctx, s.db, id)
 }
 
+// ErasePII заменяет email пользователя в журнале попыток входа.
+func (s *Service) ErasePII(ctx context.Context, userID uuid.UUID) error {
+	user, err := s.repo.GetUserByID(ctx, s.db, userID)
+	if err != nil {
+		return fmt.Errorf("прочитать пользователя для обезличивания: %w", err)
+	}
+
+	replacement := fmt.Sprintf("deleted+%s@anonymized.invalid", userID)
+	if err := s.repo.EraseLoginAttempts(ctx, s.db, user.Email, replacement); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 // SearchUsers ищет пользователей по email или идентификатору.
 func (s *Service) SearchUsers(ctx context.Context, query string, cursor uuid.UUID, limit int) ([]User, error) {
 	return s.repo.SearchUsers(ctx, s.db, strings.TrimSpace(query), cursor, limit)

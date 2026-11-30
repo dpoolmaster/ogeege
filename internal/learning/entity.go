@@ -211,6 +211,17 @@ type KimMastery struct {
 	LastPracticedAt *time.Time
 }
 
+// SessionSummary — краткая запись сессии ученика для административного инспектора.
+type SessionSummary struct {
+	ID           uuid.UUID
+	Kind         string
+	Status       SessionStatus
+	StartedAt    time.Time
+	FinishedAt   *time.Time
+	ScorePrimary *float64
+	CreatedAt    time.Time
+}
+
 // TrialHistoryRow — строка выборки завершённых пробников.
 type TrialHistoryRow struct {
 	SessionID    uuid.UUID

@@ -377,6 +377,22 @@ func TestServiceIntegration(t *testing.T) {
 	if len(view.Items) != 2 {
 		t.Fatalf("строк разбивки = %d", len(view.Items))
 	}
+
+	inspection, err := service.InspectSession(ctx, session.ID)
+	if err != nil {
+		t.Fatalf("инспектор сессии: %v", err)
+	}
+	if inspection.Result == nil || len(inspection.Items) != 2 {
+		t.Fatalf("инспектор: элементов %d, результат %v", len(inspection.Items), inspection.Result)
+	}
+
+	summaries, err := service.ListUserSessions(ctx, userID, 10)
+	if err != nil {
+		t.Fatalf("сессии ученика: %v", err)
+	}
+	if len(summaries) == 0 {
+		t.Fatal("сессии ученика пусты")
+	}
 }
 
 func TestSetupGoalFailureIntegration(t *testing.T) {

@@ -109,6 +109,18 @@ func (f *fakeRepo) DeleteStudyGoals(_ context.Context, _ db.Querier, userID uuid
 	return nil
 }
 
+func (f *fakeRepo) CountStudyGoalsByExam(_ context.Context, _ db.Querier, examID uuid.UUID) (int, error) {
+	count := 0
+	for _, goals := range f.goals {
+		for _, goal := range goals {
+			if goal.ExamID == examID {
+				count++
+			}
+		}
+	}
+	return count, nil
+}
+
 func (f *fakeRepo) GetSettings(_ context.Context, _ db.Querier, userID uuid.UUID) (*Settings, error) {
 	settings, ok := f.settings[userID]
 	if !ok {

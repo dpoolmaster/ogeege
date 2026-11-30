@@ -297,11 +297,12 @@ func TestAccountDeletionIntegration(t *testing.T) {
 	notifyService := notify.NewService(notify.NewPgRepository(), tx, noopSender{}, clk, logger)
 	authService := auth.NewService(auth.NewPgRepository(), pool, tx, notifyService, clk, "https://example.ru", logger)
 	profileService := profile.NewService(profile.NewPgRepository(), pool, tx, clk, authService, logger)
+	profileService.SetPIIErasers(notifyService, authService)
 
 	email := "delete-" + uuid.Must(uuid.NewV7()).String() + "@example.ru"
 	var userID uuid.UUID
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM notify.outbox WHERE recipient = $1`, email)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM notify.outbox WHERE user_id = $2 OR recipient = $1`, email, userID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM auth.login_attempts WHERE lower(email) = lower($1)`, email)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM auth.users WHERE email = $1 OR id = $2`, email, userID)
 	})
@@ -328,10 +329,30 @@ func TestAccountDeletionIntegration(t *testing.T) {
 		t.Fatalf("удаление аккаунта: %v", err)
 	}
 
+	var originalRecipients int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notify.outbox WHERE user_id = $1 AND recipient = $2`, userID, email).Scan(&originalRecipients); err != nil {
+		t.Fatalf("посчитать письма: %v", err)
+	}
+	if originalRecipients != 0 {
+		t.Fatalf("email в очереди писем не заменён: %d", originalRecipients)
+	}
+
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth.login_attempts WHERE lower(email) = lower($1)`, email).Scan(&attempts); err != nil {
+		t.Fatalf("посчитать попытки входа: %v", err)
+	}
+	if attempts != 0 {
+		t.Fatalf("email в журнале попыток входа не заменён: %d", attempts)
+	}
+
 	if _, _, err := authService.Authenticate(ctx, sessionToken); err == nil {
 		t.Fatal("сессия не отозвана после удаления")
 	}
 	if _, _, err := authService.Login(ctx, email, "strong-password", "127.0.0.1", "agent"); err == nil {
 		t.Fatal("вход по прежним данным после удаления разрешён")
+	}
+
+	if err := profileService.DeleteAccount(ctx, user.ID); err != nil {
+		t.Fatalf("повторное удаление аккаунта: %v", err)
 	}
 }

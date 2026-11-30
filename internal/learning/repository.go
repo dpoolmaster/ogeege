@@ -37,6 +37,7 @@ type Repository interface {
 	ListIncorrectTaskIDs(ctx context.Context, q db.Querier, userID uuid.UUID) ([]uuid.UUID, error)
 	ListIncorrectTaskIDsForSession(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]uuid.UUID, error)
 	ListCompletedMockSessions(ctx context.Context, q db.Querier, userID uuid.UUID, limit int) ([]TrialHistoryRow, error)
+	ListSessionsByUser(ctx context.Context, q db.Querier, userID uuid.UUID, limit int) ([]SessionSummary, error)
 	ListSessionItems(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]SessionItem, error)
 	GetSessionItem(ctx context.Context, q db.Querier, sessionID, itemID uuid.UUID) (*SessionItem, error)
 	ListAnswers(ctx context.Context, q db.Querier, sessionID uuid.UUID) ([]Answer, error)
@@ -58,6 +59,16 @@ type Repository interface {
 	UpsertSessionResult(ctx context.Context, q db.Querier, result *SessionResult) error
 	GetSessionResult(ctx context.Context, q db.Querier, sessionID uuid.UUID) (*SessionResult, error)
 	HasCompletedDiagnostic(ctx context.Context, q db.Querier, userID, examID uuid.UUID) (bool, error)
+
+	CountTaskSessionItems(ctx context.Context, q db.Querier, taskID uuid.UUID) (int, error)
+	CountVariantSessions(ctx context.Context, q db.Querier, variantID uuid.UUID) (int, error)
+	CountTopicMasteryByTopic(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error)
+	CountTopicPlanItems(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error)
+	CountKimMasteryByKimNumber(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (int, error)
+	CountKimPlanItems(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (int, error)
+	CountExamYearSessions(ctx context.Context, q db.Querier, examYearID uuid.UUID) (int, error)
+	CountExamSessions(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
+	CountExamPlans(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
 }
 
 // PgRepository реализует Repository поверх PostgreSQL.
@@ -235,6 +246,14 @@ WHERE s.user_id = $1
   AND s.status = 'completed'
   AND s.finished_at IS NOT NULL
 ORDER BY s.finished_at DESC, s.id DESC
+LIMIT $2
+`
+
+const listSessionsByUserQuery = `
+SELECT id, kind, status, started_at, finished_at, score_primary::float8, created_at
+FROM learning.sessions
+WHERE user_id = $1
+ORDER BY created_at DESC, id DESC
 LIMIT $2
 `
 
@@ -419,6 +438,60 @@ SELECT EXISTS (
     SELECT 1 FROM learning.sessions
     WHERE user_id = $1 AND exam_id = $2 AND kind = 'diagnostic' AND status = 'completed'
 )
+`
+
+const countTaskSessionItemsQuery = `
+SELECT count(*)::int
+FROM learning.session_items
+WHERE task_id = $1
+`
+
+const countVariantSessionsQuery = `
+SELECT count(*)::int
+FROM learning.sessions
+WHERE variant_id = $1
+`
+
+const countTopicMasteryQuery = `
+SELECT count(*)::int
+FROM learning.topic_mastery
+WHERE topic_id = $1
+`
+
+const countTopicPlanItemsQuery = `
+SELECT count(*)::int
+FROM learning.plan_items
+WHERE topic_id = $1
+`
+
+const countKimMasteryQuery = `
+SELECT count(*)::int
+FROM learning.kim_mastery
+WHERE kim_number_id = $1
+`
+
+const countKimPlanItemsQuery = `
+SELECT count(*)::int
+FROM learning.plan_items
+WHERE kim_number_id = $1
+`
+
+const countExamYearSessionsQuery = `
+SELECT count(*)::int
+FROM learning.sessions
+WHERE exam_year_id = $1
+`
+
+const countExamSessionsQuery = `
+SELECT count(*)::int
+FROM learning.sessions
+WHERE exam_id = $1
+`
+
+const countExamPlansQuery = `
+SELECT count(*)::int
+FROM learning.study_plans
+WHERE exam_id = $1
 `
 
 // CreatePlan сохраняет версию плана.
@@ -703,6 +776,32 @@ func (r *PgRepository) ListCompletedMockSessions(ctx context.Context, q db.Queri
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("прочитать историю пробников: %w", err)
+	}
+
+	return items, nil
+}
+
+// ListSessionsByUser возвращает последние сессии ученика.
+func (r *PgRepository) ListSessionsByUser(ctx context.Context, q db.Querier, userID uuid.UUID, limit int) ([]SessionSummary, error) {
+	rows, err := q.Query(ctx, listSessionsByUserQuery, userID, normalizeBatchLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("выбрать сессии ученика: %w", err)
+	}
+	defer rows.Close()
+
+	var items []SessionSummary
+	for rows.Next() {
+		var item SessionSummary
+		if err := rows.Scan(
+			&item.ID, &item.Kind, &item.Status, &item.StartedAt, &item.FinishedAt,
+			&item.ScorePrimary, &item.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать сессию ученика: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать сессии ученика: %w", err)
 	}
 
 	return items, nil
@@ -1045,6 +1144,60 @@ func (r *PgRepository) HasCompletedDiagnostic(ctx context.Context, q db.Querier,
 	}
 
 	return exists, nil
+}
+
+// CountTaskSessionItems считает элементы сессий с заданием.
+func (r *PgRepository) CountTaskSessionItems(ctx context.Context, q db.Querier, taskID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать использование задания в сессиях", countTaskSessionItemsQuery, taskID)
+}
+
+// CountVariantSessions считает сессии с вариантом.
+func (r *PgRepository) CountVariantSessions(ctx context.Context, q db.Querier, variantID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать использование варианта в сессиях", countVariantSessionsQuery, variantID)
+}
+
+// CountTopicMasteryByTopic считает записи освоения темы.
+func (r *PgRepository) CountTopicMasteryByTopic(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать освоение темы", countTopicMasteryQuery, topicID)
+}
+
+// CountTopicPlanItems считает пункты плана по теме.
+func (r *PgRepository) CountTopicPlanItems(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать пункты плана по теме", countTopicPlanItemsQuery, topicID)
+}
+
+// CountKimMasteryByKimNumber считает записи освоения номера КИМ.
+func (r *PgRepository) CountKimMasteryByKimNumber(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать освоение номера КИМ", countKimMasteryQuery, kimNumberID)
+}
+
+// CountKimPlanItems считает пункты плана по номеру КИМ.
+func (r *PgRepository) CountKimPlanItems(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать пункты плана по номеру КИМ", countKimPlanItemsQuery, kimNumberID)
+}
+
+// CountExamYearSessions считает сессии учебного года.
+func (r *PgRepository) CountExamYearSessions(ctx context.Context, q db.Querier, examYearID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать сессии учебного года", countExamYearSessionsQuery, examYearID)
+}
+
+// CountExamSessions считает сессии трека.
+func (r *PgRepository) CountExamSessions(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать сессии трека", countExamSessionsQuery, examID)
+}
+
+// CountExamPlans считает учебные планы трека.
+func (r *PgRepository) CountExamPlans(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error) {
+	return countInt(ctx, q, "посчитать учебные планы трека", countExamPlansQuery, examID)
+}
+
+func countInt(ctx context.Context, q db.Querier, action, query string, id uuid.UUID) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, query, id).Scan(&count); err != nil {
+		return 0, fmt.Errorf("%s: %w", action, err)
+	}
+
+	return count, nil
 }
 
 func scanAnswer(row rowScanner) (*Answer, error) {

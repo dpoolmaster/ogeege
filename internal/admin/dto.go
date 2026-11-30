@@ -10,6 +10,7 @@ import (
 	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/learning"
 	"oge-ege/internal/review"
 )
 
@@ -1204,4 +1205,131 @@ func toKesTopicGenerationApplyResponse(result *content.KesTopicGenerationResult)
 	return kesTopicGenerationApplyResponse{
 		Created: result.Created, Bound: result.Bound, Skipped: result.Skipped,
 	}
+}
+
+type sessionInspectionResponse struct {
+	Session sessionResponse        `json:"session"`
+	Items   []sessionItemResponse  `json:"items"`
+	Result  *sessionResultResponse `json:"result,omitempty"`
+}
+
+type sessionResponse struct {
+	ID           uuid.UUID  `json:"id"`
+	UserID       uuid.UUID  `json:"user_id"`
+	ExamID       uuid.UUID  `json:"exam_id"`
+	ExamYearID   *uuid.UUID `json:"exam_year_id,omitempty"`
+	Kind         string     `json:"kind"`
+	VariantID    *uuid.UUID `json:"variant_id,omitempty"`
+	Status       string     `json:"status"`
+	StartedAt    time.Time  `json:"started_at"`
+	DeadlineAt   *time.Time `json:"deadline_at,omitempty"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	ScorePrimary *float64   `json:"score_primary,omitempty"`
+	PlanItemID   *uuid.UUID `json:"plan_item_id,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+type sessionItemResponse struct {
+	ID        uuid.UUID             `json:"id"`
+	SessionID uuid.UUID             `json:"session_id"`
+	Position  int                   `json:"position"`
+	TaskID    uuid.UUID             `json:"task_id"`
+	MaxPoints float64               `json:"max_points"`
+	Status    string                `json:"status"`
+	Snapshot  learning.TaskSnapshot `json:"snapshot"`
+	Answer    *answerResponse       `json:"answer,omitempty"`
+}
+
+type answerResponse struct {
+	ID               uuid.UUID                 `json:"id"`
+	SessionItemID    uuid.UUID                 `json:"session_item_id"`
+	RawAnswer        string                    `json:"raw_answer"`
+	NormalizedAnswer string                    `json:"normalized_answer"`
+	Status           string                    `json:"status"`
+	IsCorrect        *bool                     `json:"is_correct,omitempty"`
+	AwardedPoints    float64                   `json:"awarded_points"`
+	CheckKind        string                    `json:"check_kind"`
+	CheckedAt        *time.Time                `json:"checked_at,omitempty"`
+	Criteria         []learning.CriterionAward `json:"criteria"`
+	ReviewComment    string                    `json:"review_comment"`
+	Recommendations  string                    `json:"recommendations"`
+	ReviewedAt       *time.Time                `json:"reviewed_at,omitempty"`
+	CreatedAt        time.Time                 `json:"created_at"`
+}
+
+type sessionResultResponse struct {
+	SessionID     uuid.UUID       `json:"session_id"`
+	PrimaryScore  float64         `json:"primary_score"`
+	MaxScore      float64         `json:"max_score"`
+	TestScore     *int            `json:"test_score,omitempty"`
+	Grade         *int            `json:"grade,omitempty"`
+	Status        string          `json:"status"`
+	ScaleSnapshot json.RawMessage `json:"scale_snapshot,omitempty"`
+	Breakdown     json.RawMessage `json:"breakdown,omitempty"`
+}
+
+type sessionSummaryResponse struct {
+	ID           uuid.UUID  `json:"id"`
+	Kind         string     `json:"kind"`
+	Status       string     `json:"status"`
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	ScorePrimary *float64   `json:"score_primary,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+func toSessionInspectionResponse(inspection *learning.SessionInspection) sessionInspectionResponse {
+	response := sessionInspectionResponse{
+		Session: sessionResponse{
+			ID: inspection.Session.ID, UserID: inspection.Session.UserID,
+			ExamID: inspection.Session.ExamID, ExamYearID: inspection.Session.ExamYearID,
+			Kind: inspection.Session.Kind, VariantID: inspection.Session.VariantID,
+			Status: string(inspection.Session.Status), StartedAt: inspection.Session.StartedAt,
+			DeadlineAt: inspection.Session.DeadlineAt, FinishedAt: inspection.Session.FinishedAt,
+			ScorePrimary: inspection.Session.ScorePrimary, PlanItemID: inspection.Session.PlanItemID,
+			CreatedAt: inspection.Session.CreatedAt,
+		},
+		Items: make([]sessionItemResponse, 0, len(inspection.Items)),
+	}
+	for _, item := range inspection.Items {
+		entry := sessionItemResponse{
+			ID: item.Item.ID, SessionID: item.Item.SessionID, Position: item.Item.Position,
+			TaskID: item.Item.TaskID, MaxPoints: item.Item.MaxPoints, Status: string(item.Item.Status),
+			Snapshot: item.Snapshot,
+		}
+		if item.Answer != nil {
+			answer := item.Answer
+			entry.Answer = &answerResponse{
+				ID: answer.ID, SessionItemID: answer.SessionItemID, RawAnswer: answer.RawAnswer,
+				NormalizedAnswer: answer.NormalizedAnswer, Status: string(answer.Status),
+				IsCorrect: answer.IsCorrect, AwardedPoints: answer.AwardedPoints,
+				CheckKind: answer.CheckKind, CheckedAt: answer.CheckedAt, Criteria: answer.Criteria,
+				ReviewComment: answer.ReviewComment, Recommendations: answer.Recommendations,
+				ReviewedAt: answer.ReviewedAt, CreatedAt: answer.CreatedAt,
+			}
+		}
+		response.Items = append(response.Items, entry)
+	}
+	if inspection.Result != nil {
+		response.Result = &sessionResultResponse{
+			SessionID: inspection.Result.SessionID, PrimaryScore: inspection.Result.PrimaryScore,
+			MaxScore: inspection.Result.MaxScore, TestScore: inspection.Result.TestScore,
+			Grade: inspection.Result.Grade, Status: string(inspection.Result.Status),
+			ScaleSnapshot: inspection.Result.ScaleSnapshot, Breakdown: inspection.Result.Breakdown,
+		}
+	}
+
+	return response
+}
+
+func toSessionSummaryResponses(items []learning.SessionSummary) []sessionSummaryResponse {
+	response := make([]sessionSummaryResponse, 0, len(items))
+	for _, item := range items {
+		response = append(response, sessionSummaryResponse{
+			ID: item.ID, Kind: item.Kind, Status: string(item.Status), StartedAt: item.StartedAt,
+			FinishedAt: item.FinishedAt, ScorePrimary: item.ScorePrimary, CreatedAt: item.CreatedAt,
+		})
+	}
+
+	return response
 }

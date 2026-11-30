@@ -12,10 +12,11 @@ import (
 
 type taskStatusRepo struct {
 	Repository
-	task    *Task
-	status  Status
-	public  bool
-	updated bool
+	task     *Task
+	status   Status
+	public   bool
+	updated  bool
+	blockers []RelatedObject
 }
 
 func (r *taskStatusRepo) GetTask(_ context.Context, _ db.Querier, id uuid.UUID) (*Task, error) {
@@ -30,6 +31,10 @@ func (r *taskStatusRepo) SetTaskStatus(_ context.Context, _ db.Querier, _ uuid.U
 	r.public = isPublic
 	r.updated = true
 	return nil
+}
+
+func (r *taskStatusRepo) ListDeleteBlockers(_ context.Context, _ db.Querier, _ DeleteTarget, _ uuid.UUID) ([]RelatedObject, error) {
+	return r.blockers, nil
 }
 
 func TestDraftTask(t *testing.T) {

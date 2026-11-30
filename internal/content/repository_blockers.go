@@ -64,6 +64,11 @@ SELECT 'variants', 'task_id', task_id, count(*)::int
 FROM content.variant_tasks
 WHERE task_id = $1
 GROUP BY task_id
+UNION ALL
+SELECT 'import_items', 'task_id', $1::uuid, count(*)::int
+FROM content.import_items
+WHERE task_id = $1
+HAVING count(*) > 0
 `
 
 // ListDeleteBlockers возвращает связанные данные, которые мешают удалению объекта.

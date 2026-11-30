@@ -51,6 +51,11 @@ type AccountAnonymizer interface {
 	AnonymizeAccount(ctx context.Context, userID uuid.UUID) error
 }
 
+// PIIEraser очищает прямые идентификаторы пользователя в своём модуле.
+type PIIEraser interface {
+	ErasePII(ctx context.Context, userID uuid.UUID) error
+}
+
 // ExamProvider проверяет доступность учебного трека.
 type ExamProvider interface {
 	IsExamAvailable(ctx context.Context, examID uuid.UUID) (bool, error)
@@ -82,6 +87,7 @@ type Service struct {
 	clock        clock.Clock
 	anonymizer   AccountAnonymizer
 	examProvider ExamProvider
+	piiErasers   []PIIEraser
 	logger       *slog.Logger
 }
 
@@ -100,6 +106,11 @@ func NewService(repo Repository, database db.Querier, tx TxManager, clk clock.Cl
 	}
 
 	return service
+}
+
+// SetPIIErasers подключает очистку прямых идентификаторов в других модулях.
+func (s *Service) SetPIIErasers(erasers ...PIIEraser) {
+	s.piiErasers = erasers
 }
 
 // GetProfile возвращает профиль пользователя.
@@ -367,6 +378,13 @@ func (s *Service) DeleteAccount(ctx context.Context, userID uuid.UUID) error {
 	if s.anonymizer == nil {
 		return errors.New("обезличивание учётной записи не настроено")
 	}
+
+	for _, eraser := range s.piiErasers {
+		if err := eraser.ErasePII(ctx, userID); err != nil {
+			return fmt.Errorf("очистить прямые идентификаторы: %w", err)
+		}
+	}
+
 	if err := s.anonymizer.AnonymizeAccount(ctx, userID); err != nil {
 		return fmt.Errorf("обезличить учётную запись: %w", err)
 	}

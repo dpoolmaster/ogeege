@@ -1,7 +1,10 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { api } from '../api'
 import MarkdownView from '../components/MarkdownView.vue'
+
+const router = useRouter()
 
 const items = ref([])
 const loading = ref(true)
@@ -12,6 +15,7 @@ const decision = reactive({ comment: '', awarded_points: 0 })
 const criteriaScores = ref([])
 const showReference = ref(false)
 const saving = ref(false)
+const openingSession = ref(false)
 const dialog = ref(null)
 
 const kindLabels = {
@@ -117,6 +121,23 @@ function select(item) {
 
 function closeDialog() {
   dialog.value?.close()
+}
+
+async function openSession() {
+  if (!selected.value) {
+    return
+  }
+  error.value = ''
+  openingSession.value = true
+  try {
+    const data = await api('/admin/reviews/' + selected.value.id + '/session')
+    closeDialog()
+    router.push('/sessions/' + data.session.id)
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    openingSession.value = false
+  }
 }
 
 function onDialogClose() {
@@ -325,6 +346,9 @@ onMounted(load)
       <footer class="review-dialog__footer">
         <span>Итог: <strong>{{ finalPoints }}</strong> из {{ maxPoints }}</span>
         <div class="admin-actions">
+          <button type="button" class="secondary" :disabled="openingSession" @click="openSession">
+            {{ openingSession ? 'Открытие...' : 'Открыть сессию' }}
+          </button>
           <button type="button" class="secondary" @click="closeDialog">Отмена</button>
           <button :disabled="saving || total > maxPoints || Number(decision.awarded_points) > maxPoints" @click="decide">
             {{ saving ? 'Сохранение...' : 'Сохранить решение' }}

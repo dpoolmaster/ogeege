@@ -46,7 +46,7 @@ func TestDeleteBlockersIntegration(t *testing.T) {
 	}
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 	topic := createTopic(t, ctx, service, exam.ID, nil, "blocker", "Тема")
-	createTask(t, ctx, service, year.ID, kim.ID, topic.ID, "Задание $1+1$")
+	task := createTask(t, ctx, service, year.ID, kim.ID, topic.ID, "Задание $1+1$")
 
 	assertBlocked := func(name string, err error) {
 		t.Helper()
@@ -69,4 +69,28 @@ func TestDeleteBlockersIntegration(t *testing.T) {
 	assertBlocked("учебный год", service.DeleteExamYear(ctx, year.ID))
 	assertBlocked("номер КИМ", service.DeleteKimNumber(ctx, kim.ID))
 	assertBlocked("тема", service.DeleteTopic(ctx, topic.ID))
+
+	jobID := uuid.Must(uuid.NewV7())
+	if _, err := tx.Exec(ctx, `INSERT INTO content.import_jobs (id, kind, exam_year_id, status) VALUES ($1, 'fipi_scan', $2, 'completed')`, jobID, year.ID); err != nil {
+		t.Fatalf("создать работу импорта: %v", err)
+	}
+	itemID := uuid.Must(uuid.NewV7())
+	if _, err := tx.Exec(ctx, `INSERT INTO content.import_items (id, job_id, exam_year_id, source, external_id, status, task_id) VALUES ($1, $2, $3, 'fipi', $4, 'imported', $5)`, itemID, jobID, year.ID, itemID.String(), task.ID); err != nil {
+		t.Fatalf("создать элемент импорта: %v", err)
+	}
+
+	err = service.DeleteTask(ctx, task.ID)
+	var conflict *DeleteConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("элемент импорта не заблокировал удаление задания: %v", err)
+	}
+	found := false
+	for _, item := range conflict.Related {
+		if item.Kind == RelatedImportItems && item.Count > 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("связанные данные = %+v", conflict.Related)
+	}
 }

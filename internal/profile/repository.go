@@ -25,6 +25,7 @@ type Repository interface {
 	CreateStudyGoal(ctx context.Context, q db.Querier, goal *StudyGoal) error
 	GetCurrentGoal(ctx context.Context, q db.Querier, userID uuid.UUID) (*StudyGoal, error)
 	DeleteStudyGoals(ctx context.Context, q db.Querier, userID uuid.UUID) error
+	CountStudyGoalsByExam(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
 
 	GetSettings(ctx context.Context, q db.Querier, userID uuid.UUID) (*Settings, error)
 	UpsertSettings(ctx context.Context, q db.Querier, settings *Settings) error
@@ -95,6 +96,12 @@ LIMIT 1
 `
 
 const deleteStudyGoalsQuery = `DELETE FROM profile.study_goals WHERE user_id = $1`
+
+const countStudyGoalsByExamQuery = `
+SELECT count(*)::int
+FROM profile.study_goals
+WHERE exam_id = $1
+`
 
 const getSettingsQuery = `
 SELECT id, user_id, email_notifications, weekly_report, created_at, updated_at
@@ -271,6 +278,16 @@ func (r *PgRepository) DeleteStudyGoals(ctx context.Context, q db.Querier, userI
 	}
 
 	return nil
+}
+
+// CountStudyGoalsByExam считает учебные цели по треку.
+func (r *PgRepository) CountStudyGoalsByExam(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countStudyGoalsByExamQuery, examID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать учебные цели трека: %w", err)
+	}
+
+	return count, nil
 }
 
 // GetSettings возвращает настройки пользователя.

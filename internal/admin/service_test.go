@@ -319,3 +319,30 @@ func TestAuditFailureDoesNotRollback(t *testing.T) {
 		t.Fatalf("некорректное состояние: exam=%v entries=%d", exam, len(repo.entries))
 	}
 }
+
+type fakeAccountDeleter struct {
+	calls []uuid.UUID
+}
+
+func (f *fakeAccountDeleter) DeleteAccount(_ context.Context, userID uuid.UUID) error {
+	f.calls = append(f.calls, userID)
+	return nil
+}
+
+func TestSetUserStatusAnonymizedRunsDeletion(t *testing.T) {
+	userID := uuid.Must(uuid.NewV7())
+	users := newFakeUsers()
+	users.users[userID] = &auth.User{ID: userID, Email: "user@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+
+	deleter := &fakeAccountDeleter{}
+	service := newAdminService(&fakeContent{}, users, &fakeAuditRepo{})
+	service.SetAccountDeleter(deleter)
+
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleAdmin}
+	if _, err := service.SetUserStatus(context.Background(), actor, userID, auth.StatusAnonymized); err != nil {
+		t.Fatalf("смена статуса: %v", err)
+	}
+	if len(deleter.calls) != 1 || deleter.calls[0] != userID {
+		t.Fatalf("сценарий удаления не вызван: %v", deleter.calls)
+	}
+}

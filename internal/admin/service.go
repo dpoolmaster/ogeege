@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -126,6 +127,11 @@ type UserAdmin interface {
 	SetUserStatus(ctx context.Context, id uuid.UUID, status auth.Status) (*auth.User, error)
 }
 
+// AccountDeleter выполняет полный сценарий обезличивания учётной записи.
+type AccountDeleter interface {
+	DeleteAccount(ctx context.Context, userID uuid.UUID) error
+}
+
 // PromptAdmin описывает управление шаблонами промптов.
 type PromptAdmin interface {
 	ListTemplates(ctx context.Context, filter ai.TemplateFilter) ([]ai.Template, error)
@@ -151,13 +157,22 @@ type LearningAdmin interface {
 	ApplyDecision(ctx context.Context, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error
 }
 
+// SessionInspector описывает read-only просмотр учебных сессий для поддержки.
+type SessionInspector interface {
+	InspectSession(ctx context.Context, sessionID uuid.UUID) (*learning.SessionInspection, error)
+	InspectSessionByAnswer(ctx context.Context, answerID uuid.UUID) (*learning.SessionInspection, error)
+	ListUserSessions(ctx context.Context, userID uuid.UUID, limit int) ([]learning.SessionSummary, error)
+}
+
 // Service содержит сценарии администрирования и аудита.
 type Service struct {
 	content  ContentAdmin
 	users    UserAdmin
+	accounts AccountDeleter
 	prompts  PromptAdmin
 	reviews  ReviewAdmin
 	learning LearningAdmin
+	sessions SessionInspector
 	repo     Repository
 	database db.Querier
 	tx       TxManager
@@ -185,6 +200,16 @@ func (s *Service) ConfigureIntegrations(prompts PromptAdmin, reviews ReviewAdmin
 	s.learning = learning
 }
 
+// SetSessionInspector подключает read-only просмотр учебных сессий.
+func (s *Service) SetSessionInspector(inspector SessionInspector) {
+	s.sessions = inspector
+}
+
+// SetAccountDeleter подключает сценарий полного обезличивания учётной записи.
+func (s *Service) SetAccountDeleter(deleter AccountDeleter) {
+	s.accounts = deleter
+}
+
 // ListAudit возвращает журнал аудита.
 func (s *Service) ListAudit(ctx context.Context, actor Actor, filter AuditFilter) ([]AuditEntry, error) {
 	if err := requireAdmin(actor); err != nil {
@@ -192,6 +217,88 @@ func (s *Service) ListAudit(ctx context.Context, actor Actor, filter AuditFilter
 	}
 
 	return s.repo.ListAudit(ctx, s.database, filter)
+}
+
+// InspectSession возвращает сессию ученика для административного инспектора.
+func (s *Service) InspectSession(ctx context.Context, actor Actor, sessionID uuid.UUID) (*learning.SessionInspection, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.sessions == nil {
+		return nil, errors.New("инспектор сессий недоступен")
+	}
+
+	inspection, err := s.sessions.InspectSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordViewAudit(ctx, actor, sessionID); err != nil {
+		return nil, err
+	}
+
+	return inspection, nil
+}
+
+// InspectReviewSession возвращает сессию, к которой относится работа review.
+func (s *Service) InspectReviewSession(ctx context.Context, actor Actor, reviewID uuid.UUID) (*learning.SessionInspection, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.sessions == nil {
+		return nil, errors.New("инспектор сессий недоступен")
+	}
+	item, err := s.reviews.Get(ctx, reviewID)
+	if err != nil {
+		return nil, err
+	}
+
+	inspection, err := s.sessions.InspectSessionByAnswer(ctx, item.RefID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordViewAudit(ctx, actor, inspection.Session.ID); err != nil {
+		return nil, err
+	}
+
+	return inspection, nil
+}
+
+// ListUserSessions возвращает последние сессии ученика для администратора.
+func (s *Service) ListUserSessions(ctx context.Context, actor Actor, userID uuid.UUID, limit int) ([]learning.SessionSummary, error) {
+	if err := requireAdmin(actor); err != nil {
+		return nil, err
+	}
+	if s.sessions == nil {
+		return nil, errors.New("инспектор сессий недоступен")
+	}
+
+	return s.sessions.ListUserSessions(ctx, userID, limit)
+}
+
+func (s *Service) recordViewAudit(ctx context.Context, actor Actor, sessionID uuid.UUID) error {
+	id, err := ids.New()
+	if err != nil {
+		return fmt.Errorf("создать запись аудита: %w", err)
+	}
+
+	entry := &AuditEntry{
+		ID:        id,
+		ActorID:   actor.ID,
+		ActorRole: string(actor.Role),
+		Action:    "view_session",
+		Entity:    "session",
+		EntityID:  &sessionID,
+		IP:        actor.IP,
+		CreatedAt: s.clock.Now(),
+	}
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		return s.repo.InsertAudit(ctx, q, entry)
+	}); err != nil {
+		s.logger.Error("не удалось записать аудит просмотра сессии", "error", err, "session_id", sessionID)
+		return fmt.Errorf("записать аудит просмотра: %w", err)
+	}
+
+	return nil
 }
 
 // SearchUsers ищет пользователей.
@@ -244,6 +351,24 @@ func (s *Service) SetUserStatus(ctx context.Context, actor Actor, id uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
+
+	if status == auth.StatusAnonymized {
+		if s.accounts == nil {
+			return nil, errors.New("обезличивание учётной записи не настроено")
+		}
+		if err := s.accounts.DeleteAccount(ctx, id); err != nil {
+			return nil, err
+		}
+		updated, err := s.users.GetUser(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		summary := NewUserSummary(updated)
+		s.recordAudit(ctx, actor, "update_status", "user", &id, NewUserSummary(before), summary)
+
+		return &summary, nil
+	}
+
 	updated, err := s.users.SetUserStatus(ctx, id, status)
 	if err != nil {
 		return nil, err

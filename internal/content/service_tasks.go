@@ -307,6 +307,18 @@ func (s *Service) DraftTask(ctx context.Context, id uuid.UUID) (*Task, error) {
 		return task, nil
 	}
 
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetTask, id)
+	if err != nil {
+		return nil, err
+	}
+	blockers = withoutKind(blockers, RelatedVariants)
+	if len(blockers) > 0 {
+		return nil, &DeleteConflictError{
+			Message: "Нельзя вернуть задание в черновик: оно используется",
+			Related: blockers,
+		}
+	}
+
 	now := s.clock.Now()
 	if err := s.repo.SetTaskStatus(ctx, s.db, id, StatusDraft, false, now); err != nil {
 		return nil, err
@@ -328,18 +340,30 @@ func (s *Service) DeleteTask(ctx context.Context, id uuid.UUID) error {
 		return &DeleteConflictError{Message: taskDeleteConflictMessage(task.Status)}
 	}
 
-	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetTask, id)
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetTask, id)
 	if err != nil {
 		return err
 	}
 	if len(blockers) > 0 {
 		return &DeleteConflictError{
-			Message: "Нельзя удалить задание: оно входит в варианты. Сначала уберите задание из вариантов.",
+			Message: "Нельзя удалить задание: есть связанные данные",
 			Related: blockers,
 		}
 	}
 
 	return s.repo.DeleteTask(ctx, s.db, id)
+}
+
+func withoutKind(items []RelatedObject, kind string) []RelatedObject {
+	result := make([]RelatedObject, 0, len(items))
+	for _, item := range items {
+		if item.Kind == kind {
+			continue
+		}
+		result = append(result, item)
+	}
+
+	return result
 }
 
 func taskDeleteConflictMessage(status Status) string {

@@ -22,6 +22,7 @@ type Repository interface {
 	Reschedule(ctx context.Context, q db.Querier, id uuid.UUID, attempts int, scheduledAt time.Time, lastError string) error
 	MarkFailed(ctx context.Context, q db.Querier, id uuid.UUID, attempts int, lastError string) error
 	GetOutbox(ctx context.Context, q db.Querier, id uuid.UUID) (*OutboxItem, error)
+	EraseRecipient(ctx context.Context, q db.Querier, userID uuid.UUID, recipient string) error
 }
 
 const insertOutboxQuery = `
@@ -114,6 +115,12 @@ SELECT
     updated_at
 FROM notify.outbox
 WHERE id = $1
+`
+
+const eraseRecipientQuery = `
+UPDATE notify.outbox
+SET recipient = $2, payload_json = '{}'::jsonb, dedup_key = NULL, updated_at = now()
+WHERE user_id = $1
 `
 
 // PgRepository работает с PostgreSQL.
@@ -243,6 +250,15 @@ func (r *PgRepository) GetOutbox(ctx context.Context, q db.Querier, id uuid.UUID
 	}
 
 	return &item, nil
+}
+
+// EraseRecipient заменяет прямые идентификаторы писем пользователя.
+func (r *PgRepository) EraseRecipient(ctx context.Context, q db.Querier, userID uuid.UUID, recipient string) error {
+	if _, err := q.Exec(ctx, eraseRecipientQuery, userID, recipient); err != nil {
+		return fmt.Errorf("обезличить письма пользователя: %w", err)
+	}
+
+	return nil
 }
 
 type outboxScanner interface {

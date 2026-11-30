@@ -40,6 +40,7 @@ type Repository interface {
 	InsertLoginAttempt(ctx context.Context, q db.Querier, attempt *LoginAttempt) error
 	CountFailedLoginAttempts(ctx context.Context, q db.Querier, email, ip string, since time.Time) (int, error)
 	ClearFailedLoginAttempts(ctx context.Context, q db.Querier, email, ip string) error
+	EraseLoginAttempts(ctx context.Context, q db.Querier, email, replacement string) error
 
 	CreateSession(ctx context.Context, q db.Querier, session *Session) error
 	GetSessionByTokenHash(ctx context.Context, q db.Querier, tokenHash []byte) (*Session, error)
@@ -204,6 +205,12 @@ DELETE FROM auth.login_attempts
 WHERE lower(email) = lower($1)
   AND ip IS NOT DISTINCT FROM NULLIF($2, '')::inet
   AND success = false
+`
+
+const eraseLoginAttemptsQuery = `
+UPDATE auth.login_attempts
+SET email = $2
+WHERE lower(email) = lower($1)
 `
 
 const createSessionQuery = `
@@ -484,6 +491,15 @@ func (r *PgRepository) CountFailedLoginAttempts(ctx context.Context, q db.Querie
 func (r *PgRepository) ClearFailedLoginAttempts(ctx context.Context, q db.Querier, email, ip string) error {
 	if _, err := q.Exec(ctx, clearFailedLoginAttemptsQuery, email, ip); err != nil {
 		return fmt.Errorf("сбросить неудачные попытки входа: %w", err)
+	}
+
+	return nil
+}
+
+// EraseLoginAttempts заменяет email в журнале попыток входа.
+func (r *PgRepository) EraseLoginAttempts(ctx context.Context, q db.Querier, email, replacement string) error {
+	if _, err := q.Exec(ctx, eraseLoginAttemptsQuery, email, replacement); err != nil {
+		return fmt.Errorf("обезличить журнал попыток входа: %w", err)
 	}
 
 	return nil

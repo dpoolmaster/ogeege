@@ -52,6 +52,8 @@ type Service struct {
 	logger    *slog.Logger
 	budget    AIBudget
 	kesLoader KesTreeLoader
+	usage     UsageChecker
+	goalUsage GoalUsageChecker
 }
 
 // NewService создаёт сервис content.
@@ -190,7 +192,7 @@ func (s *Service) DeleteExam(ctx context.Context, id uuid.UUID) error {
 		return &DeleteConflictError{Message: "Нельзя удалить опубликованный трек"}
 	}
 
-	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetExam, id)
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetExam, id)
 	if err != nil {
 		return err
 	}
@@ -318,7 +320,7 @@ func (s *Service) DeleteExamYear(ctx context.Context, id uuid.UUID) error {
 		return &DeleteConflictError{Message: "Нельзя удалить опубликованный учебный год"}
 	}
 
-	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetExamYear, id)
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetExamYear, id)
 	if err != nil {
 		return err
 	}
@@ -421,12 +423,12 @@ func (s *Service) ListKimNumbers(ctx context.Context, filter KimNumberFilter) ([
 
 // DeleteKimNumber удаляет номер КИМ.
 func (s *Service) DeleteKimNumber(ctx context.Context, id uuid.UUID) error {
-	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetKimNumber, id)
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetKimNumber, id)
 	if err != nil {
 		return err
 	}
 	if len(blockers) > 0 {
-		return &DeleteConflictError{Message: "Нельзя удалить номер КИМ: есть связанные задания", Related: blockers}
+		return &DeleteConflictError{Message: "Нельзя удалить номер КИМ: есть связанные данные", Related: blockers}
 	}
 
 	return s.repo.DeleteKimNumber(ctx, s.db, id)
@@ -535,7 +537,7 @@ func (s *Service) DeleteTopic(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
-	blockers, err := s.repo.ListDeleteBlockers(ctx, s.db, DeleteTargetTopic, id)
+	blockers, err := s.deleteBlockers(ctx, DeleteTargetTopic, id)
 	if err != nil {
 		return err
 	}

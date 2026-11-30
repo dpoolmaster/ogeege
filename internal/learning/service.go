@@ -258,7 +258,7 @@ func (s *Service) SetupGoal(ctx context.Context, userID uuid.UUID, in GoalInput)
 		return nil, err
 	}
 
-	weeks, items, err := s.materializePlan(*plan, oldWeeks, oldItems, blueprints)
+	weeks, items, err := s.materializePlan(*plan, oldWeeks, oldItems, blueprints, structure)
 	if err != nil {
 		return nil, err
 	}
@@ -538,31 +538,23 @@ func (s *Service) SessionView(ctx context.Context, userID, sessionID uuid.UUID) 
 	if err != nil {
 		return SessionView{}, err
 	}
-	byItem := make(map[uuid.UUID]Answer, len(answers))
-	for _, answer := range answers {
-		byItem[answer.SessionItemID] = answer
+	itemViews, err := buildSessionItemViews(items, answers)
+	if err != nil {
+		return SessionView{}, err
 	}
 
-	view := SessionView{Session: *session, Items: make([]SessionItemView, 0, len(items))}
+	view := SessionView{Session: *session, Items: itemViews}
 	current := 0
 	foundCurrent := false
-	for index, item := range items {
-		var snapshot TaskSnapshot
-		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
-			return SessionView{}, fmt.Errorf("разобрать снимок задания: %w", err)
-		}
-		entry := SessionItemView{Item: item, Snapshot: snapshot}
-		if answer, ok := byItem[item.ID]; ok {
-			copied := answer
-			entry.Answer = &copied
-		} else if !foundCurrent {
+	for index, entry := range itemViews {
+		if entry.Answer == nil {
 			current = index
 			foundCurrent = true
+			break
 		}
-		view.Items = append(view.Items, entry)
 	}
-	if !foundCurrent && len(items) > 0 {
-		current = len(items) - 1
+	if !foundCurrent && len(itemViews) > 0 {
+		current = len(itemViews) - 1
 	}
 	view.CurrentIndex = current
 	view.Completed = session.Status == SessionCompleted
@@ -582,6 +574,79 @@ func (s *Service) SessionView(ctx context.Context, userID, sessionID uuid.UUID) 
 	}
 
 	return view, nil
+}
+
+func buildSessionItemViews(items []SessionItem, answers []Answer) ([]SessionItemView, error) {
+	byItem := make(map[uuid.UUID]Answer, len(answers))
+	for _, answer := range answers {
+		byItem[answer.SessionItemID] = answer
+	}
+
+	views := make([]SessionItemView, 0, len(items))
+	for _, item := range items {
+		var snapshot TaskSnapshot
+		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
+			return nil, fmt.Errorf("разобрать снимок задания: %w", err)
+		}
+		entry := SessionItemView{Item: item, Snapshot: snapshot}
+		if answer, ok := byItem[item.ID]; ok {
+			copied := answer
+			entry.Answer = &copied
+		}
+		views = append(views, entry)
+	}
+
+	return views, nil
+}
+
+// InspectSession собирает сессию для административного инспектора без побочных эффектов.
+func (s *Service) InspectSession(ctx context.Context, sessionID uuid.UUID) (*SessionInspection, error) {
+	session, err := s.repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.repo.ListSessionItems(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	answers, err := s.repo.ListAnswers(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	itemViews, err := buildSessionItemViews(items, answers)
+	if err != nil {
+		return nil, err
+	}
+
+	inspection := &SessionInspection{Session: *session, Items: itemViews}
+	if session.Status == SessionCompleted {
+		result, err := s.repo.GetSessionResult(ctx, s.db, sessionID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		inspection.Result = result
+	}
+
+	return inspection, nil
+}
+
+// InspectSessionByAnswer находит сессию по ответу ученика.
+func (s *Service) InspectSessionByAnswer(ctx context.Context, answerID uuid.UUID) (*SessionInspection, error) {
+	answer, err := s.repo.GetAnswer(ctx, s.db, answerID)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.repo.GetSessionItemByID(ctx, s.db, answer.SessionItemID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.InspectSession(ctx, item.SessionID)
+}
+
+// ListUserSessions возвращает последние сессии ученика.
+func (s *Service) ListUserSessions(ctx context.Context, userID uuid.UUID, limit int) ([]SessionSummary, error) {
+	return s.repo.ListSessionsByUser(ctx, s.db, userID, limit)
 }
 
 // SessionKind возвращает вид сессии владельца.
@@ -754,7 +819,7 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 				return nil, err
 			}
 			blueprints := BuildWeekBlueprints(now, newPlan.ExamDate, newPlan.WeeklyMinutes, priorities, diagnosticDone)
-			weeks, planItems, err = s.materializePlan(*newPlan, oldWeeks, oldItems, blueprints)
+			weeks, planItems, err = s.materializePlan(*newPlan, oldWeeks, oldItems, blueprints, structure)
 			if err != nil {
 				return nil, err
 			}
@@ -1028,6 +1093,9 @@ func (s *Service) PlanView(ctx context.Context, userID uuid.UUID) (PlanView, err
 	for _, week := range weeks {
 		weekView := WeekView{Week: week, Items: make([]PlanItemView, 0, len(itemsByWeek[week.ID]))}
 		for _, item := range itemsByWeek[week.ID] {
+			if !planItemContentExists(item, topicTitles, kimNumbers) {
+				continue
+			}
 			entry := PlanItemView{Item: item, Done: item.Status == ItemDone}
 			if item.TopicID != nil {
 				entry.TopicTitle = topicTitles[*item.TopicID]
@@ -1111,7 +1179,7 @@ func (s *Service) replan(ctx context.Context, userID uuid.UUID, plan *Plan, forc
 	if err != nil {
 		return nil, err
 	}
-	weeks, items, err := s.materializePlan(*newPlan, oldWeeks, oldItems, blueprints)
+	weeks, items, err := s.materializePlan(*newPlan, oldWeeks, oldItems, blueprints, structure)
 	if err != nil {
 		return nil, err
 	}
@@ -1307,7 +1375,51 @@ func (s *Service) loadPlanTree(ctx context.Context, planID uuid.UUID) ([]Week, [
 	return weeks, items, nil
 }
 
-func (s *Service) materializePlan(plan Plan, oldWeeks []Week, oldItems []PlanItem, blueprints []WeekBlueprint) ([]Week, []PlanItem, error) {
+func planItemContentExists(item PlanItem, topicTitles map[uuid.UUID]string, kimNumbers map[uuid.UUID]int) bool {
+	if item.TopicID != nil {
+		if _, ok := topicTitles[*item.TopicID]; !ok {
+			return false
+		}
+	}
+	if item.KimNumberID != nil {
+		if _, ok := kimNumbers[*item.KimNumberID]; !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
+func filterExistingPlanItems(items []PlanItem, structure *examStructure) []PlanItem {
+	topics := make(map[uuid.UUID]struct{}, len(structure.Topics))
+	for _, topic := range structure.Topics {
+		topics[topic.ID] = struct{}{}
+	}
+	kims := make(map[uuid.UUID]struct{}, len(structure.Kims))
+	for _, kim := range structure.Kims {
+		kims[kim.ID] = struct{}{}
+	}
+
+	result := make([]PlanItem, 0, len(items))
+	for _, item := range items {
+		if item.TopicID != nil {
+			if _, ok := topics[*item.TopicID]; !ok {
+				continue
+			}
+		}
+		if item.KimNumberID != nil {
+			if _, ok := kims[*item.KimNumberID]; !ok {
+				continue
+			}
+		}
+		result = append(result, item)
+	}
+
+	return result
+}
+
+func (s *Service) materializePlan(plan Plan, oldWeeks []Week, oldItems []PlanItem, blueprints []WeekBlueprint, structure *examStructure) ([]Week, []PlanItem, error) {
+	oldItems = filterExistingPlanItems(oldItems, structure)
 	currentWeek := WeekStart(plan.CreatedAt)
 	startByWeek := make(map[uuid.UUID]time.Time, len(oldWeeks))
 	for _, week := range oldWeeks {

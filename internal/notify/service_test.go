@@ -130,6 +130,17 @@ func (f *fakeRepo) GetOutbox(_ context.Context, _ db.Querier, id uuid.UUID) (*Ou
 	return item, nil
 }
 
+func (f *fakeRepo) EraseRecipient(_ context.Context, _ db.Querier, userID uuid.UUID, recipient string) error {
+	for _, item := range f.items {
+		if item.UserID == userID {
+			item.Recipient = recipient
+			item.Payload = map[string]any{}
+			item.DedupKey = ""
+		}
+	}
+	return nil
+}
+
 func TestEnqueueDoesNotSendSynchronously(t *testing.T) {
 	repo := newFakeRepo()
 	sender := &fakeSender{}
@@ -311,4 +322,32 @@ func newDueItem(attempts int) *OutboxItem {
 
 func discardLogger() *slog.Logger {
 	return logging.NewWithWriter(&bytes.Buffer{}, "error")
+}
+
+func TestErasePII(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo, fakeTx{}, &fakeSender{}, fixedClock{now: time.Now()}, discardLogger())
+
+	userID := uuid.Must(uuid.NewV7())
+	item := &OutboxItem{
+		ID:        uuid.Must(uuid.NewV7()),
+		UserID:    userID,
+		Channel:   ChannelEmail,
+		Recipient: "student@example.ru",
+		Template:  TemplateCodeVerification,
+		Payload:   map[string]any{"email": "student@example.ru"},
+		Status:    StatusPending,
+		DedupKey:  "verification:1",
+	}
+	repo.items[item.ID] = item
+
+	if err := svc.ErasePII(context.Background(), userID); err != nil {
+		t.Fatalf("обезличивание: %v", err)
+	}
+	if item.Recipient == "student@example.ru" {
+		t.Fatal("email получателя не заменён")
+	}
+	if len(item.Payload) != 0 {
+		t.Fatalf("payload писем не очищен: %+v", item.Payload)
+	}
 }
