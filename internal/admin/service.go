@@ -1251,10 +1251,16 @@ func (s *Service) BindKesElementTopic(ctx context.Context, actor Actor, elementI
 }
 
 func (s *Service) recordAudit(ctx context.Context, actor Actor, action, entity string, entityID *uuid.UUID, before, after any) {
+	if err := s.RecordAudit(ctx, actor, action, entity, entityID, before, after); err != nil {
+		s.logger.Error("не удалось записать аудит", "error", err, "action", action, "entity", entity)
+	}
+}
+
+// RecordAudit записывает запись аудита и возвращает ошибку; экспортирован для других модулей.
+func (s *Service) RecordAudit(ctx context.Context, actor Actor, action, entity string, entityID *uuid.UUID, before, after any) error {
 	id, err := ids.New()
 	if err != nil {
-		s.logger.Error("не удалось создать идентификатор записи аудита", "error", err)
-		return
+		return fmt.Errorf("сгенерировать идентификатор записи аудита: %w", err)
 	}
 
 	entry := &AuditEntry{
@@ -1277,8 +1283,10 @@ func (s *Service) recordAudit(ctx context.Context, actor Actor, action, entity s
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
 		return s.repo.InsertAudit(ctx, q, entry)
 	}); err != nil {
-		s.logger.Error("не удалось записать аудит", "error", err, "action", action, "entity", entity)
+		return fmt.Errorf("записать запись аудита: %w", err)
 	}
+
+	return nil
 }
 
 func requireContent(actor Actor) error {

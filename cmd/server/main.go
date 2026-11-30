@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"oge-ege/internal/admin"
 	"oge-ege/internal/ai"
@@ -19,6 +20,7 @@ import (
 	"oge-ege/internal/content/fipi"
 	"oge-ege/internal/help"
 	"oge-ege/internal/learning"
+	"oge-ege/internal/maintenance"
 	"oge-ege/internal/notify"
 	"oge-ege/internal/profile"
 	"oge-ege/internal/publicsite"
@@ -130,6 +132,28 @@ func run() error {
 	adminService.SetAccountDeleter(profileService)
 	adminHandler := admin.NewHandler(contentService, adminService, storageStore, logger)
 
+	backupRunner := maintenance.NewDumpRunner(maintenance.DumpOptions{
+		Dir:         cfg.Backup.Dir,
+		PgDumpPath:  cfg.Backup.PgDumpPath,
+		DatabaseURL: cfg.DB.URL,
+		Timeout:     cfg.Backup.Timeout,
+		Logger:      logger,
+	})
+	maintenanceService := maintenance.NewService(maintenance.Options{
+		Repository: maintenance.NewPgRepository(),
+		Tx:         txManager,
+		DB:         pool,
+		Clock:      clk,
+		Runner:     backupRunner,
+		Audit:      maintenanceAudit{service: adminService},
+		Recipients: authService,
+		Notifier:   notifyService,
+		Dir:        cfg.Backup.Dir,
+		Logger:     logger,
+	})
+	maintenanceHandler := maintenance.NewHandler(maintenanceService, logger)
+	maintenanceWorker := maintenance.NewWorker(maintenanceService, cfg.Backup.WorkerInterval, logger)
+
 	helpService := help.NewService()
 	helpHandler := help.NewHandler(helpService)
 
@@ -209,7 +233,7 @@ func run() error {
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
 		Routes: func(router *gin.Engine) {
-			registerRoutes(router, authService, authHandler, profileHandler, learningHandler, adminHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
+			registerRoutes(router, authService, authHandler, profileHandler, learningHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
 		},
 	})
 
@@ -226,6 +250,7 @@ func run() error {
 	go sessionWorker.Run(workerCtx)
 	go reviewWorker.Run(workerCtx)
 	go importWorker.Run(workerCtx)
+	go maintenanceWorker.Run(workerCtx)
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -266,6 +291,7 @@ func registerRoutes(
 	profileHandler *profile.Handler,
 	learningHandler *learning.Handler,
 	adminHandler *admin.Handler,
+	maintenanceHandler *maintenance.Handler,
 	helpHandler *help.Handler,
 	publicHandler *publicsite.Handler,
 	storageStore storage.Store,
@@ -327,6 +353,7 @@ func registerRoutes(
 	adminHandler.Register(adminGroup)
 	adminOnly := adminGroup.Group("", auth.RequireRole(auth.RoleAdmin))
 	adminHandler.RegisterAdminOnly(adminOnly)
+	maintenanceHandler.Register(adminOnly)
 
 	helpGroup := api.Group("", auth.Auth(authService), auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin))
 	helpHandler.Register(helpGroup)
@@ -348,4 +375,20 @@ func setGinMode(env string) {
 	default:
 		gin.SetMode(gin.ReleaseMode)
 	}
+}
+
+type maintenanceAudit struct {
+	service *admin.Service
+}
+
+func (a maintenanceAudit) RecordAudit(ctx context.Context, actor maintenance.Actor, action, entity string, entityID *uuid.UUID, before, after any) error {
+	return a.service.RecordAudit(
+		ctx,
+		admin.Actor{ID: actor.ID, Role: auth.Role(actor.Role), IP: actor.IP},
+		action,
+		entity,
+		entityID,
+		before,
+		after,
+	)
 }

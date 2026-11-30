@@ -26,6 +26,7 @@ type Config struct {
 	AI        AIConfig
 	Review    ReviewConfig
 	Import    ImportConfig
+	Backup    BackupConfig
 }
 
 // AIConfig содержит настройки AI-провайдера и маршрутизации черновиков.
@@ -56,6 +57,15 @@ type ImportConfig struct {
 	OgeBaseURL     string
 	SdamgiaBaseURL string
 	UserAgent      string
+	WorkerInterval time.Duration
+}
+
+// BackupConfig содержит настройки резервного копирования базы данных.
+type BackupConfig struct {
+	Dir            string
+	PgDumpPath     string
+	Format         string
+	Timeout        time.Duration
 	WorkerInterval time.Duration
 }
 
@@ -222,6 +232,11 @@ type rawConfig struct {
 	ImportSdamgiaBaseURL    string `env:"IMPORT_SDAMGIA_BASE_URL" env-default:"https://sdamgia.ru"`
 	ImportUserAgent         string `env:"IMPORT_USER_AGENT" env-default:"oge-ege-import/1.0"`
 	ImportWorkerInterval    string `env:"IMPORT_WORKER_INTERVAL_SECONDS" env-default:"30"`
+	BackupDir               string `env:"BACKUP_DIR" env-default:"/var/backups/oge-ege"`
+	BackupPgDumpPath        string `env:"BACKUP_PG_DUMP_PATH" env-default:"pg_dump"`
+	BackupFormat            string `env:"BACKUP_FORMAT" env-default:"custom"`
+	BackupTimeoutSeconds    string `env:"BACKUP_TIMEOUT_SECONDS" env-default:"3600"`
+	BackupWorkerInterval    string `env:"BACKUP_WORKER_INTERVAL_SECONDS" env-default:"30"`
 }
 
 type validationErrors []string
@@ -329,6 +344,14 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	if importSdamgiaBaseURL != "" {
 		validateURL(&errs, "IMPORT_SDAMGIA_BASE_URL", importSdamgiaBaseURL)
 	}
+	backupDir := optionalString(raw.BackupDir, "/var/backups/oge-ege")
+	backupPgDumpPath := optionalString(raw.BackupPgDumpPath, "pg_dump")
+	backupFormat := normalizeEnum(optionalString(raw.BackupFormat, "custom"))
+	if !isOneOf(backupFormat, "custom", "plain") {
+		errs.addf("переменная BACKUP_FORMAT должна быть одной из: custom, plain")
+	}
+	backupTimeout := parseInt(&errs, "BACKUP_TIMEOUT_SECONDS", raw.BackupTimeoutSeconds, 1, 86400)
+	backupWorkerInterval := parseInt(&errs, "BACKUP_WORKER_INTERVAL_SECONDS", raw.BackupWorkerInterval, 1, 3600)
 
 	if err := errs.err(); err != nil {
 		return nil, fmt.Errorf("некорректная конфигурация: %w", err)
@@ -400,6 +423,13 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 			SdamgiaBaseURL: importSdamgiaBaseURL,
 			UserAgent:      importUserAgent,
 			WorkerInterval: time.Duration(importWorkerInterval) * time.Second,
+		},
+		Backup: BackupConfig{
+			Dir:            backupDir,
+			PgDumpPath:     backupPgDumpPath,
+			Format:         backupFormat,
+			Timeout:        time.Duration(backupTimeout) * time.Second,
+			WorkerInterval: time.Duration(backupWorkerInterval) * time.Second,
 		},
 	}, nil
 }

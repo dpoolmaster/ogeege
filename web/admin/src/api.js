@@ -36,6 +36,7 @@ export async function api(path, options = {}) {
     failure.status = response.status
     failure.code = error.code || ''
     failure.details = Array.isArray(error.details) ? error.details : []
+    failure.fields = error.fields && typeof error.fields === 'object' ? error.fields : {}
     throw failure
   }
 

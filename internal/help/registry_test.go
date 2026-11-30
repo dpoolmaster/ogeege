@@ -40,7 +40,7 @@ func TestRegistryCompleteness(t *testing.T) {
 		})
 	}
 
-	if len(seen) != 18 {
-		t.Fatalf("разделов в реестре = %d, ожидалось 18", len(seen))
+	if len(seen) != 19 {
+		t.Fatalf("разделов в реестре = %d, ожидалось 19", len(seen))
 	}
 }

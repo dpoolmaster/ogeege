@@ -62,6 +62,7 @@ async function logout() {
           <li><router-link to="/reviews">Очередь проверки</router-link></li>
           <li v-if="user.role === 'admin'"><router-link to="/users">Пользователи</router-link></li>
           <li v-if="user.role === 'admin'"><router-link to="/audit">Аудит</router-link></li>
+          <li v-if="user.role === 'admin'"><router-link to="/maintenance">Служебные действия</router-link></li>
         </ul>
       </nav>
       <main class="admin-content">

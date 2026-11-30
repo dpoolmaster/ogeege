@@ -34,6 +34,9 @@ const TemplateCodePasswordReset = "password_reset"
 // TemplateCodeLeadNotification — код шаблона уведомления о заявке.
 const TemplateCodeLeadNotification = "lead_notification"
 
+// TemplateCodeBackupFailure — код шаблона уведомления о сбое резервного копирования.
+const TemplateCodeBackupFailure = "backup_failure"
+
 // Message описывает письмо, которое нужно поставить в outbox.
 type Message struct {
 	UserID    uuid.UUID

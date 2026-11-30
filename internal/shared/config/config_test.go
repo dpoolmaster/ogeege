@@ -39,6 +39,37 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.App.BrandName != "Верно" {
 					t.Fatalf("BRAND_NAME = %q", cfg.App.BrandName)
 				}
+				if cfg.Backup.Dir != "/var/backups/oge-ege" {
+					t.Fatalf("BACKUP_DIR = %q", cfg.Backup.Dir)
+				}
+				if cfg.Backup.PgDumpPath != "pg_dump" {
+					t.Fatalf("BACKUP_PG_DUMP_PATH = %q", cfg.Backup.PgDumpPath)
+				}
+				if cfg.Backup.Format != "custom" {
+					t.Fatalf("BACKUP_FORMAT = %q", cfg.Backup.Format)
+				}
+				if cfg.Backup.Timeout.String() != "1h0m0s" {
+					t.Fatalf("BACKUP_TIMEOUT = %s", cfg.Backup.Timeout)
+				}
+				if cfg.Backup.WorkerInterval.String() != "30s" {
+					t.Fatalf("BACKUP_WORKER_INTERVAL = %s", cfg.Backup.WorkerInterval)
+				}
+			},
+		},
+		{
+			name:     "свои настройки резервного копирования",
+			override: map[string]string{"BACKUP_DIR": "/tmp/backups", "BACKUP_PG_DUMP_PATH": "/usr/bin/pg_dump", "BACKUP_FORMAT": "plain", "BACKUP_TIMEOUT_SECONDS": "120", "BACKUP_WORKER_INTERVAL_SECONDS": "5"},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if cfg.Backup.Dir != "/tmp/backups" || cfg.Backup.PgDumpPath != "/usr/bin/pg_dump" {
+					t.Fatalf("настройки пути = %q/%q", cfg.Backup.Dir, cfg.Backup.PgDumpPath)
+				}
+				if cfg.Backup.Format != "plain" {
+					t.Fatalf("BACKUP_FORMAT = %q", cfg.Backup.Format)
+				}
+				if cfg.Backup.Timeout.String() != "2m0s" || cfg.Backup.WorkerInterval.String() != "5s" {
+					t.Fatalf("таймауты = %s/%s", cfg.Backup.Timeout, cfg.Backup.WorkerInterval)
+				}
 			},
 		},
 		{
@@ -116,6 +147,18 @@ func TestLoadFromEnv(t *testing.T) {
 			override:    map[string]string{"SMTP_TLS": "yes"},
 			wantErr:     true,
 			errContains: []string{"SMTP_TLS", "true или false"},
+		},
+		{
+			name:        "нечисловой BACKUP_TIMEOUT_SECONDS",
+			override:    map[string]string{"BACKUP_TIMEOUT_SECONDS": "long"},
+			wantErr:     true,
+			errContains: []string{"BACKUP_TIMEOUT_SECONDS", "целым числом"},
+		},
+		{
+			name:        "нулевой BACKUP_WORKER_INTERVAL_SECONDS",
+			override:    map[string]string{"BACKUP_WORKER_INTERVAL_SECONDS": "0"},
+			wantErr:     true,
+			errContains: []string{"BACKUP_WORKER_INTERVAL_SECONDS", "диапазоне"},
 		},
 	}
 

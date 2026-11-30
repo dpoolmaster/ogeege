@@ -656,6 +656,29 @@ body {
   border-radius: var(--pico-border-radius);
 }
 
+.backup-table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.backup-table th,
+.backup-table td {
+  overflow-wrap: anywhere;
+}
+
+.backup-run-error {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.maintenance-tab,
+.backup-form input,
+.backup-form button,
+.backup-action {
+  min-height: 44px;
+}
+
 .admin-preview {
   margin-top: 1.5rem;
   padding: 1rem;
