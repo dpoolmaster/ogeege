@@ -646,6 +646,11 @@ body {
   color: var(--pico-muted-color);
 }
 
+.kim-topic-codes {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+}
+
 .admin-success {
   color: var(--pico-ins-color);
 }

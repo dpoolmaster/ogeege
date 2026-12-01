@@ -375,7 +375,14 @@ func (h *Handler) listKimNumbers(c *gin.Context) {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": toKimNumberResponses(items), "next_cursor": nextCursor(len(items), filter.Limit, kimNumberIDs(items))})
+	codes, err := h.content.ListKimTopicCodes(c.Request.Context(), filter.ExamYearID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	responses := toKimNumberResponses(items)
+	attachKimTopicCodes(responses, codes)
+	c.JSON(http.StatusOK, gin.H{"items": responses, "next_cursor": nextCursor(len(items), filter.Limit, kimNumberIDs(items))})
 }
 
 func (h *Handler) getKimNumber(c *gin.Context) {

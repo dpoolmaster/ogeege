@@ -72,7 +72,7 @@ const itemStatusLabels = {
 const isAdmin = computed(() => role.value === 'admin')
 const canDecide = computed(() => ['methodist', 'admin'].includes(role.value))
 const canControl = computed(() => isAdmin.value)
-const hasActiveJobs = computed(() => jobs.value.some((job) => ['pending', 'running', 'paused'].includes(job.status)))
+const hasActiveJobs = computed(() => jobs.value.some((job) => ['pending', 'running'].includes(job.status)))
 const remaining = computed(() => {
   if (!selectedJob.value) {
     return 0
@@ -407,8 +407,9 @@ onUnmounted(stopPolling)
         <small>Если задан, номер задания варианта определяется поиском во внешнем банке решений и сохраняется для трека. Для ЕГЭ профиля — https://math-ege.sdamgia.ru, для базы — https://mathb-ege.sdamgia.ru.</small>
       </label>
       <label>
-        КЭС
+        Разделы КЭС для импорта
         <input v-model="createForm.kes_codes" placeholder="1.1, 1.2" />
+        <small>Фильтр списка: импортируются только задания из этих разделов кодификатора. Пусто — все задания. Это не разметка задания, а отбор при загрузке.</small>
       </label>
       <label>
         Со страницы

@@ -628,6 +628,11 @@ func (s *Service) ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.U
 	return s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
 }
 
+// ListKimTopicCodes возвращает коды тем, связанных с номерами КИМ; пустой год означает все годы.
+func (s *Service) ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]KimTopicCode, error) {
+	return s.repo.ListKimTopicCodes(ctx, s.db, examYearID)
+}
+
 func (s *Service) validateParent(ctx context.Context, examID uuid.UUID, parentID *uuid.UUID) error {
 	if parentID == nil {
 		return nil

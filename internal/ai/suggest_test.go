@@ -131,11 +131,42 @@ func TestSuggestShortAnswerInvalidResponse(t *testing.T) {
 	repo.templates[TemplateSuggestAnswer] = suggestTemplate()
 	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test"})
 
-	_, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
+	answer, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if !degraded {
-		t.Fatal("ожидалась деградация при некорректном ответе модели")
+	if degraded {
+		t.Fatal("некорректный ответ модели не должен считаться недоступностью AI")
+	}
+	if answer != "" {
+		t.Fatalf("ответ = %q, ожидалась пустая строка", answer)
+	}
+	if len(repo.requests) != 1 {
+		t.Fatalf("запросов в журнале = %d, ожидался 1", len(repo.requests))
+	}
+	if repo.requests[0].Status != RequestError {
+		t.Fatalf("статус запроса = %q, ожидался error", repo.requests[0].Status)
+	}
+}
+
+func TestSuggestShortAnswerNumericAnswer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":5}"}}]}`))
+	}))
+	defer server.Close()
+
+	repo := newFakeRepo()
+	repo.templates[TemplateSuggestAnswer] = suggestTemplate()
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test"})
+
+	answer, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
+	if err != nil {
+		t.Fatalf("предложить ответ: %v", err)
+	}
+	if degraded {
+		t.Fatal("неожиданная деградация")
+	}
+	if answer != "5" {
+		t.Fatalf("ответ = %q, ожидался 5", answer)
 	}
 }

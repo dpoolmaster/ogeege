@@ -521,6 +521,12 @@ func (s *Service) SuggestShortAnswer(ctx context.Context, statementMD string) (s
 	s.saveRequest(ctx, TemplateSuggestAnswer, uuid.Nil, template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
 	s.logger.Warn("AI не предложил ответ", "error", lastErr)
 
+	// Некорректный ответ модели — не повод останавливать работу: элемент уйдёт
+	// методисту. Пауза нужна только при недоступности провайдера.
+	if errors.Is(lastErr, errInvalidResponse) {
+		return "", false, nil
+	}
+
 	return "", true, nil
 }
 

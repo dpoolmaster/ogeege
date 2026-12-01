@@ -139,6 +139,7 @@ async function saveTopics() {
       body: JSON.stringify({ topics })
     })
     closeTopics()
+    await load()
   } catch (err) {
     topicsError.value = err.message
   } finally {
@@ -224,7 +225,10 @@ onMounted(() => {
         <td>{{ item.part }}</td>
         <td>{{ item.answer_type }}</td>
         <td>{{ item.max_primary_score }}</td>
-        <td><button type="button" class="secondary" @click="openTopics(item)">Темы</button></td>
+        <td>
+          <button type="button" class="secondary" @click="openTopics(item)">Темы</button>
+          <p v-if="item.topic_codes?.length" class="admin-hint kim-topic-codes">{{ item.topic_codes.join(', ') }}</p>
+        </td>
         <td><button class="secondary" @click="remove(item)">Удалить</button></td>
       </tr>
     </tbody>

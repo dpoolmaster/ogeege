@@ -114,7 +114,7 @@ func redactPII(value string) string {
 }
 
 type suggestedAnswer struct {
-	Answer string `json:"answer"`
+	Answer json.RawMessage `json:"answer"`
 }
 
 func parseSuggestedAnswer(raw string) (string, bool) {
@@ -123,10 +123,19 @@ func parseSuggestedAnswer(raw string) (string, bool) {
 	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
 		return "", false
 	}
-	parsed.Answer = strings.TrimSpace(parsed.Answer)
-	if parsed.Answer == "" {
+	answer := strings.TrimSpace(string(parsed.Answer))
+	if answer == "" || answer == "null" {
 		return "", false
 	}
+	var text string
+	if err := json.Unmarshal(parsed.Answer, &text); err == nil {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return "", false
+		}
 
-	return parsed.Answer, true
+		return text, true
+	}
+
+	return answer, true
 }

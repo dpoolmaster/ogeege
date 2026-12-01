@@ -174,6 +174,12 @@ type KimTopic struct {
 	Weight      float64
 }
 
+// KimTopicCode — код темы, связанной с номером КИМ.
+type KimTopicCode struct {
+	KimNumberID uuid.UUID
+	Code        string
+}
+
 // Theory — версия теоретического материала темы.
 type Theory struct {
 	ID        uuid.UUID

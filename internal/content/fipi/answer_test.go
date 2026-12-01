@@ -149,6 +149,12 @@ func TestStrategyShort(t *testing.T) {
 			degraded:  true,
 			wantPause: true,
 		},
+		{
+			name:       "AI не дал корректный ответ",
+			answers:    []string{},
+			verdicts:   map[string]Verdict{},
+			wantReview: true, wantAI: 1,
+		},
 	}
 
 	for _, tt := range tests {

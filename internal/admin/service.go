@@ -47,6 +47,7 @@ type ContentAdmin interface {
 	UpdateKimNumber(ctx context.Context, id uuid.UUID, in content.KimNumberInput) (*content.KimNumber, error)
 	DeleteKimNumber(ctx context.Context, id uuid.UUID) error
 	ListKimTopics(ctx context.Context, kimNumberID uuid.UUID) ([]content.KimTopic, error)
+	ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimTopicCode, error)
 	SetKimTopics(ctx context.Context, kimNumberID uuid.UUID, topics []content.KimTopicInput) ([]content.KimTopic, error)
 
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)

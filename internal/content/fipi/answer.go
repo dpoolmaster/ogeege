@@ -131,7 +131,9 @@ func (s *Strategy) determineShort(ctx context.Context, item content.ImportQueueI
 		result.AIAttempts++
 		candidate = NormalizeAnswer(candidate)
 		if candidate == "" {
-			continue
+			result.NeedsReview = true
+			result.Reason = "AI не предложил корректный ответ"
+			return result, nil
 		}
 
 		verdict, err := s.source.Verify(ctx, item.SourceURL, candidate)

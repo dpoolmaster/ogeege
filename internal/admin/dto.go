@@ -183,6 +183,7 @@ type kimNumberResponse struct {
 	AnswerType      string    `json:"answer_type"`
 	MaxPrimaryScore int       `json:"max_primary_score"`
 	Title           string    `json:"title"`
+	TopicCodes      []string  `json:"topic_codes"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
@@ -383,7 +384,7 @@ func toKimNumberResponse(number *content.KimNumber) kimNumberResponse {
 	return kimNumberResponse{
 		ID: number.ID, ExamYearID: number.ExamYearID, Number: number.Number, Part: number.Part,
 		AnswerType: string(number.AnswerType), MaxPrimaryScore: number.MaxPrimaryScore, Title: number.Title,
-		CreatedAt: number.CreatedAt, UpdatedAt: number.UpdatedAt,
+		TopicCodes: []string{}, CreatedAt: number.CreatedAt, UpdatedAt: number.UpdatedAt,
 	}
 }
 
@@ -394,6 +395,20 @@ func toKimNumberResponses(numbers []content.KimNumber) []kimNumberResponse {
 	}
 
 	return response
+}
+
+func attachKimTopicCodes(responses []kimNumberResponse, codes []content.KimTopicCode) {
+	index := make(map[uuid.UUID]int, len(responses))
+	for i := range responses {
+		index[responses[i].ID] = i
+	}
+	for _, code := range codes {
+		position, ok := index[code.KimNumberID]
+		if !ok {
+			continue
+		}
+		responses[position].TopicCodes = append(responses[position].TopicCodes, code.Code)
+	}
 }
 
 func toKimTopicResponses(topics []content.KimTopic) []kimTopicResponse {
