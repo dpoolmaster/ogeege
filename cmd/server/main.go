@@ -193,6 +193,20 @@ func run() error {
 			Logger:      logger,
 		})
 
+		var positions fipi.PositionResolver
+		if job.Settings.SdamgiaURL != "" {
+			positionsClient := fipi.NewClient(fipi.Options{
+				BaseURL:     job.Settings.SdamgiaURL,
+				UserAgent:   cfg.Import.UserAgent,
+				MinInterval: time.Duration(job.Settings.DelayMS) * time.Millisecond,
+				MaxAttempts: job.Settings.MaxAttempts,
+				Concurrency: job.Settings.Concurrency,
+				Timeout:     30 * time.Second,
+				Logger:      logger,
+			})
+			positions = fipi.NewSdamgiaResolver(positionsClient, job.Settings.SdamgiaURL)
+		}
+
 		return fipi.NewPipeline(fipi.PipelineOptions{
 			Store:           contentService,
 			Lister:          fipi.NewHTTPLister(client, bankBaseURL),
@@ -202,6 +216,7 @@ func run() error {
 			Source:          source,
 			External:        fipi.NewSdamgiaSource(externalClient, cfg.Import.SdamgiaBaseURL, 3),
 			ExternalMatcher: fipi.NewExternalMatcher(0.6),
+			Positions:       positions,
 			Clock:           clk,
 			Logger:          logger,
 		})

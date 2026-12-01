@@ -48,6 +48,16 @@ func (c *fakeCatalog) GetKimNumber(_ context.Context, id uuid.UUID) (*content.Ki
 	return kim, nil
 }
 
+func (c *fakeCatalog) GetKimNumberByNumber(_ context.Context, _ uuid.UUID, number int) (*content.KimNumber, error) {
+	for _, kim := range c.kims {
+		if kim.Number == number {
+			return kim, nil
+		}
+	}
+
+	return nil, content.ErrNotFound
+}
+
 func TestMatcherMatch(t *testing.T) {
 	examID := uuid.Must(uuid.NewV7())
 	yearID := uuid.Must(uuid.NewV7())

@@ -19,6 +19,8 @@ type fakePipelineStore struct {
 	external     []*content.ExternalTask
 	matches      []*content.ExternalTaskMatch
 	processed    []content.ImportItemStatus
+	saved        []content.ImportItemStatus
+	ensured      []content.KimTopic
 	paused       bool
 	completed    bool
 	limitReached bool
@@ -80,6 +82,7 @@ func (s *fakePipelineStore) AddImportItems(_ context.Context, _ uuid.UUID, items
 
 func (s *fakePipelineStore) SaveImportItem(_ context.Context, item *content.ImportQueueItem, next content.ImportItemStatus) error {
 	item.Status = next
+	s.saved = append(s.saved, next)
 	s.items[item.ID] = item
 	return nil
 }
@@ -134,6 +137,11 @@ func (s *fakePipelineStore) CreateExternalMatch(_ context.Context, match *conten
 	return match, nil
 }
 
+func (s *fakePipelineStore) EnsureKimTopic(_ context.Context, kimNumberID, topicID uuid.UUID, weight float64) error {
+	s.ensured = append(s.ensured, content.KimTopic{KimNumberID: kimNumberID, TopicID: topicID, Weight: weight})
+	return nil
+}
+
 func (s *fakePipelineStore) AcceptedExternalAnswer(context.Context, uuid.UUID) (string, bool, error) {
 	return "", false, nil
 }
@@ -169,15 +177,29 @@ func (f *fakeFetcher) Fetch(_ context.Context, rawURL string) (*ParsedTask, erro
 	return task, nil
 }
 
+type fakeResolver struct {
+	number int
+	found  bool
+	calls  int
+}
+
+func (r *fakeResolver) Resolve(context.Context, string, []string) (int, bool, error) {
+	r.calls++
+
+	return r.number, r.found, nil
+}
+
 type pipelineFixture struct {
 	store     *fakePipelineStore
 	ai        *fakeSuggester
 	source    *fakeSource
+	resolver  *fakeResolver
 	pipeline  *Pipeline
 	url       string
 	catalog   *fakeCatalog
 	yearID    uuid.UUID
 	topicID   uuid.UUID
+	kimID     uuid.UUID
 	elementID uuid.UUID
 }
 
@@ -225,19 +247,21 @@ func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Ver
 	source := &fakeSource{verdicts: verdicts}
 	ai := &fakeSuggester{answers: answers, degraded: degraded}
 	strategy := NewStrategy(source, ai, 3)
+	resolver := &fakeResolver{}
 
 	pipeline := NewPipeline(PipelineOptions{
-		Store:    store,
-		Lister:   lister,
-		Fetcher:  fetcher,
-		Matcher:  NewMatcher(catalog),
-		Strategy: strategy,
-		Source:   source,
+		Store:     store,
+		Lister:    lister,
+		Fetcher:   fetcher,
+		Matcher:   NewMatcher(catalog),
+		Strategy:  strategy,
+		Source:    source,
+		Positions: resolver,
 	})
 
 	return &pipelineFixture{
-		store: store, ai: ai, source: source, pipeline: pipeline, url: taskURL,
-		catalog: catalog, yearID: yearID, topicID: topicID, elementID: elementID,
+		store: store, ai: ai, source: source, resolver: resolver, pipeline: pipeline, url: taskURL,
+		catalog: catalog, yearID: yearID, topicID: topicID, kimID: kimID, elementID: elementID,
 	}
 }
 
@@ -269,6 +293,52 @@ func TestPipelineSuccess(t *testing.T) {
 	}
 	if len(fixture.store.processed) != 1 || fixture.store.processed[0] != content.ImportItemVerified {
 		t.Fatalf("обработанные статусы = %v", fixture.store.processed)
+	}
+	// Элемент должен пройти допустимую цепочку pending → parsed → mapped.
+	assertSavedSequence(t, fixture.store.saved, content.ImportItemParsed, content.ImportItemMapped)
+}
+
+// assertSavedSequence проверяет, что статусы сохранены в указанном порядке.
+func assertSavedSequence(t *testing.T, saved []content.ImportItemStatus, want ...content.ImportItemStatus) {
+	t.Helper()
+	index := 0
+	for _, status := range saved {
+		if index < len(want) && status == want[index] {
+			index++
+		}
+	}
+	if index != len(want) {
+		t.Fatalf("сохранённые статусы = %v, ожидалась подпоследовательность %v", saved, want)
+	}
+}
+
+func TestPipelineResolvesPriorityWhenNoTopicLink(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+	// Связей темы с номером КИМ нет: номер определит резолвер внешнего банка.
+	fixture.catalog.links = nil
+	fixture.resolver.number = 1
+	fixture.resolver.found = true
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	if fixture.resolver.calls != 1 {
+		t.Fatalf("вызовов резолвера = %d, ожидался 1", fixture.resolver.calls)
+	}
+	item := fixture.onlyItem(t)
+	if item.KimNumberID == nil || *item.KimNumberID != fixture.kimID {
+		t.Fatalf("номер КИМ = %v, ожидался %s", item.KimNumberID, fixture.kimID)
+	}
+	if item.Status != content.ImportItemImported {
+		t.Fatalf("статус элемента = %s, ожидался imported", item.Status)
+	}
+	if len(fixture.store.ensured) != 1 {
+		t.Fatalf("созданных связей = %d, ожидалась 1", len(fixture.store.ensured))
+	}
+	link := fixture.store.ensured[0]
+	if link.KimNumberID != fixture.kimID || link.TopicID != fixture.topicID || link.Weight != 1 {
+		t.Fatalf("связь = %+v", link)
 	}
 }
 

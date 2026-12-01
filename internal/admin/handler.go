@@ -2159,6 +2159,7 @@ func (h *Handler) createImportJob(c *gin.Context) {
 			SourceBank:        content.ImportBank(strings.ToLower(strings.TrimSpace(req.Settings.SourceBank))),
 			ProjectGUID:       strings.TrimSpace(req.Settings.ProjectGUID),
 			ListURL:           strings.TrimSpace(req.Settings.ListURL),
+			SdamgiaURL:        strings.TrimSpace(req.Settings.SdamgiaURL),
 			KesCodes:          req.Settings.KesCodes,
 			PageFrom:          req.Settings.PageFrom,
 			PageTo:            req.Settings.PageTo,
@@ -2219,6 +2220,7 @@ func (h *Handler) getImportPreset(c *gin.Context) {
 		SourceBank:  string(preset.SourceBank),
 		ProjectGUID: preset.ProjectGUID,
 		ListURL:     preset.ListURL,
+		SdamgiaURL:  preset.SdamgiaURL,
 	})
 }
 

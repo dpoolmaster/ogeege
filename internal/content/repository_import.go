@@ -563,6 +563,7 @@ SELECT
     source_bank,
     project_guid,
     list_url,
+    sdamgia_url,
     updated_at
 FROM content.import_presets
 WHERE exam_id = $1
@@ -570,12 +571,13 @@ WHERE exam_id = $1
 
 const upsertImportPresetQuery = `
 INSERT INTO content.import_presets (
-    exam_id, source_bank, project_guid, list_url, updated_at
-) VALUES ($1, $2, $3, $4, $5)
+    exam_id, source_bank, project_guid, list_url, sdamgia_url, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (exam_id) DO UPDATE SET
     source_bank = EXCLUDED.source_bank,
     project_guid = EXCLUDED.project_guid,
     list_url = EXCLUDED.list_url,
+    sdamgia_url = EXCLUDED.sdamgia_url,
     updated_at = EXCLUDED.updated_at
 `
 
@@ -583,7 +585,7 @@ ON CONFLICT (exam_id) DO UPDATE SET
 func (r *PgRepository) GetImportPreset(ctx context.Context, q db.Querier, examID uuid.UUID) (*ImportPreset, error) {
 	var preset ImportPreset
 	err := q.QueryRow(ctx, getImportPresetQuery, examID).Scan(
-		&preset.ExamID, &preset.SourceBank, &preset.ProjectGUID, &preset.ListURL, &preset.UpdatedAt,
+		&preset.ExamID, &preset.SourceBank, &preset.ProjectGUID, &preset.ListURL, &preset.SdamgiaURL, &preset.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -598,7 +600,7 @@ func (r *PgRepository) GetImportPreset(ctx context.Context, q db.Querier, examID
 // UpsertImportPreset сохраняет настройки источника для трека.
 func (r *PgRepository) UpsertImportPreset(ctx context.Context, q db.Querier, preset *ImportPreset, now time.Time) error {
 	if _, err := q.Exec(ctx, upsertImportPresetQuery,
-		preset.ExamID, string(preset.SourceBank), preset.ProjectGUID, preset.ListURL, now,
+		preset.ExamID, string(preset.SourceBank), preset.ProjectGUID, preset.ListURL, preset.SdamgiaURL, now,
 	); err != nil {
 		return wrapWriteError("сохранить настройки источника импорта", err)
 	}

@@ -44,6 +44,7 @@ func (s *Service) CreateImportJob(ctx context.Context, in ImportJobInput) (*Impo
 		if preset, err := s.repo.GetImportPreset(ctx, s.db, year.ExamID); err == nil {
 			settings.ProjectGUID = preset.ProjectGUID
 			settings.ListURL = preset.ListURL
+			settings.SdamgiaURL = preset.SdamgiaURL
 			if settings.SourceBank == "" {
 				settings.SourceBank = preset.SourceBank
 			}
@@ -74,12 +75,13 @@ func (s *Service) CreateImportJob(ctx context.Context, in ImportJobInput) (*Impo
 	if err := s.repo.CreateImportJob(ctx, s.db, job); err != nil {
 		return nil, err
 	}
-	if settings.ProjectGUID != "" || settings.ListURL != "" {
+	if settings.ProjectGUID != "" || settings.ListURL != "" || settings.SdamgiaURL != "" {
 		preset := &ImportPreset{
 			ExamID:      year.ExamID,
 			SourceBank:  settings.SourceBank,
 			ProjectGUID: settings.ProjectGUID,
 			ListURL:     settings.ListURL,
+			SdamgiaURL:  settings.SdamgiaURL,
 		}
 		if err := s.repo.UpsertImportPreset(ctx, s.db, preset, now); err != nil {
 			return nil, err
@@ -139,6 +141,11 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 	if err != nil {
 		return nil, err
 	}
+	if job.Settings.SdamgiaURL == "" {
+		if preset, err := s.GetImportPreset(ctx, job.ExamYearID); err == nil && preset.SdamgiaURL != "" {
+			job.Settings.SdamgiaURL = preset.SdamgiaURL
+		}
+	}
 	if job.Processed > 0 {
 		job.Processed--
 	}
@@ -167,7 +174,54 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 
 // StartImportJob переводит работу в running.
 func (s *Service) StartImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	if err := s.hydrateImportSettings(ctx, id); err != nil {
+		return nil, err
+	}
+
 	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPending, ImportJobPaused, ImportJobFailed, ImportJobCompleted}, ImportJobRunning)
+}
+
+// hydrateImportSettings дополняет настройки работы сохранёнными для трека,
+// чтобы работы, созданные до появления новых полей, подхватывали их при запуске.
+func (s *Service) hydrateImportSettings(ctx context.Context, id uuid.UUID) error {
+	job, err := s.repo.GetImportJob(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	year, err := s.repo.GetExamYear(ctx, s.db, job.ExamYearID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	preset, err := s.repo.GetImportPreset(ctx, s.db, year.ExamID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	changed := false
+	if job.Settings.SdamgiaURL == "" && preset.SdamgiaURL != "" {
+		job.Settings.SdamgiaURL = preset.SdamgiaURL
+		changed = true
+	}
+	if job.Settings.ProjectGUID == "" && preset.ProjectGUID != "" {
+		job.Settings.ProjectGUID = preset.ProjectGUID
+		changed = true
+	}
+	if job.Settings.ListURL == "" && preset.ListURL != "" {
+		job.Settings.ListURL = preset.ListURL
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	job.UpdatedAt = s.clock.Now()
+
+	return s.repo.UpdateImportJob(ctx, s.db, job)
 }
 
 // PauseImportJob ставит работу на паузу.
@@ -177,6 +231,10 @@ func (s *Service) PauseImportJob(ctx context.Context, id uuid.UUID) (*ImportJob,
 
 // ResumeImportJob возобновляет приостановленную работу.
 func (s *Service) ResumeImportJob(ctx context.Context, id uuid.UUID) (*ImportJob, error) {
+	if err := s.hydrateImportSettings(ctx, id); err != nil {
+		return nil, err
+	}
+
 	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPaused}, ImportJobRunning)
 }
 

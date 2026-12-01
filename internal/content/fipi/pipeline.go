@@ -31,6 +31,7 @@ type ImportStore interface {
 	UpsertExternalTask(ctx context.Context, task *content.ExternalTask) (*content.ExternalTask, error)
 	CreateExternalMatch(ctx context.Context, match *content.ExternalTaskMatch) (*content.ExternalTaskMatch, error)
 	AcceptedExternalAnswer(ctx context.Context, itemID uuid.UUID) (string, bool, error)
+	EnsureKimTopic(ctx context.Context, kimNumberID, topicID uuid.UUID, weight float64) error
 }
 
 // TaskLister возвращает страницу списка заданий.
@@ -48,6 +49,11 @@ type ExternalSource interface {
 	Find(ctx context.Context, statementMD string) ([]content.ExternalTask, error)
 }
 
+// PositionResolver определяет номер задания варианта по тексту условия.
+type PositionResolver interface {
+	Resolve(ctx context.Context, statementMD string, kesCodes []string) (int, bool, error)
+}
+
 // PipelineOptions содержит зависимости конвейера.
 type PipelineOptions struct {
 	Store           ImportStore
@@ -58,6 +64,7 @@ type PipelineOptions struct {
 	Source          AnswerSource
 	External        ExternalSource
 	ExternalMatcher *ExternalMatcher
+	Positions       PositionResolver
 	Clock           clock.Clock
 	Logger          *slog.Logger
 }
@@ -72,6 +79,7 @@ type Pipeline struct {
 	source          AnswerSource
 	external        ExternalSource
 	externalMatcher *ExternalMatcher
+	positions       PositionResolver
 	clock           clock.Clock
 	logger          *slog.Logger
 }
@@ -94,6 +102,7 @@ func NewPipeline(opts PipelineOptions) *Pipeline {
 		source:          opts.Source,
 		external:        opts.External,
 		externalMatcher: opts.ExternalMatcher,
+		positions:       opts.Positions,
 		clock:           opts.Clock,
 		logger:          opts.Logger,
 	}
@@ -220,6 +229,34 @@ func (p *Pipeline) fillBatch(ctx context.Context, job *content.ImportJob) (bool,
 	return false, nil
 }
 
+// match сначала определяет номер КИМ по связям тем, а при их отсутствии —
+// по номеру задания из внешнего банка решений (sdamgia).
+func (p *Pipeline) match(ctx context.Context, job *content.ImportJob, item content.ImportQueueItem) (MatchResult, error) {
+	result, err := p.matcher.Match(ctx, job.ExamYearID, item.KesCodes, item.Difficulty)
+	if err != nil || result.Matched() || p.positions == nil {
+		return result, err
+	}
+
+	number, found, err := p.positions.Resolve(ctx, item.StatementMD, item.KesCodes)
+	if err != nil {
+		p.logger.Warn("импорт: не удалось определить номер задания во внешнем банке", "item", item.ExternalID, "error", err)
+		return result, nil
+	}
+	if !found {
+		return result, nil
+	}
+
+	resolved, err := p.matcher.MatchWithNumber(ctx, job.ExamYearID, item.KesCodes, item.Difficulty, number)
+	if err != nil {
+		return result, err
+	}
+	if resolved.Matched() {
+		return resolved, nil
+	}
+
+	return result, nil
+}
+
 func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item content.ImportQueueItem) error {
 	parsed, err := p.fetcher.Fetch(ctx, item.SourceURL)
 	if err != nil {
@@ -239,6 +276,15 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 	item.ContentHash = content.ContentHash(parsed.StatementMD)
 	item.UpdatedAt = p.clock.Now()
 
+	// Свежий элемент переводим в «разобран», чтобы сопоставление шло из
+	// допустимого состояния parsed → mapped. Элементы, вернувшиеся на
+	// досопоставление (mapped), уже прошли этот шаг.
+	if item.Status == content.ImportItemPending {
+		if err := p.store.SaveImportItem(ctx, &item, content.ImportItemParsed); err != nil {
+			return err
+		}
+	}
+
 	duplicate, err := p.store.FindDuplicateTask(ctx, job.ExamYearID, item.StatementMD)
 	if err != nil {
 		return p.failItem(ctx, job, item, err)
@@ -252,7 +298,7 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 		return p.store.RecordProcessedItem(ctx, job, content.ImportItemDuplicate)
 	}
 
-	mapping, err := p.matcher.Match(ctx, job.ExamYearID, item.KesCodes, item.Difficulty)
+	mapping, err := p.match(ctx, job, item)
 	if err != nil {
 		return p.failItem(ctx, job, item, err)
 	}
@@ -267,6 +313,11 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 	item.TopicID = mapping.TopicID
 	item.Difficulty = mapping.Difficulty
 	item.MaxPrimaryScore = mapping.MaxPrimaryScore
+	if mapping.KimNumberID != nil && mapping.TopicID != nil && p.positions != nil {
+		if err := p.store.EnsureKimTopic(ctx, *mapping.KimNumberID, *mapping.TopicID, 1); err != nil {
+			return p.failItem(ctx, job, item, err)
+		}
+	}
 	if err := p.store.SaveImportItem(ctx, &item, content.ImportItemMapped); err != nil {
 		return err
 	}

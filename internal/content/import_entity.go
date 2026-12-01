@@ -128,6 +128,7 @@ type ImportJobSettings struct {
 	SourceBank        ImportBank `json:"source_bank"`
 	ProjectGUID       string     `json:"project_guid"`
 	ListURL           string     `json:"list_url"`
+	SdamgiaURL        string     `json:"sdamgia_url"`
 	KesCodes          []string   `json:"kes_codes"`
 	PageFrom          int        `json:"page_from"`
 	PageTo            int        `json:"page_to"`
@@ -139,6 +140,7 @@ type ImportPreset struct {
 	SourceBank  ImportBank
 	ProjectGUID string
 	ListURL     string
+	SdamgiaURL  string
 	UpdatedAt   time.Time
 }
 

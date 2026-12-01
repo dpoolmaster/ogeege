@@ -735,6 +735,7 @@ type importJobSettingsRequest struct {
 	SourceBank        string   `json:"source_bank"`
 	ProjectGUID       string   `json:"project_guid"`
 	ListURL           string   `json:"list_url"`
+	SdamgiaURL        string   `json:"sdamgia_url"`
 	KesCodes          []string `json:"kes_codes"`
 	PageFrom          int      `json:"page_from"`
 	PageTo            int      `json:"page_to"`
@@ -776,6 +777,7 @@ type importPresetResponse struct {
 	SourceBank  string    `json:"source_bank"`
 	ProjectGUID string    `json:"project_guid"`
 	ListURL     string    `json:"list_url"`
+	SdamgiaURL  string    `json:"sdamgia_url"`
 }
 
 type importMatchDecisionRequest struct {

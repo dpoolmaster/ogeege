@@ -593,6 +593,31 @@ func (s *Service) SetKimTopics(ctx context.Context, kimNumberID uuid.UUID, topic
 	return links, nil
 }
 
+// EnsureKimTopic создаёт связь темы с номером КИМ, если её ещё нет.
+// Повторный вызов не меняет уже заданный вес.
+func (s *Service) EnsureKimTopic(ctx context.Context, kimNumberID, topicID uuid.UUID, weight float64) error {
+	if weight < 0 {
+		return invalid("weight", "вес темы не может быть отрицательным")
+	}
+	number, err := s.repo.GetKimNumber(ctx, s.db, kimNumberID)
+	if err != nil {
+		return err
+	}
+	year, err := s.repo.GetExamYear(ctx, s.db, number.ExamYearID)
+	if err != nil {
+		return err
+	}
+	topic, err := s.repo.GetTopic(ctx, s.db, topicID)
+	if err != nil {
+		return err
+	}
+	if topic.ExamID != year.ExamID {
+		return invalid("topic_id", "тема принадлежит другому треку")
+	}
+
+	return s.repo.EnsureKimTopic(ctx, s.db, kimNumberID, topicID, weight)
+}
+
 // ListKimTopics возвращает связи номера КИМ с темами.
 func (s *Service) ListKimTopics(ctx context.Context, kimNumberID uuid.UUID) ([]KimTopic, error) {
 	return s.repo.ListKimTopics(ctx, s.db, kimNumberID)

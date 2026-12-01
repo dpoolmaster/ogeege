@@ -546,6 +546,26 @@ func TestStartImportJobFromFailed(t *testing.T) {
 	}
 }
 
+func TestStartImportJobHydratesSdamgiaURLFromPreset(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	examID := uuid.Must(uuid.NewV7())
+	yearID := uuid.Must(uuid.NewV7())
+	repo.years[yearID] = &ExamYear{ID: yearID, ExamID: examID}
+	repo.presets[examID] = &ImportPreset{ExamID: examID, SdamgiaURL: "https://oge.sdamgia.ru"}
+	id := uuid.Must(uuid.NewV7())
+	repo.jobs[id] = &ImportJob{ID: id, ExamYearID: yearID, Status: ImportJobFailed}
+	service := newImportTestService(repo, now)
+
+	job, err := service.StartImportJob(context.Background(), id)
+	if err != nil {
+		t.Fatalf("перезапустить работу: %v", err)
+	}
+	if job.Settings.SdamgiaURL != "https://oge.sdamgia.ru" {
+		t.Fatalf("адрес банка решений = %q, ожидался из настроек трека", job.Settings.SdamgiaURL)
+	}
+}
+
 func TestCreateImportJobRequiresSource(t *testing.T) {
 	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
 	repo := newImportTestRepo()

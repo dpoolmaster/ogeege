@@ -202,6 +202,12 @@ INSERT INTO content.kim_topics (kim_number_id, topic_id, weight)
 VALUES ($1, $2, $3)
 `
 
+const ensureKimTopicQuery = `
+INSERT INTO content.kim_topics (kim_number_id, topic_id, weight)
+VALUES ($1, $2, $3)
+ON CONFLICT (kim_number_id, topic_id) DO NOTHING
+`
+
 const listKimTopicsQuery = `
 SELECT kim_number_id, topic_id, weight::float8
 FROM content.kim_topics
@@ -299,6 +305,15 @@ func (r *PgRepository) ReplaceKimTopics(ctx context.Context, q db.Querier, kimNu
 		if _, err := q.Exec(ctx, insertKimTopicQuery, kimNumberID, topic.TopicID, topic.Weight); err != nil {
 			return wrapWriteError("сохранить связь темы", err)
 		}
+	}
+
+	return nil
+}
+
+// EnsureKimTopic создаёт связь темы с номером КИМ, если её ещё нет.
+func (r *PgRepository) EnsureKimTopic(ctx context.Context, q db.Querier, kimNumberID, topicID uuid.UUID, weight float64) error {
+	if _, err := q.Exec(ctx, ensureKimTopicQuery, kimNumberID, topicID, weight); err != nil {
+		return wrapWriteError("сохранить связь темы", err)
 	}
 
 	return nil

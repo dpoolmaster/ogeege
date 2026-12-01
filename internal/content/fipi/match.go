@@ -18,6 +18,7 @@ type Catalog interface {
 	GetKesElementByYearCode(ctx context.Context, examYearID uuid.UUID, code string) (*content.KesElement, error)
 	ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.UUID) ([]content.KimTopic, error)
 	GetKimNumber(ctx context.Context, id uuid.UUID) (*content.KimNumber, error)
+	GetKimNumberByNumber(ctx context.Context, examYearID uuid.UUID, number int) (*content.KimNumber, error)
 }
 
 // MatchResult — результат сопоставления задания с треком.
@@ -101,18 +102,65 @@ func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []st
 
 	elementID := elements[0].ID
 	kimID := kim.ID
-	difficulty := difficultyHint
-	if !difficulty.Valid() {
-		difficulty = content.DifficultyMedium
-	}
 
 	return MatchResult{
 		TopicID:         topicID,
 		KimNumberID:     &kimID,
 		KesElementID:    &elementID,
-		Difficulty:      difficulty,
+		Difficulty:      defaultDifficulty(difficultyHint),
 		MaxPrimaryScore: float64(kim.MaxPrimaryScore),
 	}, nil
+}
+
+// MatchWithNumber определяет тему по набору КЭС, когда номер КИМ уже известен
+// (например, найден во внешнем банке решений). Связи тем и номеров не нужны.
+func (m *Matcher) MatchWithNumber(ctx context.Context, examYearID uuid.UUID, kesCodes []string, difficultyHint content.Difficulty, number int) (MatchResult, error) {
+	if _, err := m.catalog.GetExamYear(ctx, examYearID); err != nil {
+		return MatchResult{}, fmt.Errorf("прочитать учебный год: %w", err)
+	}
+	if len(kesCodes) == 0 {
+		return MatchResult{Reason: "у задания не указан раздел кодификатора"}, nil
+	}
+
+	elements, err := m.lookupElements(ctx, examYearID, kesCodes)
+	if err != nil {
+		return MatchResult{}, err
+	}
+	if len(elements) == 0 {
+		return MatchResult{Reason: fmt.Sprintf("КЭС %s отсутствует в кодификаторе года: импортируйте или обновите снимок", strings.Join(kesCodes, ", "))}, nil
+	}
+
+	topicID, reason := singleKesTopic(elements)
+	if topicID == nil {
+		return MatchResult{Reason: reason}, nil
+	}
+
+	kim, err := m.catalog.GetKimNumberByNumber(ctx, examYearID, number)
+	if err != nil {
+		if errors.Is(err, content.ErrNotFound) {
+			return MatchResult{Reason: fmt.Sprintf("задание №%d не найдено среди номеров КИМ года", number)}, nil
+		}
+		return MatchResult{}, fmt.Errorf("прочитать номер КИМ: %w", err)
+	}
+
+	elementID := elements[0].ID
+	kimID := kim.ID
+
+	return MatchResult{
+		TopicID:         topicID,
+		KimNumberID:     &kimID,
+		KesElementID:    &elementID,
+		Difficulty:      defaultDifficulty(difficultyHint),
+		MaxPrimaryScore: float64(kim.MaxPrimaryScore),
+	}, nil
+}
+
+func defaultDifficulty(hint content.Difficulty) content.Difficulty {
+	if hint.Valid() {
+		return hint
+	}
+
+	return content.DifficultyMedium
 }
 
 func (m *Matcher) lookupElements(ctx context.Context, examYearID uuid.UUID, kesCodes []string) ([]content.KesElement, error) {

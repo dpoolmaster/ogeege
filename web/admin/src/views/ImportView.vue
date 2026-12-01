@@ -40,6 +40,7 @@ const createForm = reactive({
   use_external_answer: false,
   project_guid: '',
   list_url: '',
+  sdamgia_url: '',
   kes_codes: '',
   page_from: 1,
   page_to: 0
@@ -156,6 +157,9 @@ async function loadPreset() {
     if (preset.list_url) {
       createForm.list_url = preset.list_url
     }
+    if (preset.sdamgia_url) {
+      createForm.sdamgia_url = preset.sdamgia_url
+    }
     if (preset.source_bank) {
       createForm.source_bank = preset.source_bank
     }
@@ -181,6 +185,7 @@ async function createJob() {
         source_bank: createForm.source_bank,
         project_guid: createForm.project_guid,
         list_url: createForm.list_url,
+        sdamgia_url: createForm.sdamgia_url,
         kes_codes: createForm.kes_codes ? createForm.kes_codes.split(',').map((value) => value.trim()).filter(Boolean) : [],
         page_from: Number(createForm.page_from),
         page_to: Number(createForm.page_to)
@@ -395,6 +400,11 @@ onUnmounted(stopPolling)
         Шаблон ссылки списка
         <input v-model="createForm.list_url" placeholder="https://oge.fipi.ru/bank/questions.php?proj={project}&page={page}" />
         <small>Можно вставить готовую ссылку банка: страница и размер подставятся из полей ниже.</small>
+      </label>
+      <label>
+        Банк решений для определения номера задания
+        <input v-model="createForm.sdamgia_url" placeholder="https://oge.sdamgia.ru" />
+        <small>Если задан, номер задания варианта определяется поиском во внешнем банке решений и сохраняется для трека. Для ЕГЭ профиля — https://math-ege.sdamgia.ru, для базы — https://mathb-ege.sdamgia.ru.</small>
       </label>
       <label>
         КЭС
