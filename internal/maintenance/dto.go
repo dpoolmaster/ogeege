@@ -11,6 +11,7 @@ type settingsRequest struct {
 	TimeOfDay     string `json:"time_of_day"`
 	Timezone      string `json:"timezone"`
 	RetentionDays int    `json:"retention_days"`
+	Format        string `json:"format"`
 }
 
 type settingsResponse struct {
@@ -18,6 +19,7 @@ type settingsResponse struct {
 	TimeOfDay         string     `json:"time_of_day"`
 	Timezone          string     `json:"timezone"`
 	RetentionDays     int        `json:"retention_days"`
+	Format            string     `json:"format"`
 	NextRunAt         *time.Time `json:"next_run_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 	Available         bool       `json:"available"`
@@ -50,6 +52,7 @@ func toSettingsResponse(settings *BackupSettings, available bool, reason string)
 		TimeOfDay:         settings.TimeOfDay,
 		Timezone:          settings.Timezone,
 		RetentionDays:     settings.RetentionDays,
+		Format:            settings.Format,
 		NextRunAt:         settings.NextRunAt,
 		UpdatedAt:         settings.UpdatedAt,
 		Available:         available,

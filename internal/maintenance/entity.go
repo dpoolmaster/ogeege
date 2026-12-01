@@ -80,6 +80,7 @@ type BackupSettings struct {
 	TimeOfDay     string
 	Timezone      string
 	RetentionDays int
+	Format        string
 	NextRunAt     *time.Time
 	UpdatedAt     time.Time
 	UpdatedBy     *uuid.UUID
@@ -91,6 +92,7 @@ type SettingsInput struct {
 	TimeOfDay     string
 	Timezone      string
 	RetentionDays int
+	Format        string
 }
 
 // BackupRun — запуск резервного копирования.
@@ -132,6 +134,10 @@ func (e *ValidationError) Error() string {
 func ValidateInput(input SettingsInput) (SettingsInput, error) {
 	input.TimeOfDay = strings.TrimSpace(input.TimeOfDay)
 	input.Timezone = strings.TrimSpace(input.Timezone)
+	input.Format = strings.ToLower(strings.TrimSpace(input.Format))
+	if input.Format == "" {
+		input.Format = FormatCustom
+	}
 
 	if input.RetentionDays <= 0 {
 		return input, &ValidationError{Field: "retention_days", Message: "срок хранения должен быть положительным"}
@@ -141,6 +147,9 @@ func ValidateInput(input SettingsInput) (SettingsInput, error) {
 	}
 	if _, err := time.LoadLocation(input.Timezone); err != nil {
 		return input, &ValidationError{Field: "timezone", Message: "неизвестный часовой пояс"}
+	}
+	if input.Format != FormatCustom && input.Format != FormatPlain {
+		return input, &ValidationError{Field: "format", Message: "формат должен быть custom или plain"}
 	}
 
 	return input, nil

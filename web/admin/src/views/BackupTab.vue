@@ -6,7 +6,8 @@ const settings = reactive({
   enabled: true,
   time_of_day: '03:00',
   timezone: 'Europe/Moscow',
-  retention_days: 30
+  retention_days: 30,
+  format: 'custom'
 })
 const settingsLoading = ref(true)
 const settingsLoaded = ref(false)
@@ -86,6 +87,7 @@ function applySettings(data) {
   settings.time_of_day = data.time_of_day || '03:00'
   settings.timezone = data.timezone || 'Europe/Moscow'
   settings.retention_days = data.retention_days || 30
+  settings.format = data.format || 'custom'
   available.value = data.available !== false
   unavailableReason.value = data.unavailable_reason || ''
   nextRunAt.value = data.next_run_at || null
@@ -117,7 +119,8 @@ async function saveSettings() {
         enabled: settings.enabled,
         time_of_day: settings.time_of_day,
         timezone: settings.timezone,
-        retention_days: Number(settings.retention_days)
+        retention_days: Number(settings.retention_days),
+        format: settings.format
       })
     })
     applySettings(data)
@@ -286,6 +289,20 @@ onUnmounted(clearPoll)
         </label>
         <p v-if="fieldErrors.retention_days" id="backup-retention-error" class="admin-error">
           {{ fieldErrors.retention_days }}
+        </p>
+        <label>
+          Формат дампа
+          <select
+            v-model="settings.format"
+            :aria-invalid="Boolean(fieldErrors.format)"
+            :aria-describedby="fieldErrors.format ? 'backup-format-error' : undefined"
+          >
+            <option value="custom">custom (.dump, pg_restore)</option>
+            <option value="plain">plain (.sql, psql)</option>
+          </select>
+        </label>
+        <p v-if="fieldErrors.format" id="backup-format-error" class="admin-error">
+          {{ fieldErrors.format }}
         </p>
         <p v-if="nextRunAt" class="admin-hint">Следующий запуск: {{ formatDate(nextRunAt) }}</p>
         <button type="submit" class="backup-action" :disabled="settingsSaving">

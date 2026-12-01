@@ -1,4 +1,4 @@
-CREATE SCHEMA review;
+CREATE SCHEMA IF NOT EXISTS review;
 
 CREATE TABLE review.queue (
     id          uuid PRIMARY KEY,

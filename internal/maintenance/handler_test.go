@@ -116,12 +116,12 @@ func TestHandlerUpdateSettings(t *testing.T) {
 	}
 
 	valid := doRequest(t, router, http.MethodPut, "/api/admin/maintenance/backup", settingsRequest{
-		Enabled: true, TimeOfDay: "04:15", Timezone: "Europe/Moscow", RetentionDays: 14,
+		Enabled: true, TimeOfDay: "04:15", Timezone: "Europe/Moscow", RetentionDays: 14, Format: FormatPlain,
 	})
 	if valid.Code != http.StatusOK {
 		t.Fatalf("корректные настройки: код %d, тело %s", valid.Code, valid.Body.String())
 	}
-	if fixture.repo.settings.TimeOfDay != "04:15" || fixture.repo.settings.RetentionDays != 14 {
+	if fixture.repo.settings.TimeOfDay != "04:15" || fixture.repo.settings.RetentionDays != 14 || fixture.repo.settings.Format != FormatPlain {
 		t.Fatalf("настройки не сохранены: %+v", fixture.repo.settings)
 	}
 }

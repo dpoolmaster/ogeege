@@ -209,14 +209,16 @@ type fakeRunner struct {
 	result    DumpResult
 	err       error
 	calls     []uuid.UUID
+	formats   []string
 }
 
 func (r *fakeRunner) Available(context.Context) (bool, string) {
 	return r.available, r.reason
 }
 
-func (r *fakeRunner) Run(_ context.Context, runID uuid.UUID) (DumpResult, error) {
+func (r *fakeRunner) Run(_ context.Context, runID uuid.UUID, format string) (DumpResult, error) {
 	r.calls = append(r.calls, runID)
+	r.formats = append(r.formats, format)
 	return r.result, r.err
 }
 
@@ -279,6 +281,7 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 			TimeOfDay:     "03:00",
 			Timezone:      "Europe/Moscow",
 			RetentionDays: 30,
+			Format:        FormatCustom,
 			UpdatedAt:     now,
 		}),
 		runner:     &fakeRunner{available: true},
@@ -379,6 +382,19 @@ func TestUpdateSettings(t *testing.T) {
 	}
 	if disabled.NextRunAt != nil {
 		t.Fatal("выключенное расписание имеет время следующего запуска")
+	}
+}
+
+func TestRunDumpUsesConfiguredFormat(t *testing.T) {
+	fixture := newServiceFixture(t)
+	fixture.repo.settings.Format = FormatPlain
+
+	runID := uuid.Must(uuid.NewV7())
+	if _, err := fixture.service.RunDump(context.Background(), runID); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(fixture.runner.formats) != 1 || fixture.runner.formats[0] != FormatPlain {
+		t.Fatalf("форматы запуска = %v", fixture.runner.formats)
 	}
 }
 

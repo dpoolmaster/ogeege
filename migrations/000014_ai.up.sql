@@ -1,4 +1,4 @@
-CREATE SCHEMA ai;
+CREATE SCHEMA IF NOT EXISTS ai;
 
 CREATE TABLE ai.prompt_templates (
     id              uuid PRIMARY KEY,

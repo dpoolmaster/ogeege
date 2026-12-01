@@ -36,6 +36,11 @@ func TestValidateInput(t *testing.T) {
 			input:     SettingsInput{Enabled: true, TimeOfDay: "03:00", Timezone: "Europe/Moscow", RetentionDays: 0},
 			wantField: "retention_days",
 		},
+		{
+			name:      "неизвестный формат",
+			input:     SettingsInput{Enabled: true, TimeOfDay: "03:00", Timezone: "Europe/Moscow", RetentionDays: 30, Format: "tar"},
+			wantField: "format",
+		},
 	}
 
 	for _, tt := range tests {

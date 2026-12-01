@@ -38,7 +38,7 @@ func newTestRunner(t *testing.T, script string, timeout time.Duration) (*DumpRun
 func TestDumpRunnerSuccess(t *testing.T) {
 	runner, dir := newTestRunner(t, "#!/bin/sh\nprintf 'dumpdata'\nexit 0\n", 5*time.Second)
 
-	result, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()))
+	result, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()), FormatCustom)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestDumpRunnerSuccess(t *testing.T) {
 func TestDumpRunnerFailure(t *testing.T) {
 	runner, dir := newTestRunner(t, "#!/bin/sh\necho 'dump failed' >&2\nexit 2\n", 5*time.Second)
 
-	_, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()))
+	_, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()), FormatCustom)
 	if err == nil {
 		t.Fatal("ожидалась ошибка")
 	}
@@ -93,7 +93,7 @@ func TestDumpRunnerTimeout(t *testing.T) {
 	runner, dir := newTestRunner(t, "#!/bin/sh\nsleep 5\n", 100*time.Millisecond)
 
 	started := time.Now()
-	_, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()))
+	_, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()), FormatCustom)
 	if err == nil {
 		t.Fatal("ожидалась ошибка таймаута")
 	}
@@ -137,13 +137,28 @@ func TestDatabaseConnFromURL(t *testing.T) {
 	}
 }
 
+func TestDumpRunnerPlainFormat(t *testing.T) {
+	runner, dir := newTestRunner(t, "#!/bin/sh\nprintf 'SELECT 1;'\n", 5*time.Second)
+
+	result, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()), FormatPlain)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if !strings.HasSuffix(result.FileName, ".sql") {
+		t.Fatalf("имя файла = %q", result.FileName)
+	}
+	if _, err := os.Stat(filepath.Join(dir, result.FileName)); err != nil {
+		t.Fatalf("файл не создан: %v", err)
+	}
+}
+
 func TestPgDumpArgsExcludePassword(t *testing.T) {
 	conn, err := databaseConnFromURL("postgres://user:secret@localhost:5432/oge?sslmode=disable")
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
 
-	args := pgDumpArgs(conn)
+	args := pgDumpArgs(conn, FormatCustom)
 	joined := strings.Join(args, " ")
 	if strings.Contains(joined, "secret") {
 		t.Fatalf("пароль попал в аргументы: %s", joined)
@@ -152,6 +167,11 @@ func TestPgDumpArgsExcludePassword(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("аргументы %q не содержат %q", joined, want)
 		}
+	}
+
+	plain := strings.Join(pgDumpArgs(conn, FormatPlain), " ")
+	if !strings.Contains(plain, "-Fp") {
+		t.Fatalf("аргументы plain = %q", plain)
 	}
 }
 
@@ -199,7 +219,7 @@ func TestDumpRunnerAvailability(t *testing.T) {
 func TestDumpRunnerRunUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	runner := NewDumpRunner(DumpOptions{Dir: dir, PgDumpPath: "definitely-not-a-real-pg-dump-binary", Timeout: time.Second})
-	_, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()))
+	_, err := runner.Run(context.Background(), uuid.Must(uuid.NewV7()), FormatCustom)
 	if err == nil || !strings.Contains(err.Error(), "pg_dump") {
 		t.Fatalf("ожидалась ошибка недоступности, получено %v", err)
 	}

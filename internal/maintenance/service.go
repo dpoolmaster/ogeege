@@ -112,6 +112,7 @@ func (s *Service) UpdateSettings(ctx context.Context, actor Actor, input Setting
 		TimeOfDay:     validated.TimeOfDay,
 		Timezone:      validated.Timezone,
 		RetentionDays: validated.RetentionDays,
+		Format:        validated.Format,
 		UpdatedAt:     now,
 		UpdatedBy:     &actor.ID,
 	}
@@ -265,9 +266,14 @@ func (s *Service) ClaimPending(ctx context.Context) (*BackupRun, error) {
 	return s.repo.ClaimPendingRun(ctx, s.db, s.clock.Now())
 }
 
-// RunDump выполняет дамп захваченного запуска.
+// RunDump выполняет дамп захваченного запуска в настроенном формате.
 func (s *Service) RunDump(ctx context.Context, runID uuid.UUID) (DumpResult, error) {
-	return s.runner.Run(ctx, runID)
+	settings, err := s.repo.GetSettings(ctx, s.db)
+	if err != nil {
+		return DumpResult{}, err
+	}
+
+	return s.runner.Run(ctx, runID, settings.Format)
 }
 
 // CompleteRun помечает запуск успешным и применяет ретеншен.

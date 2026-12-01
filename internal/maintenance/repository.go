@@ -38,6 +38,7 @@ SELECT
     to_char(time_of_day, 'HH24:MI'),
     timezone,
     retention_days,
+    format,
     next_run_at,
     updated_at,
     updated_by
@@ -52,9 +53,10 @@ SET
     time_of_day = $2::time,
     timezone = $3,
     retention_days = $4,
-    next_run_at = $5,
-    updated_at = $6,
-    updated_by = $7
+    format = $5,
+    next_run_at = $6,
+    updated_at = $7,
+    updated_by = $8
 WHERE id = 1
 `
 
@@ -236,6 +238,7 @@ func (r *PgRepository) GetSettings(ctx context.Context, q db.Querier) (*BackupSe
 		&settings.TimeOfDay,
 		&settings.Timezone,
 		&settings.RetentionDays,
+		&settings.Format,
 		&nextRunAt,
 		&settings.UpdatedAt,
 		&updatedBy,
@@ -260,6 +263,7 @@ func (r *PgRepository) UpdateSettings(ctx context.Context, q db.Querier, setting
 		settings.TimeOfDay,
 		settings.Timezone,
 		settings.RetentionDays,
+		settings.Format,
 		settings.NextRunAt,
 		settings.UpdatedAt,
 		settings.UpdatedBy,

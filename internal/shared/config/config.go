@@ -64,7 +64,6 @@ type ImportConfig struct {
 type BackupConfig struct {
 	Dir            string
 	PgDumpPath     string
-	Format         string
 	Timeout        time.Duration
 	WorkerInterval time.Duration
 }
@@ -234,7 +233,6 @@ type rawConfig struct {
 	ImportWorkerInterval    string `env:"IMPORT_WORKER_INTERVAL_SECONDS" env-default:"30"`
 	BackupDir               string `env:"BACKUP_DIR" env-default:"/var/backups/oge-ege"`
 	BackupPgDumpPath        string `env:"BACKUP_PG_DUMP_PATH" env-default:"pg_dump"`
-	BackupFormat            string `env:"BACKUP_FORMAT" env-default:"custom"`
 	BackupTimeoutSeconds    string `env:"BACKUP_TIMEOUT_SECONDS" env-default:"3600"`
 	BackupWorkerInterval    string `env:"BACKUP_WORKER_INTERVAL_SECONDS" env-default:"30"`
 }
@@ -346,10 +344,6 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	}
 	backupDir := optionalString(raw.BackupDir, "/var/backups/oge-ege")
 	backupPgDumpPath := optionalString(raw.BackupPgDumpPath, "pg_dump")
-	backupFormat := normalizeEnum(optionalString(raw.BackupFormat, "custom"))
-	if !isOneOf(backupFormat, "custom", "plain") {
-		errs.addf("переменная BACKUP_FORMAT должна быть одной из: custom, plain")
-	}
 	backupTimeout := parseInt(&errs, "BACKUP_TIMEOUT_SECONDS", raw.BackupTimeoutSeconds, 1, 86400)
 	backupWorkerInterval := parseInt(&errs, "BACKUP_WORKER_INTERVAL_SECONDS", raw.BackupWorkerInterval, 1, 3600)
 
@@ -427,7 +421,6 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		Backup: BackupConfig{
 			Dir:            backupDir,
 			PgDumpPath:     backupPgDumpPath,
-			Format:         backupFormat,
 			Timeout:        time.Duration(backupTimeout) * time.Second,
 			WorkerInterval: time.Duration(backupWorkerInterval) * time.Second,
 		},

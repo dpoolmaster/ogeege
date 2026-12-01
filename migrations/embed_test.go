@@ -7,7 +7,7 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 23 {
-		t.Fatalf("версия = %d, ожидалась 23", version)
+	if version != 24 {
+		t.Fatalf("версия = %d, ожидалась 24", version)
 	}
 }

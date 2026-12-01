@@ -49,6 +49,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		    time_of_day = '03:00',
 		    timezone = 'Europe/Moscow',
 		    retention_days = 30,
+		    format = 'custom',
 		    next_run_at = NULL,
 		    updated_at = now(),
 		    updated_by = NULL
@@ -61,7 +62,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("прочитать настройки: %v", err)
 	}
-	if !defaults.Enabled || defaults.TimeOfDay != "03:00" || defaults.Timezone != "Europe/Moscow" || defaults.RetentionDays != 30 {
+	if !defaults.Enabled || defaults.TimeOfDay != "03:00" || defaults.Timezone != "Europe/Moscow" || defaults.RetentionDays != 30 || defaults.Format != FormatCustom {
 		t.Fatalf("настройки по умолчанию = %+v", defaults)
 	}
 
@@ -70,6 +71,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	updated.TimeOfDay = "04:30"
 	updated.Timezone = "UTC"
 	updated.RetentionDays = 14
+	updated.Format = FormatPlain
 	updated.UpdatedAt = time.Now().UTC()
 	if err := repo.UpdateSettings(ctx, pool, &updated); err != nil {
 		t.Fatalf("сохранить настройки: %v", err)
@@ -78,7 +80,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("прочитать настройки: %v", err)
 	}
-	if stored.Enabled || stored.TimeOfDay != "04:30" || stored.Timezone != "UTC" || stored.RetentionDays != 14 {
+	if stored.Enabled || stored.TimeOfDay != "04:30" || stored.Timezone != "UTC" || stored.RetentionDays != 14 || stored.Format != FormatPlain {
 		t.Fatalf("сохранённые настройки = %+v", stored)
 	}
 

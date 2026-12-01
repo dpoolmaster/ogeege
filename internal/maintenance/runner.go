@@ -17,6 +17,11 @@ import (
 )
 
 const (
+	// FormatCustom — сжатый custom-формат pg_dump, восстанавливается pg_restore.
+	FormatCustom = "custom"
+	// FormatPlain — текстовый SQL, восстанавливается через psql.
+	FormatPlain = "plain"
+
 	backupFilePrefix = "oge-ege"
 	runPrefixLength  = 8
 	maxStderrBytes   = 4096
@@ -27,7 +32,7 @@ const (
 // Runner выполняет дамп базы данных.
 type Runner interface {
 	Available(ctx context.Context) (bool, string)
-	Run(ctx context.Context, runID uuid.UUID) (DumpResult, error)
+	Run(ctx context.Context, runID uuid.UUID, format string) (DumpResult, error)
 }
 
 // DumpResult описывает опубликованную резервную копию.
@@ -111,9 +116,13 @@ func (r *DumpRunner) Available(_ context.Context) (bool, string) {
 }
 
 // Run создаёт дамп во временный файл и публикует его после успеха.
-func (r *DumpRunner) Run(ctx context.Context, runID uuid.UUID) (DumpResult, error) {
+func (r *DumpRunner) Run(ctx context.Context, runID uuid.UUID, format string) (DumpResult, error) {
 	if ok, reason := r.Available(ctx); !ok {
 		return DumpResult{}, errors.New(reason)
+	}
+
+	if format != FormatPlain {
+		format = FormatCustom
 	}
 
 	conn, err := databaseConnFromURL(r.databaseURL)
@@ -135,7 +144,7 @@ func (r *DumpRunner) Run(ctx context.Context, runID uuid.UUID) (DumpResult, erro
 	}
 
 	stderr := &limitedBuffer{limit: maxStderrBytes}
-	cmd := exec.CommandContext(runCtx, r.pgDumpPath, pgDumpArgs(conn)...)
+	cmd := exec.CommandContext(runCtx, r.pgDumpPath, pgDumpArgs(conn, format)...)
 	cmd.Stdout = file
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
@@ -160,7 +169,7 @@ func (r *DumpRunner) Run(ctx context.Context, runID uuid.UUID) (DumpResult, erro
 		return DumpResult{}, fmt.Errorf("проверить размер дампа: %w", err)
 	}
 
-	fileName := backupFileName(runID, time.Now().UTC())
+	fileName := backupFileName(runID, time.Now().UTC(), format)
 	finalPath := filepath.Join(r.dir, fileName)
 	if err := os.Rename(tempPath, finalPath); err != nil {
 		_ = os.Remove(tempPath)
@@ -192,13 +201,18 @@ func trimReason(reason string) string {
 	return reason[:maxReasonLength]
 }
 
-func backupFileName(runID uuid.UUID, now time.Time) string {
+func backupFileName(runID uuid.UUID, now time.Time, format string) string {
 	id := runID.String()
 	if len(id) > runPrefixLength {
 		id = id[:runPrefixLength]
 	}
 
-	return fmt.Sprintf("%s-%s-%s.dump", backupFilePrefix, now.Format("20060102T150405Z"), id)
+	extension := ".dump"
+	if format == FormatPlain {
+		extension = ".sql"
+	}
+
+	return fmt.Sprintf("%s-%s-%s%s", backupFilePrefix, now.Format("20060102T150405Z"), id, extension)
 }
 
 type databaseConn struct {
@@ -249,9 +263,14 @@ func databaseConnFromURL(raw string) (databaseConn, error) {
 }
 
 // pgDumpArgs собирает аргументы без пароля: он передаётся через PGPASSWORD.
-func pgDumpArgs(conn databaseConn) []string {
+func pgDumpArgs(conn databaseConn, format string) []string {
+	formatArg := "-Fc"
+	if format == FormatPlain {
+		formatArg = "-Fp"
+	}
+
 	args := []string{
-		"-Fc",
+		formatArg,
 		"--no-password",
 		"-h", conn.host,
 		"-p", conn.port,
