@@ -150,6 +150,16 @@ func ImageKey(taskID uuid.UUID, contentType string) (string, error) {
 	return "tasks/" + taskID.String() + "/" + name.String() + extension, nil
 }
 
+// ImageKeyFor формирует детерминированный ключ изображения по готовым идентификаторам.
+func ImageKeyFor(ownerID, fileID uuid.UUID, contentType string) (string, error) {
+	extension, ok := imageExtensions[contentType]
+	if !ok {
+		return "", fmt.Errorf("недопустимый тип файла %q", contentType)
+	}
+
+	return "tasks/" + ownerID.String() + "/" + fileID.String() + extension, nil
+}
+
 // ValidImageKey сообщает, соответствует ли ключ разрешённому формату.
 func ValidImageKey(key string) bool {
 	parts := strings.Split(key, "/")

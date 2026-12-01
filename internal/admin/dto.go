@@ -227,6 +227,8 @@ type taskResponse struct {
 	ReferenceSolutionMD string               `json:"reference_solution_md"`
 	Source              string               `json:"source"`
 	SourceRef           string               `json:"source_ref"`
+	ExternalID          string               `json:"external_id"`
+	ExternalURL         string               `json:"external_url"`
 	Status              string               `json:"status"`
 	IsPublic            bool                 `json:"is_public"`
 	Version             int                  `json:"version"`
@@ -457,7 +459,7 @@ func toTaskResponse(task *content.Task) taskResponse {
 		ID: task.ID, ExamYearID: task.ExamYearID, KimNumberID: task.KimNumberID, TopicID: task.TopicID,
 		Difficulty: string(task.Difficulty), StatementMD: task.StatementMD, AnswerSpec: task.AnswerSpec,
 		AnswerDisplay: task.AnswerDisplay, ReferenceSolutionMD: task.ReferenceSolutionMD,
-		Source: task.Source, SourceRef: task.SourceRef,
+		Source: task.Source, SourceRef: task.SourceRef, ExternalID: task.ExternalID, ExternalURL: task.ExternalURL,
 		Status: string(task.Status), IsPublic: task.IsPublic, Version: task.Version,
 		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
 		Options: make([]taskOptionResponse, 0, len(task.Options)),

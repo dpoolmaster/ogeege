@@ -112,17 +112,23 @@ func (s *Service) ListImportJobs(ctx context.Context, filter ImportJobFilter) ([
 }
 
 // RetryImportItem возвращает элемент в очередь на повторную обработку.
-// Доступно для элементов, которые не были импортированы: требующих проверки и ошибочных.
+// Доступно для элементов на проверке, с ошибкой и для импортированных
+// черновиков: повторный импорт удаляет черновик и создаёт его заново.
 func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQueueItem, error) {
 	item, err := s.repo.GetImportItem(ctx, s.db, id)
 	if err != nil {
 		return nil, err
 	}
-	if item.Status != ImportItemNeedsReview && item.Status != ImportItemFailed {
-		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке и с ошибкой")
+	if item.Status != ImportItemNeedsReview && item.Status != ImportItemFailed && item.Status != ImportItemImported {
+		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке, с ошибкой и импортированных черновиков")
 	}
 	previous := item.Status
 	now := s.clock.Now()
+	if previous == ImportItemImported {
+		if err := s.deleteImportedDraft(ctx, item); err != nil {
+			return nil, err
+		}
+	}
 	item.Status = ImportItemPending
 	item.Error = ""
 	item.ReviewReason = ""
@@ -158,6 +164,10 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 		if job.Failed > 0 {
 			job.Failed--
 		}
+	case ImportItemImported:
+		if job.Verified > 0 {
+			job.Verified--
+		}
 	}
 	job.UpdatedAt = now
 	if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
@@ -170,6 +180,38 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 	}
 
 	return item, nil
+}
+
+// deleteImportedDraft удаляет черновик, созданный предыдущим импортом, чтобы
+// элемент можно было обработать заново. Опубликованные и архивные задания не
+// затрагиваются.
+func (s *Service) deleteImportedDraft(ctx context.Context, item *ImportQueueItem) error {
+	if item.TaskID == nil {
+		return invalid("status", "у импортированного элемента нет задания")
+	}
+	task, err := s.repo.GetTask(ctx, s.db, *item.TaskID)
+	if err != nil {
+		return err
+	}
+	if task.Status != StatusDraft {
+		return invalid("status", "повторный импорт доступен только для черновиков")
+	}
+	// Ссылка элемента блокирует удаление задания, поэтому сначала снимаем её.
+	taskID := item.TaskID
+	item.TaskID = nil
+	if err := s.repo.UpdateImportItem(ctx, s.db, item); err != nil {
+		item.TaskID = taskID
+		return err
+	}
+	if err := s.DeleteTask(ctx, *taskID); err != nil {
+		item.TaskID = taskID
+		if restoreErr := s.repo.UpdateImportItem(ctx, s.db, item); restoreErr != nil {
+			return restoreErr
+		}
+		return err
+	}
+
+	return nil
 }
 
 // StartImportJob переводит работу в running.
@@ -759,6 +801,7 @@ func canTransitionImportItem(from, to ImportItemStatus) bool {
 		ImportItemVerified:       {ImportItemImported, ImportItemFailed, ImportItemDuplicate},
 		ImportItemNeedsReview:    {ImportItemVerified, ImportItemImported, ImportItemFailed},
 		ImportItemFailed:         {ImportItemPending},
+		ImportItemImported:       {ImportItemPending},
 	}
 	for _, candidate := range allowed[from] {
 		if candidate == to {

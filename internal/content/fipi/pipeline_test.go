@@ -177,6 +177,23 @@ func (f *fakeFetcher) Fetch(_ context.Context, rawURL string) (*ParsedTask, erro
 	return task, nil
 }
 
+type fakeImagePersister struct {
+	sourceURL string
+	stored    []content.ImportImage
+	calls     int
+}
+
+func (p *fakeImagePersister) Persist(_ context.Context, sourceURL string, images []content.ImportImage) ([]content.ImportImage, error) {
+	p.calls++
+	p.sourceURL = sourceURL
+	p.stored = make([]content.ImportImage, len(images))
+	for index, image := range images {
+		p.stored[index] = content.ImportImage{URL: "/media/tasks/stored/" + image.URL, Alt: image.Alt}
+	}
+
+	return p.stored, nil
+}
+
 type fakeResolver struct {
 	number int
 	found  bool
@@ -194,6 +211,7 @@ type pipelineFixture struct {
 	ai        *fakeSuggester
 	source    *fakeSource
 	resolver  *fakeResolver
+	fetcher   *fakeFetcher
 	pipeline  *Pipeline
 	url       string
 	catalog   *fakeCatalog
@@ -260,7 +278,7 @@ func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Ver
 	})
 
 	return &pipelineFixture{
-		store: store, ai: ai, source: source, resolver: resolver, pipeline: pipeline, url: taskURL,
+		store: store, ai: ai, source: source, resolver: resolver, fetcher: fetcher, pipeline: pipeline, url: taskURL,
 		catalog: catalog, yearID: yearID, topicID: topicID, kimID: kimID, elementID: elementID,
 	}
 }
@@ -296,6 +314,33 @@ func TestPipelineSuccess(t *testing.T) {
 	}
 	// Элемент должен пройти допустимую цепочку pending → parsed → mapped.
 	assertSavedSequence(t, fixture.store.saved, content.ImportItemParsed, content.ImportItemMapped)
+}
+
+func TestPipelineStoresImagesAndRewritesStatement(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+	imageURL := "https://oge.fipi.ru/docs/DE0E/questions/a.png"
+	fixture.fetcher.tasks[fixture.url].StatementMD = "![](https://oge.fipi.ru/docs/DE0E/questions/a.png) 2+2"
+	fixture.fetcher.tasks[fixture.url].Images = []content.ImportImage{{URL: imageURL, Alt: "Схема"}}
+	persister := &fakeImagePersister{}
+	fixture.pipeline.images = persister
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemImported {
+		t.Fatalf("статус элемента = %s, ожидался imported", item.Status)
+	}
+	if persister.calls != 1 || persister.sourceURL != fixture.url {
+		t.Fatalf("вызовов сохранения = %d, источник = %q", persister.calls, persister.sourceURL)
+	}
+	if item.StatementMD != "![](/media/tasks/stored/"+imageURL+") 2+2" {
+		t.Fatalf("условие = %q", item.StatementMD)
+	}
+	if len(item.Images) != 1 || item.Images[0].URL != "/media/tasks/stored/"+imageURL {
+		t.Fatalf("изображения = %+v", item.Images)
+	}
 }
 
 // assertSavedSequence проверяет, что статусы сохранены в указанном порядке.

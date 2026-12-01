@@ -83,6 +83,17 @@ const formTopics = computed(() => {
   return topics.value.filter((topic) => topic.exam_id === year.exam_id)
 })
 
+const imagePattern = /!\[[^\]]*\]\(([^)\s]+)\)/
+
+function statementImage(markdown) {
+  const match = (markdown || '').match(imagePattern)
+  return match ? match[1] : ''
+}
+
+function statementText(markdown) {
+  return (markdown || '').replace(imagePattern, '').replace(/\s+/g, ' ').trim().slice(0, 80)
+}
+
 function onFilterYearChange() {
   filter.kim_number_id = ''
   filter.topic_id = ''
@@ -320,7 +331,7 @@ onMounted(() => {
     </label>
     <label>
       Поиск
-      <input v-model="filter.query" placeholder="Поиск" />
+      <input v-model="filter.query" placeholder="Условие или код ФИПИ" />
     </label>
     <button type="submit">Фильтр</button>
   </form>
@@ -424,10 +435,18 @@ onMounted(() => {
   </form>
 
   <table>
-    <thead><tr><th>Условие</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
+    <thead><tr><th>Условие</th><th>Код ФИПИ</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
     <tbody>
       <tr v-for="item in items" :key="item.id">
-        <td>{{ item.statement_md.slice(0, 80) }}</td>
+        <td>
+          <span>{{ statementText(item.statement_md) }}</span>
+          <img v-if="statementImage(item.statement_md)" :src="statementImage(item.statement_md)" alt="" class="admin-task-thumb" />
+        </td>
+        <td>
+          <a v-if="item.external_url" :href="item.external_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.external_url }}</a>
+          <span v-else-if="item.external_id">{{ item.external_id }}</span>
+          <span v-else>—</span>
+        </td>
         <td>{{ item.status }}</td>
         <td>{{ item.version }}</td>
         <td class="admin-actions">

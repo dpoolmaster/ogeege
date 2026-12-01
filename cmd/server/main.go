@@ -217,6 +217,7 @@ func run() error {
 			External:        fipi.NewSdamgiaSource(externalClient, cfg.Import.SdamgiaBaseURL, 3),
 			ExternalMatcher: fipi.NewExternalMatcher(0.6),
 			Positions:       positions,
+			Images:          fipi.NewStorageImagePersister(client, storageStore),
 			Clock:           clk,
 			Logger:          logger,
 		})

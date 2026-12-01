@@ -207,6 +207,8 @@ type Task struct {
 	ReferenceSolutionMD string
 	Source              string
 	SourceRef           string
+	ExternalID          string
+	ExternalURL         string
 	Status              Status
 	IsPublic            bool
 	ContentHash         []byte

@@ -32,7 +32,21 @@ const taskColumns = `
     version,
     created_by,
     created_at,
-    updated_at
+    updated_at,
+    COALESCE((
+        SELECT ii.external_id
+        FROM content.import_items ii
+        WHERE ii.task_id = content.tasks.id
+        ORDER BY (ii.source = 'fipi') DESC, ii.created_at
+        LIMIT 1
+    ), ''),
+    COALESCE((
+        SELECT ii.source_url
+        FROM content.import_items ii
+        WHERE ii.task_id = content.tasks.id
+        ORDER BY (ii.source = 'fipi') DESC, ii.created_at
+        LIMIT 1
+    ), '')
 `
 
 const createTaskQuery = `
@@ -88,7 +102,14 @@ WHERE ($1::uuid IS NULL OR id > $1)
   AND ($3::uuid IS NULL OR kim_number_id = $3)
   AND ($4::uuid IS NULL OR topic_id = $4)
   AND ($5::text IS NULL OR status = $5)
-  AND ($6::text = '' OR statement_md ILIKE '%' || $6 || '%')
+  AND ($6::text = ''
+      OR statement_md ILIKE '%' || $6 || '%'
+      OR EXISTS (
+          SELECT 1
+          FROM content.import_items ii
+          WHERE ii.task_id = content.tasks.id
+            AND ii.external_id ILIKE '%' || $6 || '%'
+      ))
 ORDER BY id
 LIMIT $7
 `
@@ -447,6 +468,8 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.CreatedBy,
 		&task.CreatedAt,
 		&task.UpdatedAt,
+		&task.ExternalID,
+		&task.ExternalURL,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

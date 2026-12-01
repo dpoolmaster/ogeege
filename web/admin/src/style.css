@@ -690,3 +690,13 @@ body {
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
 }
+
+.admin-task-thumb {
+  display: block;
+  max-width: 120px;
+  max-height: 90px;
+  margin-top: 0.5rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  object-fit: contain;
+}

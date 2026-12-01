@@ -66,6 +66,26 @@ func TestImageKey(t *testing.T) {
 	}
 }
 
+func TestImageKeyForIsDeterministic(t *testing.T) {
+	ownerID := uuid.Must(uuid.NewV7())
+	fileID := uuid.Must(uuid.NewV7())
+
+	first, err := ImageKeyFor(ownerID, fileID, "image/png")
+	if err != nil {
+		t.Fatalf("ImageKeyFor: %v", err)
+	}
+	second, err := ImageKeyFor(ownerID, fileID, "image/png")
+	if err != nil {
+		t.Fatalf("ImageKeyFor: %v", err)
+	}
+	if first != second || !ValidImageKey(first) {
+		t.Fatalf("ключи %q и %q", first, second)
+	}
+	if _, err := ImageKeyFor(ownerID, fileID, "text/plain"); err == nil {
+		t.Fatal("ожидалась ошибка для недопустимого типа")
+	}
+}
+
 func TestValidImageKeyRejectsForeignKeys(t *testing.T) {
 	valid := "tasks/" + uuid.Must(uuid.NewV7()).String() + "/" + uuid.Must(uuid.NewV7()).String() + ".png"
 

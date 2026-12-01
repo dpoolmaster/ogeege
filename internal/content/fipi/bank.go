@@ -49,6 +49,10 @@ func bankTaskURL(baseURL, proj, number, guid string) string {
 		return bankQuestionsURL(baseURL)
 	}
 	query := parsed.Query()
+	// Банк отдаёт одно задание только при search=1; без него questions.php
+	// возвращает весь общий список, и ссылка ведёт не на то задание.
+	query.Set("search", "1")
+	query.Set("pagesize", "10")
 	query.Set("proj", proj)
 	if number != "" {
 		query.Set("qid", number)

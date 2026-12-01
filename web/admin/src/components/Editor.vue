@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
+import Image from '@tiptap/extension-image'
 import { createLowlight, common } from 'lowlight'
 import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
@@ -23,7 +24,8 @@ const editor = useEditor({
   content: marked.parse(props.modelValue || ''),
   extensions: [
     StarterKit.configure({ codeBlock: false }),
-    CodeBlockLowlight.configure({ lowlight })
+    CodeBlockLowlight.configure({ lowlight }),
+    Image.configure({ inline: true })
   ],
   onUpdate: ({ editor }) => {
     const markdown = turndown.turndown(editor.getHTML())

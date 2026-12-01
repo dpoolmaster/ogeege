@@ -8,6 +8,21 @@ import (
 	"oge-ege/internal/content"
 )
 
+func TestToTaskResponseCopiesExternalID(t *testing.T) {
+	task := &content.Task{
+		ID: uuid.Must(uuid.NewV7()), Source: "fipi",
+		SourceRef:   "https://ege.fipi.ru/bank/questions.php?qid=45B944",
+		ExternalID:  "45B944",
+		ExternalURL: "https://ege.fipi.ru/bank/questions.php?search=1&pagesize=10&proj=AC437B34557F88EA4115D2F374B0A07B&qid=45B944",
+	}
+
+	response := toTaskResponse(task)
+
+	if response.ExternalID != "45B944" || response.ExternalURL != task.ExternalURL {
+		t.Fatalf("ответ = %+v", response)
+	}
+}
+
 func TestAttachKimTopicCodes(t *testing.T) {
 	first := uuid.Must(uuid.NewV7())
 	second := uuid.Must(uuid.NewV7())

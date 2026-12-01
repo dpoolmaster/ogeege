@@ -65,6 +65,7 @@ type PipelineOptions struct {
 	External        ExternalSource
 	ExternalMatcher *ExternalMatcher
 	Positions       PositionResolver
+	Images          ImagePersister
 	Clock           clock.Clock
 	Logger          *slog.Logger
 }
@@ -80,6 +81,7 @@ type Pipeline struct {
 	external        ExternalSource
 	externalMatcher *ExternalMatcher
 	positions       PositionResolver
+	images          ImagePersister
 	clock           clock.Clock
 	logger          *slog.Logger
 }
@@ -103,6 +105,7 @@ func NewPipeline(opts PipelineOptions) *Pipeline {
 		external:        opts.External,
 		externalMatcher: opts.ExternalMatcher,
 		positions:       opts.Positions,
+		images:          opts.Images,
 		clock:           opts.Clock,
 		logger:          opts.Logger,
 	}
@@ -261,6 +264,19 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 	parsed, err := p.fetcher.Fetch(ctx, item.SourceURL)
 	if err != nil {
 		return p.failItem(ctx, job, item, err)
+	}
+
+	if p.images != nil && len(parsed.Images) > 0 {
+		pageURL := firstNonEmpty(parsed.URL, item.SourceURL)
+		stored, err := p.images.Persist(ctx, pageURL, parsed.Images)
+		if err != nil {
+			return p.failItem(ctx, job, item, fmt.Errorf("сохранить изображения: %w", err))
+		}
+		parsed.StatementMD = replaceImageURLs(parsed.StatementMD, parsed.Images, stored)
+		for index := range parsed.Options {
+			parsed.Options[index].ContentMD = replaceImageURLs(parsed.Options[index].ContentMD, parsed.Images, stored)
+		}
+		parsed.Images = stored
 	}
 
 	item.ExternalGUID = firstNonEmpty(parsed.GUID, item.ExternalGUID)

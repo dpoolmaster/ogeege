@@ -282,6 +282,9 @@ function onDialogClose() {
 }
 
 async function retryItem(item) {
+  if (item.status === 'imported' && !window.confirm('Повторный импорт удалит текущий черновик задания и создаст его заново. Продолжить?')) {
+    return
+  }
   error.value = ''
   try {
     await api(`/admin/import/items/${item.id}/retry`, { method: 'POST' })
@@ -564,7 +567,7 @@ onUnmounted(stopPolling)
           <td>{{ item.review_reason || item.error || '—' }}</td>
           <td class="admin-actions">
             <button @click="openItem(item)">Открыть</button>
-            <button v-if="['needs_review', 'failed'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
+            <button v-if="['needs_review', 'failed', 'imported'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
           </td>
         </tr>
       </tbody>
@@ -619,7 +622,7 @@ onUnmounted(stopPolling)
           <p v-if="card.item.source_url" class="review-work__meta">
             <a :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
           </p>
-          <p v-if="['needs_review', 'failed'].includes(card.item.status)" class="admin-actions">
+          <p v-if="['needs_review', 'failed', 'imported'].includes(card.item.status)" class="admin-actions">
             <button @click="retryItem(card.item)">Повторить обработку</button>
           </p>
         </div>

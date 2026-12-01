@@ -127,7 +127,7 @@ func TestParseBankList(t *testing.T) {
 	if len(first.KESCodes) != 1 || first.KESCodes[0] != "7" {
 		t.Fatalf("КЭС = %v, ожидался [7]", first.KESCodes)
 	}
-	wantURL := "https://oge.fipi.ru/bank/questions.php?guid=00048BBEB81FA06F4CD9D713B8A500DE&proj=DE0E276E497AB3784C3FC4CC20248DC0&qid=45B944"
+	wantURL := "https://oge.fipi.ru/bank/questions.php?guid=00048BBEB81FA06F4CD9D713B8A500DE&pagesize=10&proj=DE0E276E497AB3784C3FC4CC20248DC0&qid=45B944&search=1"
 	if first.URL != wantURL {
 		t.Fatalf("URL = %q, ожидался %q", first.URL, wantURL)
 	}

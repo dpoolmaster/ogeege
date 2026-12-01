@@ -121,6 +121,31 @@ func (r *importTestRepo) GetTaskByHashInYear(_ context.Context, _ db.Querier, ex
 	return nil, ErrNotFound
 }
 
+func (r *importTestRepo) GetTask(_ context.Context, _ db.Querier, id uuid.UUID) (*Task, error) {
+	for index := range r.tasks {
+		if r.tasks[index].ID == id {
+			return &r.tasks[index], nil
+		}
+	}
+
+	return nil, ErrNotFound
+}
+
+func (r *importTestRepo) DeleteTask(_ context.Context, _ db.Querier, id uuid.UUID) error {
+	for index := range r.tasks {
+		if r.tasks[index].ID == id {
+			r.tasks = append(r.tasks[:index], r.tasks[index+1:]...)
+			return nil
+		}
+	}
+
+	return ErrNotFound
+}
+
+func (r *importTestRepo) ListDeleteBlockers(context.Context, db.Querier, DeleteTarget, uuid.UUID) ([]RelatedObject, error) {
+	return nil, nil
+}
+
 func (r *importTestRepo) GetImportPreset(_ context.Context, _ db.Querier, examID uuid.UUID) (*ImportPreset, error) {
 	preset, ok := r.presets[examID]
 	if !ok {
@@ -177,7 +202,7 @@ func TestImportItemTransitions(t *testing.T) {
 		{name: "ожидание ответа в подтверждение", from: ImportItemAwaitingAnswer, to: ImportItemVerified, want: true},
 		{name: "подтверждение в импорт", from: ImportItemVerified, to: ImportItemImported, want: true},
 		{name: "повтор статуса идемпотентен", from: ImportItemVerified, to: ImportItemVerified, want: true},
-		{name: "нельзя из импорта обратно в ожидание", from: ImportItemImported, to: ImportItemPending, want: false},
+		{name: "импортированный черновик можно повторить", from: ImportItemImported, to: ImportItemPending, want: true},
 		{name: "нельзя из дубликата в подтверждение", from: ImportItemDuplicate, to: ImportItemVerified, want: false},
 		{name: "ошибку можно повторить", from: ImportItemFailed, to: ImportItemPending, want: true},
 		{name: "нельзя из ожидания сразу в импорт", from: ImportItemPending, to: ImportItemImported, want: false},
@@ -611,6 +636,58 @@ func TestRetryImportItemResetsItemAndCounters(t *testing.T) {
 	job := repo.jobs[jobID]
 	if job.Processed != 2 || job.NeedsReview != 0 {
 		t.Fatalf("счётчики работы = processed %d, needs_review %d", job.Processed, job.NeedsReview)
+	}
+}
+
+func TestRetryImportItemDeletesDraftAndResetsItem(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	taskID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobCompleted, Processed: 1, Verified: 1}
+	repo.tasks = []Task{{ID: taskID, Status: StatusDraft}}
+	repo.items = []ImportQueueItem{{
+		ID: itemID, JobID: jobID, Status: ImportItemImported, TaskID: &taskID,
+	}}
+	service := newImportTestService(repo, now)
+
+	item, err := service.RetryImportItem(context.Background(), itemID)
+	if err != nil {
+		t.Fatalf("повторить импортированный элемент: %v", err)
+	}
+	if item.Status != ImportItemPending || item.TaskID != nil {
+		t.Fatalf("элемент = %+v", item)
+	}
+	if len(repo.tasks) != 0 {
+		t.Fatalf("черновик не удалён: %+v", repo.tasks)
+	}
+	job := repo.jobs[jobID]
+	if job.Processed != 0 || job.Verified != 0 || job.Status != ImportJobRunning {
+		t.Fatalf("работа = %+v", job)
+	}
+}
+
+func TestRetryImportItemKeepsPublishedTask(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	taskID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobCompleted, Processed: 1, Verified: 1}
+	repo.tasks = []Task{{ID: taskID, Status: StatusPublished}}
+	repo.items = []ImportQueueItem{{
+		ID: itemID, JobID: jobID, Status: ImportItemImported, TaskID: &taskID,
+	}}
+	service := newImportTestService(repo, now)
+
+	_, err := service.RetryImportItem(context.Background(), itemID)
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Field != "status" {
+		t.Fatalf("ожидалась ошибка поля status, получено %v", err)
+	}
+	if len(repo.tasks) != 1 || repo.items[0].TaskID == nil {
+		t.Fatalf("опубликованное задание затронуто: tasks=%+v item=%+v", repo.tasks, repo.items[0])
 	}
 }
 
