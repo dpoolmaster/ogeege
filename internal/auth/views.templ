@@ -170,3 +170,15 @@ templ LogoutPage(data PageData) {
 		</p>
 	}
 }
+
+templ ForbiddenPage(data PageData) {
+	@render.Layout(render.Chrome{Brand: data.Brand}, "Доступ запрещён") {
+		<hgroup>
+			<h1>Доступ запрещён</h1>
+			<p>Раздел доступен методистам и администраторам.</p>
+		</hgroup>
+		<p>
+			<a href="/account">Вернуться в аккаунт</a>
+		</p>
+	}
+}

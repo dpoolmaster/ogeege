@@ -35,12 +35,18 @@ var tracks = []trackSpec{
 	{code: "ege_math_base", title: "ЕГЭ математика (база)", durationMinutes: 180, part1Count: 21, lastNumber: 21, scoreMode: scoreModeGrade},
 }
 
+// Options управляет составом стартового контента.
+type Options struct {
+	// SkipContent отключает создание тем, теории, заданий и демонстрационного пробника.
+	SkipContent bool
+}
+
 // Run создаёт демонстрационный контент; повторный запуск не создаёт дубликатов.
-func Run(ctx context.Context, service *content.Service, logger *slog.Logger) error {
+func Run(ctx context.Context, service *content.Service, logger *slog.Logger, opts Options) error {
 	year := examYearForDate(time.Now())
 
 	for _, spec := range tracks {
-		if err := seedTrack(ctx, service, logger, spec, year); err != nil {
+		if err := seedTrack(ctx, service, logger, spec, year, opts); err != nil {
 			return fmt.Errorf("заполнить трек %s: %w", spec.code, err)
 		}
 	}
@@ -57,7 +63,7 @@ func examYearForDate(now time.Time) int {
 	return now.Year()
 }
 
-func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logger, spec trackSpec, year int) error {
+func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logger, spec trackSpec, year int, opts Options) error {
 	exam, err := service.GetExamByCode(ctx, spec.code)
 	if errors.Is(err, content.ErrNotFound) {
 		exam, err = service.CreateExam(ctx, content.ExamInput{
@@ -93,16 +99,30 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		}
 	}
 
+	kimNumbers, err := ensureKimNumbers(ctx, service, examYear.ID, spec)
+	if err != nil {
+		return err
+	}
+
+	if err := ensureRubrics(ctx, service, examYear.ID, kimNumbers); err != nil {
+		return err
+	}
+
+	if err := ensureScoreScale(ctx, service, examYear, kimNumbers, spec.scoreMode); err != nil {
+		return err
+	}
+
+	if opts.SkipContent {
+		logger.Info("структура трека подготовлена без контента", "code", spec.code, "year", year, "kim_numbers", len(kimNumbers))
+
+		return nil
+	}
+
 	parent, err := ensureTopic(ctx, service, exam.ID, nil, "algebra", "Алгебра", 1)
 	if err != nil {
 		return err
 	}
 	child, err := ensureTopic(ctx, service, exam.ID, &parent.ID, "numbers", "Числа и вычисления", 1)
-	if err != nil {
-		return err
-	}
-
-	kimNumbers, err := ensureKimNumbers(ctx, service, examYear.ID, spec)
 	if err != nil {
 		return err
 	}
@@ -124,15 +144,7 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		return err
 	}
 
-	if err := ensureRubrics(ctx, service, examYear.ID, kimNumbers); err != nil {
-		return err
-	}
-
 	if err := ensureVariant(ctx, service, examYear, kimNumbers); err != nil {
-		return err
-	}
-
-	if err := ensureScoreScale(ctx, service, examYear, kimNumbers, spec.scoreMode); err != nil {
 		return err
 	}
 

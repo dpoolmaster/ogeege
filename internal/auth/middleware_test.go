@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,60 @@ func TestRequireRoleWithoutAuthentication(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("статус = %d", rec.Code)
+	}
+}
+
+func TestRequireRolePage(t *testing.T) {
+	tests := []struct {
+		name       string
+		role       Role
+		wantStatus int
+	}{
+		{name: "ученик", role: RoleStudent, wantStatus: http.StatusForbidden},
+		{name: "родитель", role: RoleParent, wantStatus: http.StatusForbidden},
+		{name: "методист", role: RoleMethodist, wantStatus: http.StatusOK},
+		{name: "администратор", role: RoleAdmin, wantStatus: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			router := gin.New()
+			router.GET("/admin",
+				func(c *gin.Context) {
+					c.Set(userContextKey, &User{Role: tt.role})
+					c.Next()
+				},
+				RequireRolePage("Верно", RoleMethodist, RoleAdmin),
+				func(c *gin.Context) { c.Status(http.StatusOK) },
+			)
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin", nil))
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("статус = %d, ожидался %d", rec.Code, tt.wantStatus)
+			}
+			if tt.wantStatus == http.StatusForbidden && !strings.Contains(rec.Body.String(), "Доступ запрещён") {
+				t.Fatalf("тело ответа не содержит сообщение об отказе: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestRequireRolePageWithoutAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/admin", RequireRolePage("Верно", RoleMethodist, RoleAdmin), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin", nil))
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d, ожидался %d", rec.Code, http.StatusSeeOther)
+	}
+	if location := rec.Header().Get("Location"); location != "/login" {
+		t.Fatalf("Location = %q, ожидался /login", location)
 	}
 }
 

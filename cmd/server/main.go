@@ -233,7 +233,7 @@ func run() error {
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
 		Routes: func(router *gin.Engine) {
-			registerRoutes(router, authService, authHandler, profileHandler, learningHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
+			registerRoutes(router, cfg.App.BrandName, authService, authHandler, profileHandler, learningHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
 		},
 	})
 
@@ -286,6 +286,7 @@ func run() error {
 
 func registerRoutes(
 	router *gin.Engine,
+	brand string,
 	authService *auth.Service,
 	authHandler *auth.Handler,
 	profileHandler *profile.Handler,
@@ -359,8 +360,9 @@ func registerRoutes(
 	helpHandler.Register(helpGroup)
 
 	router.GET("/media/*key", apiLimiter.Middleware(httpserver.ClientIPKey), storage.MediaHandler(storageStore))
-	router.GET("/admin", webadmin.Handler())
-	router.GET("/admin/*path", webadmin.Handler())
+	adminPages := router.Group("/admin", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleMethodist, auth.RoleAdmin))
+	adminPages.GET("", webadmin.Handler())
+	adminPages.GET("/*path", webadmin.Handler())
 
 	publicGroup := router.Group("", auth.OptionalAuth(authService))
 	publicHandler.Register(publicGroup, apiLimiter)

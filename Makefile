@@ -21,7 +21,8 @@ migrate-down:
 	go run ./cmd/migrate down 1
 
 db-reset:
-	./scripts/db-reset.sh
+#	./scripts/db-reset.sh $(ARGS)
+	./scripts/db-reset.sh --skip-content
 
 seed:
 	go run ./cmd/seed

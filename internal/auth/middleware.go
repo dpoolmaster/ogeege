@@ -1,11 +1,13 @@
 package auth
 
 import (
+	"bytes"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"oge-ege/internal/shared/httpserver"
+	"oge-ege/internal/shared/render"
 )
 
 const (
@@ -110,6 +112,35 @@ func RequireRole(roles ...Role) gin.HandlerFunc {
 		}
 		if _, ok := allowed[user.Role]; !ok {
 			httpserver.AbortWithError(c, http.StatusForbidden, "forbidden", "Недостаточно прав")
+			return
+		}
+
+		c.Next()
+	}
+}
+
+// RequireRolePage проверяет роль для HTML-страниц и при отказе показывает страницу 403.
+func RequireRolePage(brand string, roles ...Role) gin.HandlerFunc {
+	allowed := make(map[Role]struct{}, len(roles))
+	for _, role := range roles {
+		allowed[role] = struct{}{}
+	}
+
+	return func(c *gin.Context) {
+		user, ok := CurrentUser(c)
+		if !ok {
+			c.Redirect(http.StatusSeeOther, "/login")
+			c.Abort()
+			return
+		}
+		if _, ok := allowed[user.Role]; !ok {
+			var buf bytes.Buffer
+			if err := render.Component(c.Request.Context(), &buf, ForbiddenPage(PageData{Brand: brand})); err != nil {
+				c.AbortWithStatus(http.StatusInternalServerError)
+				return
+			}
+			c.Data(http.StatusForbidden, "text/html; charset=utf-8", buf.Bytes())
+			c.Abort()
 			return
 		}
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 
@@ -17,13 +19,23 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "seed: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
+	fs := flag.NewFlagSet("seed", flag.ContinueOnError)
+	skipContent := fs.Bool("skip-content", false, "не создавать темы, теорию и задания")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+
+		return err
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("загрузить конфигурацию: %w", err)
@@ -42,7 +54,7 @@ func run() error {
 	clk := clock.New()
 	service := content.NewService(content.NewPgRepository(), pool, txManager, clk, nil, logger)
 
-	if err := contentseed.Run(ctx, service, logger); err != nil {
+	if err := contentseed.Run(ctx, service, logger, contentseed.Options{SkipContent: *skipContent}); err != nil {
 		return err
 	}
 

@@ -20,6 +20,14 @@ log() { printf '%s\n' "$*"; }
 err() { printf 'Ошибка: %s\n' "$*" >&2; }
 fail() { err "$*"; exit 1; }
 
+seed_args=()
+for arg in "$@"; do
+	case "$arg" in
+	--skip-content) seed_args+=(--skip-content) ;;
+	*) fail "неизвестный аргумент: $arg (доступен: --skip-content)" ;;
+	esac
+done
+
 if [[ ! -f go.mod || ! -d cmd/migrate || ! -d cmd/seed ]]; then
 	fail "запустите скрипт из корня репозитория (нужны go.mod, cmd/migrate и cmd/seed)"
 fi
@@ -120,8 +128,8 @@ if ! go run ./cmd/migrate up; then
 fi
 
 log "Заполняю базу стартовыми данными..."
-if ! go run ./cmd/seed; then
-	err "не удалось выполнить сиды. Повторите: go run ./cmd/seed"
+if ! go run ./cmd/seed "${seed_args[@]}"; then
+	err "не удалось выполнить сиды. Повторите: go run ./cmd/seed ${seed_args[*]}"
 	exit 1
 fi
 

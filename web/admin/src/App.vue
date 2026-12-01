@@ -1,10 +1,11 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api } from './api'
 import HelpButton from './components/HelpButton.vue'
 
 const user = ref(null)
 const error = ref('')
+const canAccess = computed(() => ['methodist', 'admin'].includes(user.value?.role))
 
 onMounted(async () => {
   try {
@@ -34,6 +35,10 @@ async function logout() {
   </div>
   <div v-else-if="!user" class="admin-content">
     <p aria-busy="true">Загрузка...</p>
+  </div>
+  <div v-else-if="!canAccess" class="admin-content">
+    <p class="admin-error">Доступ запрещён. Раздел доступен методистам и администраторам.</p>
+    <a href="/account">Вернуться в аккаунт</a>
   </div>
   <div v-else class="admin-shell">
     <header class="admin-topbar">
