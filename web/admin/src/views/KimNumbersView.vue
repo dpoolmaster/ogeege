@@ -10,6 +10,13 @@ const error = ref('')
 const actionError = ref('')
 const actionDetails = ref([])
 const filter = reactive({ exam_year_id: '' })
+const topicsDialog = ref(null)
+const topicsKim = ref(null)
+const allTopics = ref([])
+const selectedTopics = ref({})
+const topicsLoading = ref(false)
+const topicsBusy = ref(false)
+const topicsError = ref('')
 const form = reactive({
   exam_year_id: '',
   number: 1,
@@ -66,6 +73,76 @@ async function create() {
     await load()
   } catch (err) {
     error.value = err.message
+  }
+}
+
+function examIDForYear(yearID) {
+  const year = examYears.value.find((item) => item.id === yearID)
+  return year ? year.exam_id : ''
+}
+
+function topicLabel(topic) {
+  return topic.code ? `${topic.code} ${topic.title}` : topic.title
+}
+
+function toggleTopic(topic, checked) {
+  const next = { ...selectedTopics.value }
+  if (checked) {
+    next[topic.id] = 1
+  } else {
+    delete next[topic.id]
+  }
+  selectedTopics.value = next
+}
+
+async function openTopics(item) {
+  topicsKim.value = item
+  allTopics.value = []
+  selectedTopics.value = {}
+  topicsError.value = ''
+  topicsLoading.value = true
+  topicsDialog.value?.showModal()
+  try {
+    const examID = examIDForYear(item.exam_year_id)
+    const [topicData, linkData] = await Promise.all([
+      api('/admin/topics?limit=200' + (examID ? `&exam_id=${examID}` : '')),
+      api(`/admin/kim-numbers/${item.id}/topics`)
+    ])
+    allTopics.value = topicData.items || []
+    const selected = {}
+    for (const link of linkData.items || []) {
+      selected[link.topic_id] = link.weight
+    }
+    selectedTopics.value = selected
+  } catch (err) {
+    topicsError.value = err.message
+  } finally {
+    topicsLoading.value = false
+  }
+}
+
+function closeTopics() {
+  topicsDialog.value?.close()
+}
+
+async function saveTopics() {
+  if (!topicsKim.value) return
+  topicsError.value = ''
+  topicsBusy.value = true
+  try {
+    const topics = Object.entries(selectedTopics.value).map(([topicID, weight]) => ({
+      topic_id: topicID,
+      weight: Number(weight) || 0
+    }))
+    await api(`/admin/kim-numbers/${topicsKim.value.id}/topics`, {
+      method: 'PUT',
+      body: JSON.stringify({ topics })
+    })
+    closeTopics()
+  } catch (err) {
+    topicsError.value = err.message
+  } finally {
+    topicsBusy.value = false
   }
 }
 
@@ -138,7 +215,7 @@ onMounted(() => {
   </form>
   <table>
     <thead>
-      <tr><th>Год</th><th>Номер</th><th>Часть</th><th>Ответ</th><th>Балл</th><th></th></tr>
+      <tr><th>Год</th><th>Номер</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Темы</th><th></th></tr>
     </thead>
     <tbody>
       <tr v-for="item in items" :key="item.id">
@@ -147,8 +224,49 @@ onMounted(() => {
         <td>{{ item.part }}</td>
         <td>{{ item.answer_type }}</td>
         <td>{{ item.max_primary_score }}</td>
+        <td><button type="button" class="secondary" @click="openTopics(item)">Темы</button></td>
         <td><button class="secondary" @click="remove(item)">Удалить</button></td>
       </tr>
     </tbody>
   </table>
+  <dialog ref="topicsDialog" class="admin-help-dialog" @click.self="closeTopics">
+    <article>
+      <header>
+        <strong>Темы номера КИМ №{{ topicsKim?.number || '' }}</strong>
+        <button type="button" class="admin-help-close" aria-label="Закрыть" @click="closeTopics">×</button>
+      </header>
+      <p v-if="topicsLoading" aria-busy="true">Загрузка...</p>
+      <template v-else>
+        <p v-if="topicsError" class="admin-error">{{ topicsError }}</p>
+        <p v-if="!allTopics.length" class="admin-empty">В треке учебного года нет тем.</p>
+        <form v-else @submit.prevent="saveTopics">
+          <table>
+            <thead><tr><th>Тема</th><th>Связана</th><th>Вес</th></tr></thead>
+            <tbody>
+              <tr v-for="topic in allTopics" :key="topic.id">
+                <td>{{ topicLabel(topic) }}</td>
+                <td>
+                  <input
+                    type="checkbox"
+                    :checked="selectedTopics[topic.id] !== undefined"
+                    @change="toggleTopic(topic, $event.target.checked)"
+                  />
+                </td>
+                <td>
+                  <input
+                    v-model.number="selectedTopics[topic.id]"
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    :disabled="selectedTopics[topic.id] === undefined"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <button type="submit" :disabled="topicsBusy">{{ topicsBusy ? 'Сохранение...' : 'Сохранить' }}</button>
+        </form>
+      </template>
+    </article>
+  </dialog>
 </template>
