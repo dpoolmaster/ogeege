@@ -713,6 +713,19 @@ func shortAnswerSpec(candidate string) (json.RawMessage, error) {
 	if candidate == "" {
 		return nil, invalid("answer", "ответ не может быть пустым")
 	}
+	if isDigitSequence(candidate) {
+		spec, err := json.Marshal(map[string]any{
+			"kind":          "digits",
+			"accepted":      []string{candidate},
+			"length":        len([]rune(candidate)),
+			"order_matters": true,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		return spec, nil
+	}
 	kind := "text"
 	if looksLikeNumber(candidate) {
 		kind = "number"
@@ -725,9 +738,38 @@ func shortAnswerSpec(candidate string) (json.RawMessage, error) {
 	return spec, nil
 }
 
+func isDigitSequence(value string) bool {
+	runes := []rune(value)
+	if len(runes) <= 1 {
+		return false
+	}
+	for _, r := range runes {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
 func looksLikeNumber(value string) bool {
 	value = strings.ReplaceAll(value, ",", ".")
 	value = strings.ReplaceAll(value, " ", "")
+	if value == "" {
+		return false
+	}
+	if numerator, denominator, found := strings.Cut(value, "/"); found {
+		if strings.Contains(denominator, "/") {
+			return false
+		}
+
+		return looksLikeDecimal(numerator) && looksLikeDecimal(denominator)
+	}
+
+	return looksLikeDecimal(value)
+}
+
+func looksLikeDecimal(value string) bool {
 	if value == "" {
 		return false
 	}

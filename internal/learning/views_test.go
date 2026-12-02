@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -22,5 +23,26 @@ func TestRenderStatementHTMLSanitizes(t *testing.T) {
 	}
 	if !strings.Contains(html, "<strong>жирный</strong>") {
 		t.Fatalf("безопасная разметка потеряна: %s", html)
+	}
+}
+
+func TestAnswerHint(t *testing.T) {
+	tests := []struct {
+		name string
+		spec string
+		want string
+	}{
+		{name: "последовательность цифр", spec: `{"kind":"digits"}`, want: "Введите цифры по порядку"},
+		{name: "число", spec: `{"kind":"number"}`, want: ""},
+		{name: "текст", spec: `{"kind":"text"}`, want: ""},
+		{name: "пустые правила", spec: ``, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := answerHint(json.RawMessage(tt.spec)); got != tt.want {
+				t.Fatalf("answerHint = %q, ожидалось %q", got, tt.want)
+			}
+		})
 	}
 }

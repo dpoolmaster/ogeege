@@ -257,7 +257,7 @@ templ LandingView(page *LandingPage) {
 							class="v-form"
 						>
 							<input type="hidden" name="csrf_token" value="__CSRF__"/>
-							@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Required: true})
+							@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Hint: answerHint(page.Task.AnswerSpec), Required: true})
 							@ui.Button(ui.ButtonProps{Label: "Проверить", Type: "submit", Variant: ui.ButtonPrimary})
 						</form>
 						<div id="landing-check-result"></div>
@@ -374,7 +374,7 @@ templ TaskView(page *TaskPage) {
 			<aside class="v-answer-panel">
 				<form method="post" action={ "/bank/" + page.Task.ID.String() + "/check" } class="v-form">
 					<input type="hidden" name="csrf_token" value="__CSRF__"/>
-					@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Required: true})
+					@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Hint: answerHint(page.Task.AnswerSpec), Required: true})
 					@ui.Button(ui.ButtonProps{Label: "Проверить", Type: "submit", Variant: ui.ButtonPrimary})
 				</form>
 				if page.Result != nil {

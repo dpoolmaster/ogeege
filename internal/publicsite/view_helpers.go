@@ -1,6 +1,7 @@
 package publicsite
 
 import (
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -15,6 +16,17 @@ import (
 
 func brandName(brand string) string {
 	return render.Chrome{Brand: brand}.BrandName()
+}
+
+func answerHint(spec json.RawMessage) string {
+	var payload struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(spec, &payload); err == nil && payload.Kind == "digits" {
+		return "Введите цифры по порядку"
+	}
+
+	return ""
 }
 
 func uiCrumbs(crumbs []Breadcrumb) []ui.Crumb {

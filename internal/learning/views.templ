@@ -349,6 +349,7 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 									Label:    "Ответ",
 									Name:     "answer",
 									Value:    answerText(item.Answer),
+									Hint:     answerHint(item.Snapshot.AnswerSpec),
 									Required: true,
 								})
 							}
@@ -419,6 +420,7 @@ templ TrialSessionPage(brand string, view SessionView, csrf string) {
 									Label:    "Ответ",
 									Name:     "answer",
 									Value:    answerText(item.Answer),
+									Hint:     answerHint(item.Snapshot.AnswerSpec),
 									Required: true,
 								})
 							}

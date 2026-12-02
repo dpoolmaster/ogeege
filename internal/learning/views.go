@@ -211,6 +211,17 @@ func choiceInputType(spec json.RawMessage) string {
 	return "radio"
 }
 
+func answerHint(spec json.RawMessage) string {
+	var payload struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(spec, &payload); err == nil && payload.Kind == "digits" {
+		return "Введите цифры по порядку"
+	}
+
+	return ""
+}
+
 func answerHasOption(answer *Answer, optionID uuid.UUID) bool {
 	if answer == nil {
 		return false
