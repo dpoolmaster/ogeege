@@ -46,6 +46,51 @@ const createForm = reactive({
   page_to: 0
 })
 
+const IMPORT_FORM_KEY = 'admin-import-form'
+const rememberedFields = ['kind', 'source_bank', 'exam_year_id', 'page_from', 'page_to', 'page_size', 'delay_ms']
+
+function loadRememberedForm() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(IMPORT_FORM_KEY) || '{}')
+    for (const key of rememberedFields) {
+      const value = saved[key]
+      if (value !== undefined && value !== null && value !== '') {
+        createForm[key] = value
+      }
+    }
+  } catch (err) {
+    // повреждённые данные в localStorage не должны ломать форму
+  }
+}
+
+function rememberForm() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(IMPORT_FORM_KEY) || '{}')
+    const snapshot = {
+      ...saved,
+      kind: createForm.kind,
+      source_bank: createForm.source_bank,
+      page_from: createForm.page_from,
+      page_to: createForm.page_to,
+      page_size: createForm.page_size,
+      delay_ms: createForm.delay_ms
+    }
+    if (createForm.exam_year_id) {
+      snapshot.exam_year_id = createForm.exam_year_id
+    }
+    localStorage.setItem(IMPORT_FORM_KEY, JSON.stringify(snapshot))
+  } catch (err) {
+    // запоминание значений не должно мешать созданию работы
+  }
+}
+
+loadRememberedForm()
+
+watch(
+  () => rememberedFields.map((key) => createForm[key]),
+  rememberForm,
+)
+
 const kindLabels = { fipi_scan: 'Обход ФИПИ', sdamgia_sync: 'Синхронизация решений' }
 const bankLabels = { ege: 'ЕГЭ', oge: 'ОГЭ' }
 const statusLabels = {
