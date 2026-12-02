@@ -74,6 +74,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/tasks", h.listTasks)
 	group.POST("/tasks", h.createTask)
 	group.POST("/tasks/import", h.importTasks)
+	group.POST("/tasks/images", h.uploadTaskImage)
 	group.GET("/tasks/:id", h.getTask)
 	group.PATCH("/tasks/:id", h.updateTask)
 	group.DELETE("/tasks/:id", h.deleteTask)
@@ -919,16 +920,64 @@ func (h *Handler) uploadTaskAttachment(c *gin.Context) {
 	if !ok {
 		return
 	}
+	image, ok := h.uploadImage(c, taskID)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	attachment, err := h.service.AddTaskAttachment(c.Request.Context(), actor, taskID, content.TaskAttachmentInput{
+		Kind: "image", StorageKey: image.Key, Alt: c.PostForm("alt"),
+	})
+	if err != nil {
+		_ = h.store.Delete(c.Request.Context(), image.Key)
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, toTaskAttachmentResponse(attachment))
+}
+
+func (h *Handler) uploadTaskImage(c *gin.Context) {
+	ownerID, err := uuid.NewV7()
+	if err != nil {
+		h.logger.Error("не удалось сгенерировать идентификатор изображения", "error", err)
+		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
+		return
+	}
+	image, ok := h.uploadImage(c, ownerID)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{
+		"url":          "/media/" + image.Key,
+		"storage_key":  image.Key,
+		"content_type": image.ContentType,
+	})
+}
+
+type uploadedImage struct {
+	Key         string
+	ContentType string
+}
+
+func (h *Handler) uploadImage(c *gin.Context, ownerID uuid.UUID) (uploadedImage, bool) {
 	header, err := c.FormFile("file")
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
+			return uploadedImage{}, false
+		}
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Файл обязателен", map[string]string{"file": "выберите файл"})
-		return
+		return uploadedImage{}, false
 	}
 	file, err := header.Open()
 	if err != nil {
 		h.logger.Error("не удалось открыть загруженный файл", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
-		return
+		return uploadedImage{}, false
 	}
 	defer func() {
 		_ = file.Close()
@@ -939,42 +988,30 @@ func (h *Handler) uploadTaskAttachment(c *gin.Context) {
 	contentType, err := storage.DetectImageType(headerBytes[:n])
 	if err != nil {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", err.Error(), map[string]string{"file": err.Error()})
-		return
+		return uploadedImage{}, false
 	}
 	if err := storage.ValidateImage(contentType, header.Size); err != nil {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", err.Error(), map[string]string{"file": err.Error()})
-		return
+		return uploadedImage{}, false
 	}
 	if _, err := file.Seek(0, 0); err != nil {
 		h.logger.Error("не удалось вернуть файл в начало", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
-		return
+		return uploadedImage{}, false
 	}
 
-	key, err := storage.ImageKey(taskID, contentType)
+	key, err := storage.ImageKey(ownerID, contentType)
 	if err != nil {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", err.Error(), map[string]string{"file": err.Error()})
-		return
+		return uploadedImage{}, false
 	}
 	if err := h.store.Put(c.Request.Context(), key, contentType, file, header.Size); err != nil {
 		h.logger.Error("не удалось сохранить изображение", "error", err)
 		httpserver.AbortWithError(c, http.StatusBadGateway, "upstream_error", "Хранилище недоступно")
-		return
+		return uploadedImage{}, false
 	}
 
-	actor, ok := h.actor(c)
-	if !ok {
-		return
-	}
-	attachment, err := h.service.AddTaskAttachment(c.Request.Context(), actor, taskID, content.TaskAttachmentInput{
-		Kind: "image", StorageKey: key, Alt: c.PostForm("alt"),
-	})
-	if err != nil {
-		_ = h.store.Delete(c.Request.Context(), key)
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusCreated, toTaskAttachmentResponse(attachment))
+	return uploadedImage{Key: key, ContentType: contentType}, true
 }
 
 func (h *Handler) listVariants(c *gin.Context) {

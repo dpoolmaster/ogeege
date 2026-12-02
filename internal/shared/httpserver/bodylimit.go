@@ -7,8 +7,13 @@ import (
 )
 
 // BodyLimit ограничивает размер тела запроса.
-func BodyLimit(maxBytes int64) gin.HandlerFunc {
+// Для маршрутов из routeLimits действует отдельный лимит, остальные получают defaultMax.
+func BodyLimit(defaultMax int64, routeLimits map[string]int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		maxBytes := defaultMax
+		if limit, ok := routeLimits[c.FullPath()]; ok {
+			maxBytes = limit
+		}
 		if maxBytes <= 0 {
 			c.Next()
 			return

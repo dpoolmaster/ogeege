@@ -12,6 +12,7 @@ type Options struct {
 	Env              string
 	Logger           *slog.Logger
 	MaxBodyBytes     int64
+	RouteBodyLimits  map[string]int64
 	Pinger           Pinger
 	MigrationChecker ReadinessChecker
 	CSRF             gin.HandlerFunc
@@ -26,7 +27,7 @@ func NewRouter(opts Options) *gin.Engine {
 		Recovery(opts.Logger),
 		RequestLogger(opts.Logger),
 		SecurityHeaders(opts.Env),
-		BodyLimit(opts.MaxBodyBytes),
+		BodyLimit(opts.MaxBodyBytes, opts.RouteBodyLimits),
 	)
 	if opts.CSRF != nil {
 		router.Use(opts.CSRF)

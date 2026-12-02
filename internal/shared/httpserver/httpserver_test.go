@@ -180,23 +180,43 @@ func TestBodyLimit(t *testing.T) {
 		Env:          "local",
 		Logger:       discardLogger(),
 		MaxBodyBytes: 10,
+		RouteBodyLimits: map[string]int64{
+			"/upload": 100,
+		},
+		Routes: func(router *gin.Engine) {
+			router.POST("/upload", func(c *gin.Context) {
+				c.Status(http.StatusOK)
+			})
+		},
 	})
 
-	body := strings.NewReader(strings.Repeat("x", 20))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/healthz", body))
+	t.Run("лимит по умолчанию", func(t *testing.T) {
+		body := strings.NewReader(strings.Repeat("x", 20))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/healthz", body))
 
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("статус = %d", rec.Code)
-	}
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("статус = %d", rec.Code)
+		}
 
-	var envelope errorEnvelope
-	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
-		t.Fatalf("ответ не JSON: %v", err)
-	}
-	if envelope.Error.Code != "bad_request" {
-		t.Fatalf("код ошибки = %q", envelope.Error.Code)
-	}
+		var envelope errorEnvelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if envelope.Error.Code != "bad_request" {
+			t.Fatalf("код ошибки = %q", envelope.Error.Code)
+		}
+	})
+
+	t.Run("маршрутный лимит", func(t *testing.T) {
+		body := strings.NewReader(strings.Repeat("x", 20))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/upload", body))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 func TestHealthAndReadiness(t *testing.T) {

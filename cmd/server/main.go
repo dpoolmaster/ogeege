@@ -242,9 +242,13 @@ func run() error {
 	apiLimiter := httpserver.NewRateLimiter(cfg.RateLimit.APIPerMin, time.Minute)
 
 	router := httpserver.NewRouter(httpserver.Options{
-		Env:              cfg.App.Env,
-		Logger:           logger,
-		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
+		Env:          cfg.App.Env,
+		Logger:       logger,
+		MaxBodyBytes: cfg.HTTP.MaxBodyBytes,
+		RouteBodyLimits: map[string]int64{
+			"/api/admin/tasks/images":          storage.MaxUploadRequestBytes,
+			"/api/admin/tasks/:id/attachments": storage.MaxUploadRequestBytes,
+		},
 		Pinger:           pool,
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),

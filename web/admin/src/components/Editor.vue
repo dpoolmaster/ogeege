@@ -9,11 +9,17 @@ import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
 import { marked } from 'marked'
 import renderMathInElement from 'katex/contrib/auto-render'
+import { api } from '../api'
 
 const props = defineProps({
-  modelValue: { type: String, default: '' }
+  modelValue: { type: String, default: '' },
+  uploadUrl: { type: String, default: '' }
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'uploading', 'error'])
+
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const uploading = ref(false)
 
 const lowlight = createLowlight(common)
 const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
@@ -27,12 +33,66 @@ const editor = useEditor({
     CodeBlockLowlight.configure({ lowlight }),
     Image.configure({ inline: true })
   ],
+  editorProps: {
+    handlePaste: (_view, event) => {
+      if (!props.uploadUrl) {
+        return false
+      }
+      const files = imageFiles(event.clipboardData?.files)
+      if (!files.length) {
+        return false
+      }
+      event.preventDefault()
+      uploadImages(files)
+      return true
+    },
+    handleDrop: (_view, event, _slice, moved) => {
+      if (moved || !props.uploadUrl) {
+        return false
+      }
+      const files = imageFiles(event.dataTransfer?.files)
+      if (!files.length) {
+        return false
+      }
+      event.preventDefault()
+      uploadImages(files)
+      return true
+    }
+  },
   onUpdate: ({ editor }) => {
     const markdown = turndown.turndown(editor.getHTML())
     emit('update:modelValue', markdown)
     renderPreview(markdown)
   }
 })
+
+function imageFiles(files) {
+  return Array.from(files || []).filter((file) => ALLOWED_IMAGE_TYPES.has(file.type))
+}
+
+async function uploadImages(files) {
+  uploading.value = true
+  emit('uploading', true)
+  try {
+    for (const file of files) {
+      if (file.size > MAX_IMAGE_BYTES) {
+        emit('error', 'Файл больше 5 МиБ')
+        continue
+      }
+      const data = new FormData()
+      data.append('file', file)
+      try {
+        const result = await api(props.uploadUrl, { method: 'POST', body: data })
+        editor.value?.chain().focus().setImage({ src: result.url, alt: '' }).run()
+      } catch (err) {
+        emit('error', err.message || 'Не удалось загрузить изображение')
+      }
+    }
+  } finally {
+    uploading.value = false
+    emit('uploading', false)
+  }
+}
 
 watch(
   () => props.modelValue,
@@ -91,5 +151,6 @@ onBeforeUnmount(() => {
       <EditorContent :editor="editor" class="editor-surface" />
       <div ref="preview" class="editor-preview"></div>
     </div>
+    <p v-if="uploading" class="admin-hint" role="status">Загрузка изображения…</p>
   </div>
 </template>

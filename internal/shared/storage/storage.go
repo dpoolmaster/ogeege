@@ -17,6 +17,10 @@ import (
 // MaxImageBytes — максимальный размер загружаемого изображения.
 const MaxImageBytes int64 = 5 << 20
 
+// MaxUploadRequestBytes — лимит тела multipart-запроса с изображением.
+// Запас в 1 МиБ покрывает служебную обвязку multipart.
+const MaxUploadRequestBytes int64 = MaxImageBytes + (1 << 20)
+
 // Store описывает объектное хранилище.
 type Store interface {
 	Put(ctx context.Context, key, contentType string, r io.Reader, size int64) error

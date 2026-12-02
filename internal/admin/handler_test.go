@@ -18,6 +18,7 @@ import (
 	"oge-ege/internal/content"
 	"oge-ege/internal/learning"
 	"oge-ege/internal/review"
+	"oge-ege/internal/shared/storage"
 )
 
 func (f *fakeContent) ListExams(_ context.Context, _ content.ExamFilter) ([]content.Exam, error) {
@@ -25,9 +26,13 @@ func (f *fakeContent) ListExams(_ context.Context, _ content.ExamFilter) ([]cont
 }
 
 func newAdminRouter(user *auth.User, contentAdmin ContentAdmin, service *Service) *gin.Engine {
+	return newAdminRouterWithStore(user, contentAdmin, service, nil)
+}
+
+func newAdminRouterWithStore(user *auth.User, contentAdmin ContentAdmin, service *Service, store storage.Store) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 
-	handler := NewHandler(contentAdmin, service, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler := NewHandler(contentAdmin, service, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		auth.WithUser(c, user)

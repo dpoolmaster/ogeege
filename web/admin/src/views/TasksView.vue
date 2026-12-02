@@ -19,6 +19,7 @@ const editingId = ref('')
 const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
+const uploading = ref(false)
 const filter = reactive({ exam_year_id: '', kim_number_id: '', topic_id: '', status: '', query: '' })
 const form = reactive({
   exam_year_id: '',
@@ -178,6 +179,9 @@ function removeOption(index) {
 }
 
 async function save() {
+  if (uploading.value) {
+    return
+  }
   error.value = ''
   const desiredStatus = form.status
   try {
@@ -270,6 +274,11 @@ async function upload() {
   } catch (err) {
     error.value = err.message
   }
+}
+
+function onUploadError(message) {
+  actionError.value = message
+  actionDetails.value = []
 }
 
 function applyRouteQuery() {
@@ -406,12 +415,17 @@ onMounted(() => {
       </table>
       <button type="button" class="secondary" @click="addOption">Добавить вариант</button>
     </fieldset>
-    <button type="submit">Сохранить</button>
+    <button type="submit" :disabled="uploading">Сохранить</button>
     <button v-if="editingId" type="button" class="secondary" @click="resetForm">Отмена</button>
   </form>
   <div class="admin-field">
     <span>Условие</span>
-    <Editor v-model="form.statement_md" />
+    <Editor
+      v-model="form.statement_md"
+      upload-url="/admin/tasks/images"
+      @uploading="uploading = $event"
+      @error="onUploadError"
+    />
   </div>
 
   <h3>Импорт</h3>
