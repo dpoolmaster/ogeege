@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
@@ -97,12 +97,11 @@ async function uploadImages(files) {
 watch(
   () => props.modelValue,
   (value) => {
-    if (!editor.value) {
-      return
-    }
-    const current = turndown.turndown(editor.value.getHTML())
-    if (current !== value) {
-      editor.value.commands.setContent(marked.parse(value || ''))
+    if (editor.value) {
+      const current = turndown.turndown(editor.value.getHTML())
+      if (current !== value) {
+        editor.value.commands.setContent(marked.parse(value || ''))
+      }
     }
     renderPreview(value)
   },
@@ -131,6 +130,10 @@ function insertFormula() {
     editor.value.chain().focus().insertContent('$' + formula + '$').run()
   }
 }
+
+onMounted(() => {
+  renderPreview(props.modelValue)
+})
 
 onBeforeUnmount(() => {
   editor.value?.destroy()
