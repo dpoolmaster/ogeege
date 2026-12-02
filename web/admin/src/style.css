@@ -425,7 +425,8 @@ body {
   background: color-mix(in srgb, var(--pico-del-color, #b3261e) 12%, transparent);
 }
 
-.review-dialog {
+.review-dialog,
+.task-dialog {
   width: min(1100px, 96vw);
   max-width: none;
   max-height: 92vh;
@@ -434,19 +435,35 @@ body {
   border-radius: var(--pico-border-radius);
 }
 
-.review-dialog::backdrop {
+.task-dialog {
+  width: min(1650px, 96vw);
+  max-width: none;
+  overflow: hidden;
+}
+
+.review-dialog::backdrop,
+.task-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
 }
 
-.review-dialog article {
+.review-dialog article,
+.task-dialog article {
   display: flex;
   flex-direction: column;
+  width: 100%;
   max-height: 92vh;
   margin: 0;
   padding: 0;
 }
 
-.review-dialog article > header {
+.task-dialog article {
+  width: min(1650px, 96vw);
+  max-width: none;
+  overflow: hidden;
+}
+
+.review-dialog article > header,
+.task-dialog article > header {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -484,6 +501,79 @@ body {
 
 .review-dialog__error {
   margin: 0.75rem 1.1rem 0;
+}
+
+.task-dialog__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.task-dialog__body > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-dialog__body .editor-grid > * {
+  min-width: 0;
+}
+
+.task-dialog article > header h3 {
+  margin: 0;
+}
+
+.task-dialog article > header .admin-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+}
+
+.task-dialog__body .admin-form {
+  margin-bottom: 0;
+}
+
+.task-dialog__body .admin-form select,
+.task-dialog__body .admin-form input:not([type="checkbox"]):not([type="radio"]) {
+  height: 1.75rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 0.8rem;
+}
+
+.task-dialog__body .admin-form textarea {
+  min-height: 3rem;
+}
+
+.task-dialog__body .admin-form label.admin-wide textarea {
+  max-width: 100%;
+  min-height: 8rem;
+}
+
+.task-dialog__body .admin-form .admin-field {
+  grid-column: 1 / -1;
+}
+
+.task-dialog__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: 0.75rem 1.1rem;
+  border-top: 1px solid var(--pico-muted-border-color);
+  background: var(--pico-background-color);
+}
+
+.task-dialog__footer button {
+  min-height: 44px;
 }
 
 .review-dialog .review-draft,
@@ -609,6 +699,23 @@ body {
   padding: 1rem;
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
+}
+
+.admin-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.admin-panel__head h3 {
+  margin: 0;
+}
+
+.admin-table-scroll {
+  overflow-x: auto;
 }
 
 .admin-notice {
