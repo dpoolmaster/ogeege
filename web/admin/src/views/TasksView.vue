@@ -33,7 +33,6 @@ const form = reactive({
   topic_id: '',
   difficulty: 'easy',
   statement_md: '',
-  answer_spec: '{"kind":"number","accepted":["1"]}',
   answer_display: '1',
   source: 'seed',
   source_ref: '',
@@ -101,15 +100,185 @@ const formAnswerType = computed(() => {
   return answerTypeLabels[number.answer_type] || number.answer_type || '—'
 })
 
-const answerKind = computed(() => {
-  try {
-    return JSON.parse(form.answer_spec).kind || ''
-  } catch {
-    return ''
-  }
+const formAnswerTypeCode = computed(() => {
+  const number = kimNumbers.value.find((item) => item.id === form.kim_number_id)
+  return number?.answer_type || ''
 })
 
-const showOptions = computed(() => answerKind.value === 'choice')
+const shortKinds = ['number', 'text', 'digits', 'interval', 'choice']
+
+const kindLabels = {
+  number: 'Число (number)',
+  text: 'Текст (text)',
+  digits: 'Цифры (digits)',
+  interval: 'Промежуток (interval)',
+  choice: 'Выбор варианта (choice)',
+  extended: 'Развёрнутый ответ (extended)'
+}
+
+const knownFieldKeys = new Set([
+  'kind',
+  'accepted',
+  'option_ids',
+  'tolerance',
+  'units',
+  'case_sensitive',
+  'ignore_yo',
+  'ignore_hyphen',
+  'length',
+  'order_matters'
+])
+
+const answerSpec = reactive({
+  kind: 'number',
+  accepted: ['1'],
+  units: [],
+  toleranceEnabled: false,
+  toleranceType: 'absolute',
+  toleranceValue: '',
+  case_sensitive: false,
+  ignore_yo: false,
+  ignore_hyphen: false,
+  length: '',
+  order_matters: true
+})
+
+const unknownKeys = ref({})
+
+const kindOptions = computed(() => {
+  if (formAnswerTypeCode.value === 'extended') return ['extended']
+  return shortKinds
+})
+
+const kindSelectDisabled = computed(
+  () => !form.kim_number_id || formAnswerTypeCode.value === 'extended',
+)
+
+const unknownKeyList = computed(() => Object.keys(unknownKeys.value))
+
+const showOptions = computed(() => answerSpec.kind === 'choice')
+
+function extractUnknownKeys(parsed) {
+  const extra = {}
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!knownFieldKeys.has(key)) extra[key] = value
+  }
+  return extra
+}
+
+function loadAnswerSpec(raw) {
+  let parsed = {}
+  if (raw && typeof raw === 'object') {
+    parsed = raw
+  } else if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      parsed = {}
+    }
+  }
+  const parsedKind = typeof parsed.kind === 'string' ? parsed.kind : ''
+  answerSpec.kind = kindOptions.value.includes(parsedKind)
+    ? parsedKind
+    : (kindOptions.value[0] || 'number')
+  answerSpec.accepted =
+    Array.isArray(parsed.accepted) && parsed.accepted.length
+      ? parsed.accepted.map((item) => String(item))
+      : ['']
+  answerSpec.units = Array.isArray(parsed.units) ? parsed.units.map((item) => String(item)) : []
+  answerSpec.case_sensitive = !!parsed.case_sensitive
+  answerSpec.ignore_yo = !!parsed.ignore_yo
+  answerSpec.ignore_hyphen = !!parsed.ignore_hyphen
+  answerSpec.length = parsed.length != null ? String(parsed.length) : ''
+  answerSpec.order_matters = parsed.order_matters !== false
+  answerSpec.toleranceEnabled = parsed.tolerance != null
+  answerSpec.toleranceType = parsed.tolerance?.type === 'relative' ? 'relative' : 'absolute'
+  answerSpec.toleranceValue = parsed.tolerance?.value != null ? String(parsed.tolerance.value) : ''
+  unknownKeys.value = extractUnknownKeys(parsed)
+}
+
+function resetAnswerSpec() {
+  answerSpec.kind = kindOptions.value.includes('number')
+    ? 'number'
+    : (kindOptions.value[0] || 'number')
+  answerSpec.accepted = ['1']
+  answerSpec.units = []
+  answerSpec.toleranceEnabled = false
+  answerSpec.toleranceType = 'absolute'
+  answerSpec.toleranceValue = ''
+  answerSpec.case_sensitive = false
+  answerSpec.ignore_yo = false
+  answerSpec.ignore_hyphen = false
+  answerSpec.length = ''
+  answerSpec.order_matters = true
+  unknownKeys.value = {}
+}
+
+function onKindChange(event) {
+  const next = event.target.value
+  if (answerSpec.kind === 'choice' && next !== 'choice') {
+    if (!window.confirm('Переключение с типа «Выбор варианта» удалит варианты ответа. Продолжить?')) {
+      event.target.value = answerSpec.kind
+      return
+    }
+    form.options = []
+  }
+  answerSpec.kind = next
+}
+
+function cleanList(list) {
+  return list.map((item) => item.trim()).filter((item) => item !== '')
+}
+
+function buildAnswerSpec() {
+  const result = { ...unknownKeys.value, kind: answerSpec.kind }
+  switch (answerSpec.kind) {
+    case 'number':
+      result.accepted = cleanList(answerSpec.accepted)
+      if (answerSpec.units.length) {
+        result.units = cleanList(answerSpec.units)
+      }
+      if (answerSpec.toleranceEnabled) {
+        result.tolerance = {
+          type: answerSpec.toleranceType,
+          value: Number(answerSpec.toleranceValue) || 0
+        }
+      }
+      break
+    case 'text':
+      result.accepted = cleanList(answerSpec.accepted)
+      result.case_sensitive = !!answerSpec.case_sensitive
+      result.ignore_yo = !!answerSpec.ignore_yo
+      result.ignore_hyphen = !!answerSpec.ignore_hyphen
+      break
+    case 'digits':
+      result.accepted = cleanList(answerSpec.accepted)
+      if (answerSpec.length !== '' && answerSpec.length !== null) {
+        result.length = Number(answerSpec.length)
+      }
+      result.order_matters = !!answerSpec.order_matters
+      break
+    case 'interval':
+      result.accepted = cleanList(answerSpec.accepted)
+      break
+    case 'choice':
+      result.option_ids = form.options
+        .filter((option) => option.is_correct)
+        .map((option) => option.id)
+      break
+    default:
+      break
+  }
+  return result
+}
+
+watch(formAnswerTypeCode, (type) => {
+  if (type === 'extended') {
+    answerSpec.kind = 'extended'
+  } else if (type === 'short' && !shortKinds.includes(answerSpec.kind)) {
+    answerSpec.kind = 'number'
+  }
+})
 
 const formTopics = computed(() => {
   const year = examYears.value.find((item) => item.id === form.exam_year_id)
@@ -179,7 +348,7 @@ async function loadRefs() {
 }
 
 function snapshotForm() {
-  return JSON.stringify(form)
+  return JSON.stringify({ ...form, answer_spec: buildAnswerSpec() })
 }
 
 function isDirty() {
@@ -227,7 +396,7 @@ function edit(item) {
   form.topic_id = item.topic_id || ''
   form.difficulty = item.difficulty
   form.statement_md = item.statement_md
-  form.answer_spec = JSON.stringify(item.answer_spec)
+  loadAnswerSpec(item.answer_spec)
   form.answer_display = item.answer_display
   form.source = item.source
   form.source_ref = item.source_ref
@@ -244,7 +413,7 @@ function openCreate() {
 function resetForm() {
   editingId.value = ''
   form.statement_md = ''
-  form.answer_spec = '{"kind":"number","accepted":["1"]}'
+  resetAnswerSpec()
   form.answer_display = '1'
   form.source_ref = ''
   form.status = 'draft'
@@ -274,7 +443,7 @@ async function save() {
   formError.value = ''
   const desiredStatus = form.status
   try {
-    const payload = { ...form, topic_id: form.topic_id || null, answer_spec: JSON.parse(form.answer_spec) }
+    const payload = { ...form, topic_id: form.topic_id || null, answer_spec: buildAnswerSpec() }
     delete payload.status
     let task
     if (editingId.value) {
@@ -581,10 +750,125 @@ onMounted(() => {
             Отображаемый ответ
             <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
           </label>
-          <label class="admin-wide">
-            answer_spec JSON
-            <textarea v-model="form.answer_spec" placeholder="answer_spec JSON"></textarea>
-          </label>
+          <div class="admin-field answer-spec">
+            <span class="answer-spec__title">Правила проверки ответа</span>
+            <label>
+              Тип проверки (kind)
+              <select :value="answerSpec.kind" :disabled="kindSelectDisabled" @change="onKindChange">
+                <option v-for="kind in kindOptions" :key="kind" :value="kind">{{ kindLabels[kind] }}</option>
+              </select>
+            </label>
+            <p v-if="!form.kim_number_id" class="admin-hint">
+              Сначала выберите номер КИМ — от его типа ответа зависит доступный вид проверки.
+            </p>
+            <p v-else-if="kindSelectDisabled" class="admin-hint">
+              Для развёрнутого ответа используется только тип extended.
+            </p>
+            <p v-if="unknownKeyList.length" class="answer-spec__warning" role="status">
+              В answer_spec есть настройки, которые форма не отображает и сохранит без изменений:
+              <code>{{ unknownKeyList.join(', ') }}</code>.
+            </p>
+
+            <div v-if="answerSpec.kind === 'number'" class="answer-spec__section">
+              <div class="answer-spec__list">
+                <span class="answer-spec__label">Допустимые ответы (accepted)</span>
+                <div v-for="(item, index) in answerSpec.accepted" :key="'accepted-' + index" class="answer-spec__row">
+                  <input v-model="answerSpec.accepted[index]" placeholder="Например, 2.5" />
+                  <button type="button" class="secondary" :disabled="answerSpec.accepted.length <= 1" @click="answerSpec.accepted.splice(index, 1)">Удалить</button>
+                </div>
+                <button type="button" class="secondary" @click="answerSpec.accepted.push('')">Добавить ответ</button>
+              </div>
+
+              <div class="answer-spec__list">
+                <span class="answer-spec__label">Единицы измерения (units)</span>
+                <div v-for="(item, index) in answerSpec.units" :key="'unit-' + index" class="answer-spec__row">
+                  <input v-model="answerSpec.units[index]" placeholder="Например, см" />
+                  <button type="button" class="secondary" @click="answerSpec.units.splice(index, 1)">Удалить</button>
+                </div>
+                <button type="button" class="secondary" @click="answerSpec.units.push('')">Добавить единицу</button>
+              </div>
+
+              <div class="answer-spec__tolerance">
+                <label class="answer-spec__check">
+                  <input v-model="answerSpec.toleranceEnabled" type="checkbox" />
+                  Задать допуск
+                </label>
+                <template v-if="answerSpec.toleranceEnabled">
+                  <label>
+                    Тип допуска
+                    <select v-model="answerSpec.toleranceType">
+                      <option value="absolute">Абсолютный</option>
+                      <option value="relative">Относительный</option>
+                    </select>
+                  </label>
+                  <label>
+                    Значение допуска
+                    <input v-model="answerSpec.toleranceValue" type="number" step="any" min="0" />
+                  </label>
+                </template>
+              </div>
+            </div>
+
+            <div v-else-if="answerSpec.kind === 'text'" class="answer-spec__section">
+              <div class="answer-spec__list">
+                <span class="answer-spec__label">Допустимые ответы (accepted)</span>
+                <div v-for="(item, index) in answerSpec.accepted" :key="'accepted-' + index" class="answer-spec__row">
+                  <input v-model="answerSpec.accepted[index]" placeholder="Например, Москва" />
+                  <button type="button" class="secondary" :disabled="answerSpec.accepted.length <= 1" @click="answerSpec.accepted.splice(index, 1)">Удалить</button>
+                </div>
+                <button type="button" class="secondary" @click="answerSpec.accepted.push('')">Добавить ответ</button>
+              </div>
+              <label class="answer-spec__check">
+                <input v-model="answerSpec.case_sensitive" type="checkbox" />
+                Учитывать регистр (case_sensitive)
+              </label>
+              <label class="answer-spec__check">
+                <input v-model="answerSpec.ignore_yo" type="checkbox" />
+                Не различать «ё» и «е» (ignore_yo)
+              </label>
+              <label class="answer-spec__check">
+                <input v-model="answerSpec.ignore_hyphen" type="checkbox" />
+                Не различать дефис и пробел (ignore_hyphen)
+              </label>
+            </div>
+
+            <div v-else-if="answerSpec.kind === 'digits'" class="answer-spec__section">
+              <div class="answer-spec__list">
+                <span class="answer-spec__label">Допустимые ответы (accepted)</span>
+                <div v-for="(item, index) in answerSpec.accepted" :key="'accepted-' + index" class="answer-spec__row">
+                  <input v-model="answerSpec.accepted[index]" placeholder="Например, 1324" />
+                  <button type="button" class="secondary" :disabled="answerSpec.accepted.length <= 1" @click="answerSpec.accepted.splice(index, 1)">Удалить</button>
+                </div>
+                <button type="button" class="secondary" @click="answerSpec.accepted.push('')">Добавить ответ</button>
+              </div>
+              <label>
+                Количество цифр (length)
+                <input v-model="answerSpec.length" type="number" step="1" min="0" placeholder="Без ограничения" />
+              </label>
+              <label class="answer-spec__check">
+                <input v-model="answerSpec.order_matters" type="checkbox" />
+                Порядок цифр важен (order_matters)
+              </label>
+            </div>
+
+            <div v-else-if="answerSpec.kind === 'interval'" class="answer-spec__section">
+              <div class="answer-spec__list">
+                <span class="answer-spec__label">Допустимые ответы (accepted)</span>
+                <div v-for="(item, index) in answerSpec.accepted" :key="'accepted-' + index" class="answer-spec__row">
+                  <input v-model="answerSpec.accepted[index]" placeholder="Например, [-3;2]" />
+                  <button type="button" class="secondary" :disabled="answerSpec.accepted.length <= 1" @click="answerSpec.accepted.splice(index, 1)">Удалить</button>
+                </div>
+                <button type="button" class="secondary" @click="answerSpec.accepted.push('')">Добавить ответ</button>
+              </div>
+            </div>
+
+            <p v-else-if="answerSpec.kind === 'choice'" class="admin-hint">
+              Правильные варианты отмечаются в таблице «Варианты ответа» ниже — форма соберёт option_ids автоматически.
+            </p>
+            <p v-else-if="answerSpec.kind === 'extended'" class="admin-hint">
+              Для развёрнутого ответа правила проверки не требуются: ответ проверяет методист.
+            </p>
+          </div>
           <fieldset v-if="showOptions" class="admin-field">
             <legend>Варианты ответа (для choice)</legend>
             <div v-if="form.options.length" class="admin-table-scroll">
