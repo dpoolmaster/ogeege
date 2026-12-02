@@ -40,7 +40,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 		SourceRef:           strings.TrimSpace(in.SourceRef),
 		Status:              StatusDraft,
 		IsPublic:            false,
-		ContentHash:         ContentHash(in.StatementMD),
+		ContentHash:         TaskContentHash(in.StatementMD, in.Options),
 		Version:             1,
 		CreatedBy:           in.CreatedBy,
 		CreatedAt:           now,
@@ -89,7 +89,7 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 	updated.ReferenceSolutionMD = strings.TrimSpace(in.ReferenceSolutionMD)
 	updated.Source = strings.TrimSpace(in.Source)
 	updated.SourceRef = strings.TrimSpace(in.SourceRef)
-	updated.ContentHash = ContentHash(in.StatementMD)
+	updated.ContentHash = TaskContentHash(in.StatementMD, in.Options)
 	updated.UpdatedAt = now
 	options, err := buildTaskOptions(task.ID, in.Options)
 	if err != nil {

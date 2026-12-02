@@ -103,6 +103,7 @@ type Repository interface {
 	GetActiveImportJob(ctx context.Context, q db.Querier) (*ImportJob, error)
 	ListImportJobs(ctx context.Context, q db.Querier, filter ImportJobFilter) ([]ImportJob, error)
 	SetImportJobStatus(ctx context.Context, q db.Querier, id uuid.UUID, status ImportJobStatus, lastError string, now time.Time) error
+	DeleteImportJob(ctx context.Context, q db.Querier, id uuid.UUID) error
 
 	GetImportPreset(ctx context.Context, q db.Querier, examID uuid.UUID) (*ImportPreset, error)
 	UpsertImportPreset(ctx context.Context, q db.Querier, preset *ImportPreset, now time.Time) error

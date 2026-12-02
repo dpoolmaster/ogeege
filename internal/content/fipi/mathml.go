@@ -103,12 +103,26 @@ func convertSemantics(node *html.Node) (string, error) {
 }
 
 func convertIdentifier(value string) string {
-	value = strings.TrimSpace(normalizeOperators(value))
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	// Символы вроде градуса иногда размечены как <mi>, а не <mo>.
+	// Их нужно отдавать оператором, иначе \circ попадёт в \mathrm как текст.
+	if mapped, ok := operatorMap[value]; ok {
+		return mapped
+	}
+	value = normalizeOperators(value)
 	if value == "" {
 		return ""
 	}
 	if mapped, ok := identifierMap[value]; ok {
 		return mapped
+	}
+	// normalizeOperators превращает часть символов в LaTeX-команды.
+	// Такую строку нельзя оборачивать в \mathrm: команды и ^ там уже значащие.
+	if strings.ContainsAny(value, `\^`) {
+		return value
 	}
 	if len([]rune(value)) > 1 {
 		return `\mathrm{` + escapeLaTeXText(value) + `}`

@@ -102,6 +102,8 @@ SET status = $2,
 WHERE id = $1
 `
 
+const deleteImportJobQuery = `DELETE FROM content.import_jobs WHERE id = $1`
+
 // CreateImportJob сохраняет работу импорта.
 func (r *PgRepository) CreateImportJob(ctx context.Context, q db.Querier, job *ImportJob) error {
 	settings, err := json.Marshal(job.Settings)
@@ -185,6 +187,15 @@ func (r *PgRepository) ListImportJobs(ctx context.Context, q db.Querier, filter 
 func (r *PgRepository) SetImportJobStatus(ctx context.Context, q db.Querier, id uuid.UUID, status ImportJobStatus, lastError string, now time.Time) error {
 	if _, err := q.Exec(ctx, setImportJobStatusQuery, id, string(status), lastError, now); err != nil {
 		return fmt.Errorf("изменить состояние работы импорта: %w", err)
+	}
+
+	return nil
+}
+
+// DeleteImportJob удаляет работу импорта вместе с элементами очереди.
+func (r *PgRepository) DeleteImportJob(ctx context.Context, q db.Querier, id uuid.UUID) error {
+	if _, err := q.Exec(ctx, deleteImportJobQuery, id); err != nil {
+		return wrapWriteError("удалить работу импорта", err)
 	}
 
 	return nil

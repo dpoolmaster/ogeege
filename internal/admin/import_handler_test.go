@@ -86,6 +86,18 @@ func (f *fakeImportContent) CancelImportJob(_ context.Context, _ uuid.UUID) (*co
 	return f.job, nil
 }
 
+func (f *fakeImportContent) DeleteImportJob(_ context.Context, id uuid.UUID) error {
+	if f.job != nil && f.job.Processed > 0 {
+		return &content.DeleteConflictError{Message: "Нельзя удалить работу импорта: есть обработанные элементы"}
+	}
+	if f.job == nil || f.job.ID != id {
+		return content.ErrNotFound
+	}
+	f.job = nil
+
+	return nil
+}
+
 func (f *fakeImportContent) ListImportItems(context.Context, content.ImportItemFilter) ([]content.ImportQueueItem, error) {
 	if f.item == nil {
 		return nil, nil
@@ -244,6 +256,52 @@ func TestAdminImportJobViewAndControl(t *testing.T) {
 		}
 		if len(repo.entries) != 1 || repo.entries[0].Action != "pause" {
 			t.Fatalf("аудит = %+v", repo.entries)
+		}
+	})
+}
+
+func TestAdminDeleteImportJob(t *testing.T) {
+	adminUser := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "admin@example.ru", Role: auth.RoleAdmin, Status: auth.StatusActive}
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+
+	t.Run("администратор удаляет работу без прогресса", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		repo := &fakeAuditRepo{}
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		router := newAdminRouter(adminUser, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodDelete, "/api/admin/import/jobs/"+contentAdmin.job.ID.String(), "")
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if contentAdmin.job != nil {
+			t.Fatal("работа не удалена")
+		}
+		if len(repo.entries) != 1 || repo.entries[0].Action != "delete" || repo.entries[0].Entity != "import_job" {
+			t.Fatalf("аудит = %+v", repo.entries)
+		}
+	})
+
+	t.Run("методист не может удалить работу", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodDelete, "/api/admin/import/jobs/"+contentAdmin.job.ID.String(), "")
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("работу с обработанными элементами удалить нельзя", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		contentAdmin.job.Processed = 1
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouter(adminUser, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodDelete, "/api/admin/import/jobs/"+contentAdmin.job.ID.String(), "")
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
 	})
 }

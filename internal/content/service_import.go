@@ -35,7 +35,7 @@ func (s *Service) ImportTasks(ctx context.Context, items []ImportItem) (*ImportR
 		}
 
 		if task == nil {
-			existing, err := s.repo.GetTaskByHashInYear(ctx, s.db, item.ExamYearID, ContentHash(item.StatementMD))
+			existing, err := s.repo.GetTaskByHashInYear(ctx, s.db, item.ExamYearID, TaskContentHash(item.StatementMD, item.Options))
 			if err != nil {
 				return nil, fmt.Errorf("найти дубликат задания %d: %w", index, err)
 			}
@@ -71,7 +71,7 @@ func (s *Service) importOne(ctx context.Context, item ImportItem) (*Task, error)
 		Options:             item.Options,
 	}
 
-	hash := ContentHash(input.StatementMD)
+	hash := TaskContentHash(input.StatementMD, input.Options)
 	if _, err := s.repo.GetTaskByHashInYear(ctx, s.db, input.ExamYearID, hash); err == nil {
 		return nil, nil
 	} else if !errors.Is(err, ErrNotFound) {

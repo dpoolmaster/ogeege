@@ -119,8 +119,8 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 	if err != nil {
 		return nil, err
 	}
-	if item.Status != ImportItemNeedsReview && item.Status != ImportItemFailed && item.Status != ImportItemImported {
-		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке, с ошибкой и импортированных черновиков")
+	if item.Status != ImportItemNeedsReview && item.Status != ImportItemFailed && item.Status != ImportItemImported && item.Status != ImportItemDuplicate {
+		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке, с ошибкой, дубликатов и импортированных черновиков")
 	}
 	previous := item.Status
 	now := s.clock.Now()
@@ -285,6 +285,22 @@ func (s *Service) CancelImportJob(ctx context.Context, id uuid.UUID) (*ImportJob
 	return s.changeJobStatus(ctx, id, []ImportJobStatus{ImportJobPending, ImportJobRunning, ImportJobPaused}, ImportJobCancelled)
 }
 
+// DeleteImportJob удаляет работу без обработанных элементов вместе с очередью.
+func (s *Service) DeleteImportJob(ctx context.Context, id uuid.UUID) error {
+	job, err := s.repo.GetImportJob(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	if job.Status == ImportJobRunning {
+		return &DeleteConflictError{Message: "Нельзя удалить выполняющуюся работу импорта: сначала остановите её"}
+	}
+	if job.Processed > 0 {
+		return &DeleteConflictError{Message: "Нельзя удалить работу импорта: есть обработанные элементы"}
+	}
+
+	return s.repo.DeleteImportJob(ctx, s.db, id)
+}
+
 // PauseImportJobForLimit ставит работу на паузу без ошибки при достижении предела.
 func (s *Service) PauseImportJobForLimit(ctx context.Context, id uuid.UUID, reason string) (*ImportJob, error) {
 	job, err := s.repo.GetImportJob(ctx, s.db, id)
@@ -381,9 +397,9 @@ func (s *Service) SaveImportItem(ctx context.Context, item *ImportQueueItem, nex
 	return s.repo.UpdateImportItem(ctx, s.db, item)
 }
 
-// FindDuplicateTask ищет задание года по нормализованному условию.
-func (s *Service) FindDuplicateTask(ctx context.Context, examYearID uuid.UUID, statementMD string) (*Task, error) {
-	task, err := s.repo.GetTaskByHashInYear(ctx, s.db, examYearID, ContentHash(statementMD))
+// FindDuplicateTask ищет задание года по нормализованному условию и вариантам.
+func (s *Service) FindDuplicateTask(ctx context.Context, examYearID uuid.UUID, statementMD string, options []ImportOption) (*Task, error) {
+	task, err := s.repo.GetTaskByHashInYear(ctx, s.db, examYearID, ImportContentHash(statementMD, options))
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}

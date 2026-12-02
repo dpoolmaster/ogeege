@@ -27,7 +27,7 @@ type ImportStore interface {
 	DailyLimitReached(ctx context.Context, job *content.ImportJob) (bool, string)
 	PauseImportJobForLimit(ctx context.Context, id uuid.UUID, reason string) (*content.ImportJob, error)
 	MaterializeImportItem(ctx context.Context, itemID uuid.UUID, actor *uuid.UUID) (*content.Task, error)
-	FindDuplicateTask(ctx context.Context, examYearID uuid.UUID, statementMD string) (*content.Task, error)
+	FindDuplicateTask(ctx context.Context, examYearID uuid.UUID, statementMD string, options []content.ImportOption) (*content.Task, error)
 	UpsertExternalTask(ctx context.Context, task *content.ExternalTask) (*content.ExternalTask, error)
 	CreateExternalMatch(ctx context.Context, match *content.ExternalTaskMatch) (*content.ExternalTaskMatch, error)
 	AcceptedExternalAnswer(ctx context.Context, itemID uuid.UUID) (string, bool, error)
@@ -289,7 +289,7 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 	item.AnswerType = firstNonEmpty(parsed.AnswerType, item.AnswerType)
 	item.KesCodes = parsed.KESCodes
 	item.Difficulty = parsed.Difficulty
-	item.ContentHash = content.ContentHash(parsed.StatementMD)
+	item.ContentHash = content.ImportContentHash(parsed.StatementMD, parsed.Options)
 	item.UpdatedAt = p.clock.Now()
 
 	// Свежий элемент переводим в «разобран», чтобы сопоставление шло из
@@ -301,7 +301,7 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 		}
 	}
 
-	duplicate, err := p.store.FindDuplicateTask(ctx, job.ExamYearID, item.StatementMD)
+	duplicate, err := p.store.FindDuplicateTask(ctx, job.ExamYearID, item.StatementMD, item.Options)
 	if err != nil {
 		return p.failItem(ctx, job, item, err)
 	}

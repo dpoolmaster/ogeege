@@ -117,8 +117,8 @@ func (s *fakePipelineStore) MaterializeImportItem(_ context.Context, itemID uuid
 	return &content.Task{ID: taskID}, nil
 }
 
-func (s *fakePipelineStore) FindDuplicateTask(_ context.Context, _ uuid.UUID, statementMD string) (*content.Task, error) {
-	return s.tasksByHash[string(content.ContentHash(statementMD))], nil
+func (s *fakePipelineStore) FindDuplicateTask(_ context.Context, _ uuid.UUID, statementMD string, options []content.ImportOption) (*content.Task, error) {
+	return s.tasksByHash[string(content.ImportContentHash(statementMD, options))], nil
 }
 
 func (s *fakePipelineStore) UpsertExternalTask(_ context.Context, task *content.ExternalTask) (*content.ExternalTask, error) {
@@ -389,7 +389,8 @@ func TestPipelineResolvesPriorityWhenNoTopicLink(t *testing.T) {
 
 func TestPipelineDuplicateSkipsAI(t *testing.T) {
 	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
-	fixture.store.tasksByHash[string(content.ContentHash("2+2"))] = &content.Task{ID: uuid.Must(uuid.NewV7())}
+	options := []content.ImportOption{{Label: "1", ContentMD: "4"}, {Label: "2", ContentMD: "5"}}
+	fixture.store.tasksByHash[string(content.ImportContentHash("2+2", options))] = &content.Task{ID: uuid.Must(uuid.NewV7())}
 
 	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
 		t.Fatalf("запустить конвейер: %v", err)

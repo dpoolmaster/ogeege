@@ -241,6 +241,23 @@ async function selectJob(job) {
   await loadItems()
 }
 
+async function removeJob(job) {
+  if (!window.confirm('Удалить работу импорта? Элементы очереди будут удалены.')) {
+    return
+  }
+  error.value = ''
+  try {
+    await api(`/admin/import/jobs/${job.id}`, { method: 'DELETE' })
+    if (selectedJob.value?.id === job.id) {
+      selectedJob.value = null
+      items.value = []
+    }
+    await loadJobs()
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
 async function loadItems(silent = false) {
   if (!selectedJob.value) {
     return
@@ -506,6 +523,7 @@ onUnmounted(stopPolling)
             <button v-if="isAdmin && job.status === 'running'" @click="selectedJob = job; control('pause')">Пауза</button>
             <button v-if="isAdmin && job.status === 'paused'" @click="selectedJob = job; control('resume')">Продолжить</button>
             <button v-if="canControl && ['pending', 'running', 'paused'].includes(job.status)" class="secondary" @click="selectedJob = job; control('cancel')">Отменить</button>
+            <button v-if="isAdmin && job.processed === 0 && job.status !== 'running'" class="secondary" @click="removeJob(job)">Удалить</button>
           </td>
         </tr>
       </tbody>
@@ -567,7 +585,7 @@ onUnmounted(stopPolling)
           <td>{{ item.review_reason || item.error || '—' }}</td>
           <td class="admin-actions">
             <button @click="openItem(item)">Открыть</button>
-            <button v-if="['needs_review', 'failed', 'imported'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
+            <button v-if="['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
           </td>
         </tr>
       </tbody>

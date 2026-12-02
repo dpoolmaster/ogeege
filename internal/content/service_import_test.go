@@ -72,6 +72,18 @@ func (r *importTestRepo) UpdateImportJob(_ context.Context, _ db.Querier, job *I
 	return nil
 }
 
+func (r *importTestRepo) DeleteImportJob(_ context.Context, _ db.Querier, id uuid.UUID) error {
+	if _, ok := r.jobs[id]; !ok {
+		return ErrNotFound
+	}
+	delete(r.jobs, id)
+	if r.active != nil && r.active.ID == id {
+		r.active = nil
+	}
+
+	return nil
+}
+
 func (r *importTestRepo) GetImportItemByExternal(_ context.Context, _ db.Querier, examYearID uuid.UUID, source, externalID string) (*ImportQueueItem, error) {
 	for index := range r.items {
 		item := r.items[index]
@@ -498,16 +510,50 @@ func TestFindDuplicateTaskScopedByYear(t *testing.T) {
 	}}
 	service := newImportTestService(repo, now)
 
-	found, err := service.FindDuplicateTask(context.Background(), yearA, statement)
+	found, err := service.FindDuplicateTask(context.Background(), yearA, statement, nil)
 	if err != nil || found == nil {
 		t.Fatalf("в исходном году дубликат должен найтись: %v", err)
 	}
-	missing, err := service.FindDuplicateTask(context.Background(), yearB, statement)
+	missing, err := service.FindDuplicateTask(context.Background(), yearB, statement, nil)
 	if err != nil {
 		t.Fatalf("поиск в другом году: %v", err)
 	}
 	if missing != nil {
 		t.Fatal("в другом году дубликата быть не должно")
+	}
+}
+
+func TestFindDuplicateTaskComparesOptions(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	yearID := uuid.Must(uuid.NewV7())
+	statement := "Какое из утверждений верно?"
+	options := []TaskOptionInput{
+		{Position: 1, ContentMD: "Все углы ромба равны."},
+		{Position: 2, ContentMD: "Диагонали ромба равны."},
+	}
+	repo.tasks = []Task{{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: yearID,
+		StatementMD: statement, ContentHash: TaskContentHash(statement, options),
+	}}
+	service := newImportTestService(repo, now)
+
+	found, err := service.FindDuplicateTask(context.Background(), yearID, statement, []ImportOption{
+		{Label: "1", ContentMD: "Все углы ромба равны."},
+		{Label: "2", ContentMD: "Диагонали ромба равны."},
+	})
+	if err != nil || found == nil {
+		t.Fatalf("одинаковые условие и варианты должны считаться дубликатом: %v", err)
+	}
+	missing, err := service.FindDuplicateTask(context.Background(), yearID, statement, []ImportOption{
+		{Label: "1", ContentMD: "Все углы ромба равны."},
+		{Label: "2", ContentMD: "Диагонали ромба перпендикулярны."},
+	})
+	if err != nil {
+		t.Fatalf("поиск с другими вариантами: %v", err)
+	}
+	if missing != nil {
+		t.Fatal("при разных вариантах дубликата быть не должно")
 	}
 }
 
@@ -549,6 +595,41 @@ func TestFailImportJobKeepsNonRunningJob(t *testing.T) {
 	}
 	if job.LastError != "" {
 		t.Fatalf("ошибка работы = %q, ожидалась пустая", job.LastError)
+	}
+}
+
+func TestDeleteImportJob(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name      string
+		status    ImportJobStatus
+		processed int
+		wantErr   error
+	}{
+		{name: "работа ожидает запуска", status: ImportJobPending},
+		{name: "завершённая работа без прогресса", status: ImportJobCompleted},
+		{name: "выполняющуюся удалить нельзя", status: ImportJobRunning, wantErr: ErrConflict},
+		{name: "работу с обработанными элементами удалить нельзя", status: ImportJobCompleted, processed: 1, wantErr: ErrConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newImportTestRepo()
+			id := uuid.Must(uuid.NewV7())
+			repo.jobs[id] = &ImportJob{ID: id, Status: tt.status, Processed: tt.processed}
+			service := newImportTestService(repo, now)
+
+			err := service.DeleteImportJob(context.Background(), id)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ошибка = %v, ожидалась %v", err, tt.wantErr)
+			}
+			_, exists := repo.jobs[id]
+			if tt.wantErr == nil && exists {
+				t.Fatal("работа не удалена")
+			}
+			if tt.wantErr != nil && !exists {
+				t.Fatal("работа удалена, хотя удаление запрещено")
+			}
+		})
 	}
 }
 
@@ -697,12 +778,34 @@ func TestRetryImportItemRejectsProcessedItem(t *testing.T) {
 	jobID := uuid.Must(uuid.NewV7())
 	itemID := uuid.Must(uuid.NewV7())
 	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobRunning}
-	repo.items = []ImportQueueItem{{ID: itemID, JobID: jobID, Status: ImportItemImported}}
+	repo.items = []ImportQueueItem{{ID: itemID, JobID: jobID, Status: ImportItemVerified}}
 	service := newImportTestService(repo, now)
 
 	_, err := service.RetryImportItem(context.Background(), itemID)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) || validationErr.Field != "status" {
 		t.Fatalf("ожидалась ошибка поля status, получено %v", err)
+	}
+}
+
+func TestRetryImportItemAllowsDuplicate(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	taskID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobCompleted, Processed: 1}
+	repo.items = []ImportQueueItem{{ID: itemID, JobID: jobID, Status: ImportItemDuplicate, TaskID: &taskID}}
+	service := newImportTestService(repo, now)
+
+	item, err := service.RetryImportItem(context.Background(), itemID)
+	if err != nil {
+		t.Fatalf("повторить дубликат: %v", err)
+	}
+	if item.Status != ImportItemPending || item.TaskID != nil {
+		t.Fatalf("элемент = %+v, ожидался pending без задания", item)
+	}
+	if len(repo.tasks) != 0 {
+		t.Fatal("задание существующего дубликата не должно удаляться")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -684,7 +685,44 @@ func NormalizeStatement(statement string) string {
 
 // ContentHash рассчитывает SHA-256 от нормализованного условия.
 func ContentHash(statement string) []byte {
-	sum := sha256.Sum256([]byte(NormalizeStatement(statement)))
+	return contentHash(statement, nil)
+}
+
+// TaskContentHash рассчитывает хеш задания по условию и вариантам ответа.
+// Варианты входят в ключ, чтобы задания с одинаковым условием, но разными
+// вариантами выбора считались разными.
+func TaskContentHash(statement string, options []TaskOptionInput) []byte {
+	ordered := append([]TaskOptionInput(nil), options...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].Position < ordered[j].Position
+	})
+	contents := make([]string, 0, len(ordered))
+	for _, option := range ordered {
+		contents = append(contents, option.ContentMD)
+	}
+
+	return contentHash(statement, contents)
+}
+
+// ImportContentHash рассчитывает хеш элемента импорта по условию и вариантам.
+// Порядок вариантов источника сохраняется: он совпадает с порядком,
+// который получит задание при материализации.
+func ImportContentHash(statement string, options []ImportOption) []byte {
+	contents := make([]string, 0, len(options))
+	for _, option := range options {
+		contents = append(contents, option.ContentMD)
+	}
+
+	return contentHash(statement, contents)
+}
+
+func contentHash(statement string, options []string) []byte {
+	parts := make([]string, 0, len(options)+1)
+	parts = append(parts, NormalizeStatement(statement))
+	for _, option := range options {
+		parts = append(parts, NormalizeStatement(option))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 
 	return sum[:]
 }

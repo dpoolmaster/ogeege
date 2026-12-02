@@ -103,6 +103,7 @@ type ContentAdmin interface {
 	PauseImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
 	ResumeImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
 	CancelImportJob(ctx context.Context, id uuid.UUID) (*content.ImportJob, error)
+	DeleteImportJob(ctx context.Context, id uuid.UUID) error
 	ListImportItems(ctx context.Context, filter content.ImportItemFilter) ([]content.ImportQueueItem, error)
 	GetImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
 	RetryImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
@@ -1432,6 +1433,24 @@ func (s *Service) CancelImportJob(ctx context.Context, actor Actor, id uuid.UUID
 	}
 
 	return s.changeImportStatus(ctx, actor, id, "cancel", s.content.CancelImportJob)
+}
+
+// DeleteImportJob удаляет работу без прогресса и пишет аудит.
+func (s *Service) DeleteImportJob(ctx context.Context, actor Actor, id uuid.UUID) error {
+	if err := requireAdmin(actor); err != nil {
+		return err
+	}
+
+	before, err := s.content.GetImportJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.content.DeleteImportJob(ctx, id); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actor, "delete", "import_job", &id, before, nil)
+
+	return nil
 }
 
 func (s *Service) changeImportStatus(ctx context.Context, actor Actor, id uuid.UUID, action string, change func(context.Context, uuid.UUID) (*content.ImportJob, error)) (*content.ImportJob, error) {

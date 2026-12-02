@@ -44,6 +44,9 @@ func TestConvertMathML(t *testing.T) {
 		{name: "стиль", source: `<m:math><m:mstyle><m:mi>y</m:mi><m:mo>=</m:mo><m:mn>2</m:mn></m:mstyle></m:math>`, want: "y=2"},
 		{name: "семантика", source: `<m:math><m:semantics><m:mi>x</m:mi><m:annotation>TeX</m:annotation></m:semantics></m:math>`, want: "x"},
 		{name: "минус и стрелка", source: `<m:math><m:mi>a</m:mi><m:mo>−</m:mo><m:mi>b</m:mi><m:mo>→</m:mo><m:mi>c</m:mi></m:math>`, want: `a-b\to c`},
+		{name: "градус размечен как mi", source: `<m:math><m:mn>64</m:mn><m:mi>°</m:mi></m:math>`, want: `64^\circ`},
+		{name: "градусы в одном mi", source: `<m:math><m:mi>90°</m:mi></m:math>`, want: `90^\circ`},
+		{name: "градусы цельсия в mi", source: `<m:math><m:mi>°C</m:mi></m:math>`, want: `^\circ C`},
 	}
 
 	for _, tt := range tests {

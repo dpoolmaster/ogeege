@@ -109,6 +109,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/import/jobs/:id/pause", h.pauseImportJob)
 	group.POST("/import/jobs/:id/resume", h.resumeImportJob)
 	group.POST("/import/jobs/:id/cancel", h.cancelImportJob)
+	group.DELETE("/import/jobs/:id", h.deleteImportJob)
 	group.GET("/import/jobs/:id/items", h.listImportItems)
 	group.GET("/import/items/:id", h.getImportItem)
 	group.POST("/import/items/:id/retry", h.retryImportItem)
@@ -2334,6 +2335,22 @@ func (h *Handler) resumeImportJob(c *gin.Context) {
 
 func (h *Handler) cancelImportJob(c *gin.Context) {
 	h.changeImportJob(c, "cancel")
+}
+
+func (h *Handler) deleteImportJob(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteImportJob(c.Request.Context(), actor, id); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *Handler) changeImportJob(c *gin.Context, action string) {

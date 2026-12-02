@@ -278,8 +278,13 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 
 func ensureChoiceTask(ctx context.Context, service *content.Service, examYearID uuid.UUID, kim content.KimNumber, topicID uuid.UUID) (*content.Task, error) {
 	const statement = "Демонстрационное задание с выбором ответа. Выберите верное равенство."
+	optionContents := []content.TaskOptionInput{
+		{Position: 1, ContentMD: "1 + 1 = 2", IsCorrect: true},
+		{Position: 2, ContentMD: "1 + 1 = 3"},
+		{Position: 3, ContentMD: "1 + 1 = 4"},
+	}
 
-	hash := content.ContentHash(statement)
+	hash := content.TaskContentHash(statement, optionContents)
 	task, err := service.GetTaskByHashInYear(ctx, examYearID, hash)
 	if errors.Is(err, content.ErrNotFound) {
 		optionA, err := ids.New()
