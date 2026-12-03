@@ -69,6 +69,8 @@ type Repository interface {
 	GetTask(ctx context.Context, q db.Querier, id uuid.UUID) (*Task, error)
 	GetTaskByHashInYear(ctx context.Context, q db.Querier, examYearID uuid.UUID, hash []byte) (*Task, error)
 	ListTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
+	ListTasksPage(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
+	CountTasks(ctx context.Context, q db.Querier, filter TaskFilter) (int, error)
 	ListPublicTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
 	SetTaskStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, isPublic bool, now time.Time) error
 	DeleteTask(ctx context.Context, q db.Querier, id uuid.UUID) error
@@ -509,6 +511,25 @@ func normalizeLimit(limit int) int {
 	}
 
 	return limit
+}
+
+// NormalizePageSize приводит размер страницы к допустимому значению.
+func NormalizePageSize(size int) int {
+	switch size {
+	case 10, 20, 50, 100:
+		return size
+	default:
+		return 20
+	}
+}
+
+// NormalizePage приводит номер страницы к значению не меньше первой.
+func NormalizePage(page int) int {
+	if page < 1 {
+		return 1
+	}
+
+	return page
 }
 
 func nullableUUID(id uuid.UUID) any {

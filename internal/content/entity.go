@@ -534,6 +534,8 @@ type TopicFilter struct {
 type TaskFilter struct {
 	Cursor               uuid.UUID
 	Limit                int
+	Page                 int
+	PageSize             int
 	ExamID               *uuid.UUID
 	ExamYearID           *uuid.UUID
 	KimNumberID          *uuid.UUID

@@ -238,6 +238,13 @@ type taskResponse struct {
 	Options             []taskOptionResponse `json:"options"`
 }
 
+type taskPageResponse struct {
+	Items    []taskResponse `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+}
+
 type taskOptionResponse struct {
 	ID        uuid.UUID `json:"id"`
 	Position  int       `json:"position"`

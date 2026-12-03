@@ -1,11 +1,24 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import Editor from '../components/Editor.vue'
 import ErrorToast from '../components/ErrorToast.vue'
 
 const route = useRoute()
+const router = useRouter()
+
+const pageSizes = [10, 20, 50, 100]
+
+function normalizePage(value) {
+  const page = Number.parseInt(value, 10)
+  return Number.isFinite(page) && page >= 1 ? page : 1
+}
+
+function normalizePageSize(value) {
+  const size = Number.parseInt(value, 10)
+  return pageSizes.includes(size) ? size : 20
+}
 
 const items = ref([])
 const examYears = ref([])
@@ -26,7 +39,17 @@ const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
 const uploading = ref(false)
-const filter = reactive({ exam_year_id: '', kim_number_id: '', topic_id: '', status: '', query: '', incomplete: false })
+const total = ref(0)
+const filter = reactive({
+  exam_year_id: '',
+  kim_number_id: '',
+  topic_id: '',
+  status: '',
+  query: '',
+  incomplete: false,
+  page: 1,
+  page_size: 20
+})
 const form = reactive({
   exam_year_id: '',
   kim_number_id: '',
@@ -84,6 +107,23 @@ const filterTopics = computed(() => {
   const year = examYears.value.find((item) => item.id === filter.exam_year_id)
   if (!year) return []
   return topics.value.filter((topic) => topic.exam_id === year.exam_id)
+})
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / filter.page_size)))
+
+const pageItems = computed(() => {
+  const last = totalPages.value
+  const current = Math.min(Math.max(1, filter.page), last)
+  const wanted = new Set([1, last, current - 1, current, current + 1])
+  const pages = [...wanted].filter((page) => page >= 1 && page <= last).sort((a, b) => a - b)
+  const result = []
+  let previous = 0
+  for (const page of pages) {
+    if (previous && page - previous > 1) result.push('…')
+    result.push(page)
+    previous = page
+  }
+  return result
 })
 
 const formKimNumbers = computed(() =>
@@ -336,18 +376,43 @@ function onFormYearChange() {
   form.topic_id = ''
 }
 
+function buildQuery(state = filter) {
+  const query = {}
+  for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
+    if (state[key]) query[key] = state[key]
+  }
+  if (state.incomplete) query.incomplete = 'true'
+  query.page = String(state.page)
+  query.page_size = String(state.page_size)
+  return query
+}
+
+function queryForPage(page) {
+  return buildQuery({ ...filter, page })
+}
+
+function applyFilters() {
+  filter.page = 1
+  router.push({ query: buildQuery() })
+}
+
+function onPageSizeChange() {
+  filter.page = 1
+  router.push({ query: buildQuery() })
+}
+
 async function load() {
   listError.value = ''
   loading.value = true
-  const params = new URLSearchParams({ limit: '100' })
-  for (const key of Object.keys(filter)) {
-    if (filter[key]) {
-      params.set(key, filter[key])
-    }
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filter)) {
+    if (value === '' || value === false || value === null || value === undefined) continue
+    params.set(key, String(value))
   }
   try {
     const data = await api('/admin/tasks?' + params.toString())
     items.value = data.items || []
+    total.value = data.total || 0
   } catch (err) {
     listError.value = err.message
   } finally {
@@ -571,6 +636,8 @@ function applyRouteQuery() {
     filter[key] = route.query[key] ? String(route.query[key]) : ''
   }
   filter.incomplete = route.query.incomplete === 'true'
+  filter.page = normalizePage(route.query.page)
+  filter.page_size = normalizePageSize(route.query.page_size)
 }
 
 watch(
@@ -595,7 +662,7 @@ onMounted(() => {
 
   <section class="admin-panel">
     <h3>Фильтры</h3>
-    <form class="admin-form" @submit.prevent="load">
+    <form class="admin-form" @submit.prevent="applyFilters">
       <label>
         Учебный год
         <select v-model="filter.exam_year_id" @change="onFilterYearChange">
@@ -644,9 +711,20 @@ onMounted(() => {
       <button type="button" @click="openCreate">Создать</button>
     </div>
 
+    <nav v-if="totalPages > 1" class="admin-pagination admin-pagination--top" aria-label="Страницы заданий сверху">
+      <template v-for="(entry, index) in pageItems" :key="index">
+        <span v-if="entry === '…'" class="admin-pagination__gap" aria-hidden="true">…</span>
+        <span v-else-if="entry === filter.page" class="admin-pagination__link is-current" aria-current="page">{{ entry }}</span>
+        <RouterLink v-else class="admin-pagination__link" :aria-current-value="null" :to="{ query: queryForPage(entry) }">{{ entry }}</RouterLink>
+      </template>
+    </nav>
+
     <p v-if="loading" aria-busy="true">Загрузка...</p>
     <p v-else-if="listError" class="admin-error" role="alert">{{ listError }}</p>
-    <p v-else-if="items.length === 0" class="admin-empty">Задания не найдены. Измените фильтры или создайте новое задание.</p>
+    <p v-else-if="items.length === 0" class="admin-empty">
+      <template v-if="total > 0">На этой странице заданий нет. Всего заданий: {{ total }}. Вернитесь на первую страницу.</template>
+      <template v-else>Задания не найдены. Измените фильтры или создайте новое задание.</template>
+    </p>
     <div v-else class="admin-table-scroll">
       <table>
         <thead><tr><th>Условие</th><th>Год / КИМ</th><th>Код ФИПИ</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
@@ -686,6 +764,24 @@ onMounted(() => {
         </tbody>
       </table>
     </div>
+
+    <div class="admin-pagination-bar">
+      <label class="admin-pagination__size">
+        На странице
+        <select v-model.number="filter.page_size" @change="onPageSizeChange">
+          <option v-for="size in pageSizes" :key="size" :value="size">{{ size }}</option>
+        </select>
+      </label>
+      <span class="admin-pagination__total">Всего: {{ total }}</span>
+    </div>
+
+    <nav v-if="totalPages > 1" class="admin-pagination admin-pagination--bottom" aria-label="Страницы заданий снизу">
+      <template v-for="(entry, index) in pageItems" :key="index">
+        <span v-if="entry === '…'" class="admin-pagination__gap" aria-hidden="true">…</span>
+        <span v-else-if="entry === filter.page" class="admin-pagination__link is-current" aria-current="page">{{ entry }}</span>
+        <RouterLink v-else class="admin-pagination__link" :aria-current-value="null" :to="{ query: queryForPage(entry) }">{{ entry }}</RouterLink>
+      </template>
+    </nav>
   </section>
 
   <details class="admin-panel">

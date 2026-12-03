@@ -305,6 +305,55 @@ func TestAdminPromptsAndReviewsAccess(t *testing.T) {
 	})
 }
 
+func TestAdminListTasksPaginationModes(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	contentAdmin := &fakeContent{
+		tasks: []content.Task{{
+			ID: uuid.Must(uuid.NewV7()), ExamYearID: uuid.Must(uuid.NewV7()), KimNumberID: uuid.Must(uuid.NewV7()),
+			Difficulty: content.DifficultyEasy, Status: content.StatusDraft, Version: 1,
+		}},
+		taskTotal: 42,
+	}
+	service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+	router := newAdminRouter(methodist, contentAdmin, service)
+
+	t.Run("курсорный режим", func(t *testing.T) {
+		rec := perform(t, router, http.MethodGet, "/api/admin/tasks?limit=50", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "next_cursor") {
+			t.Fatalf("нет курсора: %s", rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), `"total"`) {
+			t.Fatalf("курсорный режим вернул total: %s", rec.Body.String())
+		}
+		if contentAdmin.lastFilter.Page != 0 || contentAdmin.lastFilter.PageSize != 0 {
+			t.Fatalf("курсорный режим передал страницу: %+v", contentAdmin.lastFilter)
+		}
+	})
+
+	t.Run("постраничный режим", func(t *testing.T) {
+		rec := perform(t, router, http.MethodGet, "/api/admin/tasks?page=2&page_size=30", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var body taskPageResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if body.Total != 42 || body.Page != 2 || body.PageSize != 20 {
+			t.Fatalf("ответ = %+v", body)
+		}
+		if len(body.Items) != 1 {
+			t.Fatalf("записей = %d", len(body.Items))
+		}
+		if contentAdmin.lastFilter.Page != 2 || contentAdmin.lastFilter.PageSize != 20 {
+			t.Fatalf("фильтр = %+v", contentAdmin.lastFilter)
+		}
+	})
+}
+
 func TestAdminCreateTaskKeepsReferenceSolution(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 	contentAdmin := &fakeContent{}

@@ -706,6 +706,20 @@ func (h *Handler) listTasks(c *gin.Context) {
 		filter.Status = status
 	}
 
+	if c.Query("page") != "" || c.Query("page_size") != "" {
+		filter.Page = content.NormalizePage(parseIntQuery(c, "page", 1))
+		filter.PageSize = content.NormalizePageSize(parseIntQuery(c, "page_size", 20))
+		items, total, err := h.content.ListTasksPage(c.Request.Context(), filter)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, taskPageResponse{
+			Items: toTaskResponses(items), Total: total, Page: filter.Page, PageSize: filter.PageSize,
+		})
+		return
+	}
+
 	items, err := h.content.ListTasks(c.Request.Context(), filter)
 	if err != nil {
 		h.writeError(c, err)
@@ -2056,6 +2070,19 @@ func parseLimit(c *gin.Context) int {
 	}
 
 	return limit
+}
+
+func parseIntQuery(c *gin.Context, key string, fallback int) int {
+	value := strings.TrimSpace(c.Query(key))
+	if value == "" {
+		return fallback
+	}
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+
+	return number
 }
 
 func parseStatus(value string) *content.Status {

@@ -23,6 +23,24 @@ type fakeContent struct {
 	createdTask *content.TaskInput
 	theory      *content.Theory
 	fullMockErr error
+	tasks       []content.Task
+	taskTotal   int
+	lastFilter  content.TaskFilter
+}
+
+func (f *fakeContent) ListTasks(_ context.Context, filter content.TaskFilter) ([]content.Task, error) {
+	f.lastFilter = filter
+	return f.tasks, nil
+}
+
+func (f *fakeContent) ListTasksPage(_ context.Context, filter content.TaskFilter) ([]content.Task, int, error) {
+	f.lastFilter = filter
+	return f.tasks, f.taskTotal, nil
+}
+
+func (f *fakeContent) CountTasks(_ context.Context, filter content.TaskFilter) (int, error) {
+	f.lastFilter = filter
+	return f.taskTotal, nil
 }
 
 func (f *fakeContent) CreateTask(_ context.Context, in content.TaskInput) (*content.Task, error) {

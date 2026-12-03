@@ -134,6 +134,48 @@ ORDER BY id
 LIMIT $7
 `
 
+const taskFilterPredicates = `
+WHERE ($1::uuid IS NULL OR exam_year_id = $1)
+  AND ($2::uuid IS NULL OR kim_number_id = $2)
+  AND ($3::uuid IS NULL OR topic_id = $3)
+  AND ($4::text IS NULL OR status = $4)
+  AND ($5::text = ''
+      OR statement_md ILIKE '%' || $5 || '%'
+      OR EXISTS (
+          SELECT 1
+          FROM content.import_items ii
+          WHERE ii.task_id = content.tasks.id
+            AND ii.external_id ILIKE '%' || $5 || '%'
+      ))
+  AND (NOT $6::boolean OR (
+      answer_spec ->> 'kind' = 'extended'
+      AND (
+          COALESCE(reference_solution_md, '') = ''
+          OR NOT EXISTS (
+              SELECT 1
+              FROM content.rubrics r
+              WHERE r.kim_number_id = content.tasks.kim_number_id
+                AND r.exam_year_id = content.tasks.exam_year_id
+                AND r.status = 'published'
+          )
+      )
+  ))
+`
+
+const listTasksPageQuery = `
+SELECT ` + taskColumns + `
+FROM content.tasks
+` + taskFilterPredicates + `
+ORDER BY id
+LIMIT $7 OFFSET $8
+`
+
+const countTasksQuery = `
+SELECT COUNT(*)
+FROM content.tasks
+` + taskFilterPredicates + `
+`
+
 const listPublicTasksQuery = `
 SELECT ` + taskColumns + `
 FROM content.tasks
@@ -286,6 +328,39 @@ func (r *PgRepository) ListTasks(ctx context.Context, q db.Querier, filter TaskF
 	defer rows.Close()
 
 	return collectTasks(rows)
+}
+
+// ListTasksPage возвращает запрошенную страницу заданий.
+func (r *PgRepository) ListTasksPage(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error) {
+	page := NormalizePage(filter.Page)
+	pageSize := NormalizePageSize(filter.PageSize)
+	offset := (page - 1) * pageSize
+	rows, err := q.Query(ctx, listTasksPageQuery,
+		nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
+		nullableUUIDPtr(filter.TopicID), nullableStatus(filter.Status), filter.Query,
+		filter.Incomplete, pageSize, offset,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать страницу заданий: %w", err)
+	}
+	defer rows.Close()
+
+	return collectTasks(rows)
+}
+
+// CountTasks возвращает число заданий, соответствующих фильтру.
+func (r *PgRepository) CountTasks(ctx context.Context, q db.Querier, filter TaskFilter) (int, error) {
+	var total int
+	err := q.QueryRow(ctx, countTasksQuery,
+		nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
+		nullableUUIDPtr(filter.TopicID), nullableStatus(filter.Status), filter.Query,
+		filter.Incomplete,
+	).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("посчитать задания: %w", err)
+	}
+
+	return total, nil
 }
 
 // ListPublicTasks возвращает опубликованные публичные задания.

@@ -177,15 +177,45 @@ func (s *Service) ListTasks(ctx context.Context, filter TaskFilter) ([]Task, err
 	if err != nil {
 		return nil, err
 	}
+	if err := s.attachTaskOptions(ctx, tasks); err != nil {
+		return nil, err
+	}
+
+	return tasks, nil
+}
+
+// ListTasksPage возвращает страницу заданий и общее число записей по фильтру.
+func (s *Service) ListTasksPage(ctx context.Context, filter TaskFilter) ([]Task, int, error) {
+	tasks, err := s.repo.ListTasksPage(ctx, s.db, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := s.repo.CountTasks(ctx, s.db, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.attachTaskOptions(ctx, tasks); err != nil {
+		return nil, 0, err
+	}
+
+	return tasks, total, nil
+}
+
+// CountTasks возвращает число заданий, соответствующих фильтру.
+func (s *Service) CountTasks(ctx context.Context, filter TaskFilter) (int, error) {
+	return s.repo.CountTasks(ctx, s.db, filter)
+}
+
+func (s *Service) attachTaskOptions(ctx context.Context, tasks []Task) error {
 	for index := range tasks {
 		options, err := s.repo.ListTaskOptions(ctx, s.db, tasks[index].ID)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		tasks[index].Options = options
 	}
 
-	return tasks, nil
+	return nil
 }
 
 // ListPublicTasks возвращает опубликованные публичные задания.

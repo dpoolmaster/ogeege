@@ -64,6 +64,8 @@ type ContentAdmin interface {
 	PublishTheory(ctx context.Context, id uuid.UUID) (*content.Theory, error)
 
 	ListTasks(ctx context.Context, filter content.TaskFilter) ([]content.Task, error)
+	ListTasksPage(ctx context.Context, filter content.TaskFilter) ([]content.Task, int, error)
+	CountTasks(ctx context.Context, filter content.TaskFilter) (int, error)
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	CreateTask(ctx context.Context, in content.TaskInput) (*content.Task, error)
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
