@@ -214,6 +214,13 @@ func parseBankTask(doc, block *html.Node, baseURL, rawURL string) (*ParsedTask, 
 		externalID = rawURL
 	}
 
+	// Варианты ответа лежат вне условия, поэтому их изображения нужно собрать
+	// отдельно — иначе они останутся внешними ссылками и не попадут в хранилище.
+	images := extractImages(baseURL, statement)
+	if table := findByClass(block, "distractors-table"); table != nil {
+		images = mergeImages(images, extractImages(baseURL, table))
+	}
+
 	return &ParsedTask{
 		GUID:         guid,
 		ExternalID:   externalID,
@@ -222,9 +229,25 @@ func parseBankTask(doc, block *html.Node, baseURL, rawURL string) (*ParsedTask, 
 		AnswerType:   extractAnswerType(info),
 		StatementMD:  statementMD,
 		StatementRaw: rawHTML,
-		Images:       extractImages(baseURL, statement),
+		Images:       images,
 		Options:      bankOptions(block, baseURL),
 	}, nil
+}
+
+func mergeImages(images, extra []content.ImportImage) []content.ImportImage {
+	seen := make(map[string]struct{}, len(images))
+	for _, image := range images {
+		seen[image.URL] = struct{}{}
+	}
+	for _, image := range extra {
+		if _, ok := seen[image.URL]; ok {
+			continue
+		}
+		seen[image.URL] = struct{}{}
+		images = append(images, image)
+	}
+
+	return images
 }
 
 func parseDocument(raw []byte) (*html.Node, error) {

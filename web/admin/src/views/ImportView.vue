@@ -19,6 +19,8 @@ const selectedItem = ref(null)
 const card = ref(null)
 const dialog = ref(null)
 const saving = ref(false)
+const confirmAnswerValue = ref('')
+const confirming = ref(false)
 const cloneForm = reactive({ source_exam_year_id: '', target_exam_year_id: '' })
 const cloneResult = ref(null)
 const cloning = ref(false)
@@ -47,7 +49,7 @@ const createForm = reactive({
 })
 
 const IMPORT_FORM_KEY = 'admin-import-form'
-const rememberedFields = ['kind', 'source_bank', 'exam_year_id', 'page_from', 'page_to', 'page_size', 'delay_ms']
+const rememberedFields = ['kind', 'source_bank', 'exam_year_id', 'sdamgia_url', 'page_from', 'page_to', 'page_size', 'delay_ms']
 
 function loadRememberedForm() {
   try {
@@ -70,6 +72,7 @@ function rememberForm() {
       ...saved,
       kind: createForm.kind,
       source_bank: createForm.source_bank,
+      sdamgia_url: createForm.sdamgia_url,
       page_from: createForm.page_from,
       page_to: createForm.page_to,
       page_size: createForm.page_size,
@@ -328,6 +331,7 @@ async function loadItems(silent = false) {
 
 async function openItem(item) {
   error.value = ''
+  confirmAnswerValue.value = ''
   try {
     card.value = await api(`/admin/import/items/${item.id}`)
     dialog.value?.showModal()
@@ -344,8 +348,26 @@ function onDialogClose() {
   card.value = null
 }
 
-async function retryItem(item) {
-  if (item.status === 'imported' && !window.confirm('Повторный импорт удалит текущий черновик задания и создаст его заново. Продолжить?')) {
+async function confirmAnswer() {
+  if (!card.value) return
+  error.value = ''
+  confirming.value = true
+  try {
+    await api(`/admin/import/items/${card.value.item.id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ answer: confirmAnswerValue.value })
+    })
+    confirmAnswerValue.value = ''
+    await loadItems()
+    card.value = await api(`/admin/import/items/${card.value.item.id}`)
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    confirming.value = false
+  }
+}
+
+async function retryItem(item) {  if (item.status === 'imported' && !window.confirm('Повторный импорт удалит текущий черновик задания и создаст его заново. Продолжить?')) {
     return
   }
   error.value = ''
@@ -621,28 +643,32 @@ onUnmounted(stopPolling)
 
     <p v-if="itemsLoading" aria-busy="true">Загрузка...</p>
     <p v-else-if="items.length === 0">Элементов с такими условиями нет.</p>
-    <table v-else>
-      <thead><tr><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
-      <tbody>
-        <tr v-for="item in items" :key="item.id">
-          <td>
-            {{ item.source }} ·
-            <a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.source_url }}</a>
-            <span v-else>{{ item.external_id }}</span>
-          </td>
-          <td>
-            {{ label(itemStatusLabels, item.status) }}
-            <span v-if="item.incomplete" class="admin-badge admin-badge--warn" title="Элемент требует проверки или у созданного задания нет эталона/опубликованной рубрики">Неполное</span>
-          </td>
-          <td>{{ item.answer_type || '—' }}</td>
-          <td>{{ item.review_reason || item.error || '—' }}</td>
-          <td class="admin-actions">
-            <button @click="openItem(item)">Открыть</button>
-            <button v-if="['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <template v-else>
+      <p class="admin-hint">Синим подсвечены элементы импорта, которые ещё не стали заданиями.</p>
+      <table>
+        <thead><tr><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="item in items" :key="item.id" :class="{ 'admin-row--staged': item.incomplete && !item.task_id }">
+            <td>
+              {{ item.source }} ·
+              <a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.source_url }}</a>
+              <span v-else>{{ item.external_id }}</span>
+            </td>
+            <td>
+              {{ label(itemStatusLabels, item.status) }}
+              <span v-if="item.incomplete && item.task_id" class="admin-badge admin-badge--warn" title="У созданного задания нет эталона или опубликованной рубрики">Неполное задание</span>
+              <span v-else-if="item.incomplete" class="admin-badge admin-badge--staged" title="Элемент импорта ещё не стал заданием">Ещё не задание</span>
+            </td>
+            <td>{{ item.answer_type || '—' }}</td>
+            <td>{{ item.review_reason || item.error || '—' }}</td>
+            <td class="admin-actions">
+              <button @click="openItem(item)">Открыть</button>
+              <button v-if="['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
   </section>
 
   <section v-if="isAdmin" class="admin-panel">
@@ -689,25 +715,43 @@ onUnmounted(stopPolling)
           <h3>Элемент {{ card.item.external_id }}</h3>
           <p class="review-work__meta">
             Статус: {{ label(itemStatusLabels, card.item.status) }} · Тип: {{ card.item.answer_type || '—' }}
-            <span v-if="card.item.incomplete" class="admin-badge admin-badge--warn">Неполное</span>
-          </p>
-          <p v-if="card.item.incomplete && card.item.task_id" class="admin-notice">
-            У созданного задания нет эталонного решения или опубликованной рубрики. Доработайте задание в разделе «Задания».
-          </p>
-          <p v-else-if="card.item.incomplete" class="admin-notice">
-            Элемент требует проверки: задание ещё не создано. Исправьте причину и нажмите «Повторить обработку».
-          </p>
-          <p v-if="card.item.source_url" class="review-work__meta">
-            <a :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
-          </p>
-          <p v-if="['needs_review', 'failed', 'imported'].includes(card.item.status)" class="admin-actions">
-            <button @click="retryItem(card.item)">Повторить обработку</button>
+            <span v-if="card.item.incomplete && card.item.task_id" class="admin-badge admin-badge--warn">Неполное задание</span>
+            <span v-else-if="card.item.incomplete" class="admin-badge admin-badge--staged">Ещё не задание</span>
           </p>
         </div>
         <button type="button" class="review-dialog__close" aria-label="Закрыть" @click="closeDialog">×</button>
       </header>
 
-      <p v-if="card.item.review_reason" class="admin-notice">Причина: {{ card.item.review_reason }}</p>
+      <div class="review-dialog__intro">
+        <p v-if="card.item.review_reason" class="admin-notice">Причина: {{ card.item.review_reason }}</p>
+        <p v-if="card.item.incomplete && card.item.task_id" class="admin-notice">
+          У созданного задания нет эталонного решения или опубликованной рубрики. Доработайте задание в разделе «Задания».
+        </p>
+        <p v-else-if="card.item.incomplete" class="admin-notice">
+          Элемент импорта ещё не стал заданием. Исправьте причину и нажмите «Повторить обработку».
+        </p>
+        <form
+          v-if="!card.item.task_id && ['needs_review', 'mapped', 'awaiting_answer', 'verified'].includes(card.item.status)"
+          class="admin-form"
+          @submit.prevent="confirmAnswer"
+        >
+          <p class="admin-hint">
+            Если ответ подтвердить автоматически нельзя, введите его вручную — элемент станет заданием.
+            Для задания с выбором укажите метку верного варианта (например, 2).
+          </p>
+          <label>
+            Верный ответ
+            <input v-model="confirmAnswerValue" required placeholder="например, 2,5 или 2" />
+          </label>
+          <button type="submit" :disabled="confirming">{{ confirming ? 'Создание...' : 'Подтвердить ответ и создать задание' }}</button>
+        </form>
+        <p v-if="card.item.source_url" class="review-work__meta">
+          <a :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
+        </p>
+        <p v-if="['needs_review', 'failed', 'imported'].includes(card.item.status)" class="admin-actions">
+          <button @click="retryItem(card.item)">Повторить обработку</button>
+        </p>
+      </div>
 
       <div class="review-grid">
         <div class="review-panel">
@@ -715,12 +759,12 @@ onUnmounted(stopPolling)
           <MarkdownView :source="card.item.statement_md || ''" />
           <template v-if="card.item.options?.length">
             <h4>Варианты ответа</h4>
-            <ol class="review-options">
+            <ul class="review-options">
               <li v-for="option in card.item.options" :key="option.label">
                 <strong>{{ option.label }})</strong>
                 <MarkdownView :source="option.content_md || ''" />
               </li>
-            </ol>
+            </ul>
           </template>
           <h4>Ответ</h4>
           <p>{{ card.item.answer_display || card.item.answer_candidate || 'не подтверждён' }}</p>

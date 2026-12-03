@@ -107,6 +107,7 @@ type ContentAdmin interface {
 	ListImportItems(ctx context.Context, filter content.ImportItemFilter) ([]content.ImportQueueItem, error)
 	GetImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
 	RetryImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
+	ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID, answer string, actor *uuid.UUID) (*content.ImportQueueItem, error)
 	ImportItemCounts(ctx context.Context, jobID uuid.UUID) (map[content.ImportItemStatus]int, error)
 	ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]content.ImportReasonCount, error)
 	ListExternalMatches(ctx context.Context, itemID uuid.UUID) ([]content.ExternalTaskMatch, error)
@@ -1514,6 +1515,20 @@ func (s *Service) RetryImportItem(ctx context.Context, actor Actor, id uuid.UUID
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "retry", "import_item", &id, nil, item)
+
+	return item, nil
+}
+
+// ConfirmImportItemAnswer вручную подтверждает ответ элемента и создаёт задание.
+func (s *Service) ConfirmImportItemAnswer(ctx context.Context, actor Actor, id uuid.UUID, answer string) (*content.ImportQueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	item, err := s.content.ConfirmImportItemAnswer(ctx, id, answer, &actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "confirm_answer", "import_item", &id, nil, item)
 
 	return item, nil
 }

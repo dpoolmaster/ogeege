@@ -583,6 +583,11 @@ body {
   padding: 0;
   font-size: 1.25rem;
   line-height: 1;
+  flex: none;
+}
+
+.review-dialog__intro {
+  margin: 0.75rem 1.1rem 0;
 }
 
 .review-dialog__error {
@@ -681,6 +686,10 @@ body {
   gap: 0.75rem;
 }
 
+.review-work__head > div {
+  min-width: 0;
+}
+
 .review-work__meta {
   margin: 0.15rem 0;
   font-size: 0.85rem;
@@ -716,6 +725,24 @@ body {
   gap: 0.5rem;
   margin: 0.9rem 0 0.35rem;
   font-size: 0.9rem;
+}
+
+.review-options {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-options li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.review-options li > strong {
+  flex: none;
 }
 
 .review-toggle {
@@ -822,6 +849,15 @@ body {
 .admin-badge--warn {
   border-color: var(--pico-del-color);
   color: var(--pico-del-color);
+}
+
+.admin-badge--staged {
+  border-color: var(--pico-primary);
+  color: var(--pico-primary);
+}
+
+.admin-row--staged > td {
+  background: color-mix(in srgb, var(--pico-primary) 8%, transparent);
 }
 
 .ai-payload {

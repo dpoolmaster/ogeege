@@ -452,6 +452,65 @@ func (s *Service) DailyLimitReached(ctx context.Context, job *ImportJob) (bool, 
 	return false, ""
 }
 
+// ConfirmImportItemAnswer вручную подтверждает ответ элемента и создаёт из него
+// задание. Нужен для случаев, когда ответ не удаётся подтвердить ни источником,
+// ни AI: без этого элемент навсегда остаётся в «Требует проверки».
+func (s *Service) ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID, answer string, actor *uuid.UUID) (*ImportQueueItem, error) {
+	item, err := s.repo.GetImportItem(ctx, s.db, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if item.TaskID != nil {
+		return item, nil
+	}
+	switch item.Status {
+	case ImportItemNeedsReview, ImportItemMapped, ImportItemAwaitingAnswer, ImportItemVerified:
+	default:
+		return nil, invalid("status", "ответ можно подтвердить только для элемента на проверке или сопоставленного")
+	}
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		return nil, invalid("answer", "укажите ответ")
+	}
+	if item.KimNumberID == nil || item.TopicID == nil {
+		return nil, invalid("mapping", "элемент не сопоставлен с номером КИМ и темой")
+	}
+
+	job, err := s.repo.GetImportJob(ctx, s.db, item.JobID)
+	if err != nil {
+		return nil, err
+	}
+	item.AnswerCandidate = answer
+	item.AnswerDisplay = answer
+	item.AnswerVerified = true
+	item.ReviewReason = ""
+	item.Error = ""
+	if _, err := materializeInput(*item, job, actor); err != nil {
+		return nil, err
+	}
+
+	previous := item.Status
+	if err := s.SaveImportItem(ctx, item, ImportItemVerified); err != nil {
+		return nil, err
+	}
+	if _, err := s.MaterializeImportItem(ctx, item.ID, actor); err != nil {
+		return nil, err
+	}
+
+	if previous == ImportItemNeedsReview {
+		if job.NeedsReview > 0 {
+			job.NeedsReview--
+		}
+		job.Verified++
+		job.UpdatedAt = s.clock.Now()
+		if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
+			return nil, err
+		}
+	}
+
+	return s.repo.GetImportItem(ctx, s.db, item.ID)
+}
+
 // MaterializeImportItem создаёт черновик задания из подтверждённого элемента.
 func (s *Service) MaterializeImportItem(ctx context.Context, itemID uuid.UUID, actor *uuid.UUID) (*Task, error) {
 	item, err := s.repo.GetImportItem(ctx, s.db, itemID)

@@ -803,6 +803,10 @@ type importMatchDecisionRequest struct {
 	Status string `json:"status" form:"status"`
 }
 
+type importItemConfirmRequest struct {
+	Answer string `json:"answer" form:"answer"`
+}
+
 type importJobResponse struct {
 	ID             uuid.UUID                 `json:"id"`
 	Kind           string                    `json:"kind"`

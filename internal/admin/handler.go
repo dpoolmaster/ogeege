@@ -113,6 +113,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/import/jobs/:id/items", h.listImportItems)
 	group.GET("/import/items/:id", h.getImportItem)
 	group.POST("/import/items/:id/retry", h.retryImportItem)
+	group.POST("/import/items/:id/confirm", h.confirmImportItemAnswer)
 	group.POST("/import/matches/:id/decide", h.decideImportMatch)
 
 	group.GET("/kes-codifier", h.getKesSnapshot)
@@ -2447,6 +2448,27 @@ func (h *Handler) retryImportItem(c *gin.Context) {
 		return
 	}
 	item, err := h.service.RetryImportItem(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toImportItemResponse(item))
+}
+
+func (h *Handler) confirmImportItemAnswer(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req importItemConfirmRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	item, err := h.service.ConfirmImportItemAnswer(c.Request.Context(), actor, id, req.Answer)
 	if err != nil {
 		h.writeError(c, err)
 		return

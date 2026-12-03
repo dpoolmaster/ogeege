@@ -83,6 +83,27 @@ func TestParseTaskFormulasGolden(t *testing.T) {
 	checkGolden(t, "testdata/task_formulas.golden", task.StatementMD)
 }
 
+func TestParseBankTaskCollectsOptionImages(t *testing.T) {
+	raw := []byte(`<div id="q123" class="qblock">
+  <div class="cell_0"><p>Выберите верный вариант.</p></div>
+  <table class="distractors-table">
+    <tr class="active-distractor"><td><input value="1"></td><td><img src="/images/a.png" alt="A"></td></tr>
+    <tr class="active-distractor"><td><input value="2"></td><td>Текст</td></tr>
+  </table>
+</div>`)
+
+	task, err := ParseTask("https://oge.fipi.ru", "https://oge.fipi.ru/bank/questions.php?guid=ABC", raw)
+	if err != nil {
+		t.Fatalf("разобрать задание: %v", err)
+	}
+	if len(task.Images) != 1 || task.Images[0].URL != "https://oge.fipi.ru/images/a.png" {
+		t.Fatalf("изображения = %+v", task.Images)
+	}
+	if len(task.Options) != 2 || task.Options[0].ContentMD != "![A](https://oge.fipi.ru/images/a.png)" {
+		t.Fatalf("варианты = %+v", task.Options)
+	}
+}
+
 func checkGolden(t *testing.T, path, actual string) {
 	t.Helper()
 	if *updateGolden {
