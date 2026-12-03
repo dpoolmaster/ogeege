@@ -277,6 +277,7 @@ type ImportJobFilter struct {
 	Status     *ImportJobStatus
 	Kind       *ImportJobKind
 	ExamYearID *uuid.UUID
+	Unfinished bool
 }
 
 // ImportItemFilter — фильтр списка элементов.

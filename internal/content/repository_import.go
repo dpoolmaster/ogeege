@@ -88,8 +88,9 @@ WHERE ($1::uuid IS NULL OR id > $1)
   AND ($2::text IS NULL OR status = $2)
   AND ($3::text IS NULL OR kind = $3)
   AND ($4::uuid IS NULL OR exam_year_id = $4)
+  AND (NOT $5::boolean OR needs_review > 0 OR failed > 0)
 ORDER BY id
-LIMIT $5
+LIMIT $6
 `
 
 const setImportJobStatusQuery = `
@@ -161,7 +162,8 @@ func (r *PgRepository) GetActiveImportJob(ctx context.Context, q db.Querier) (*I
 func (r *PgRepository) ListImportJobs(ctx context.Context, q db.Querier, filter ImportJobFilter) ([]ImportJob, error) {
 	rows, err := q.Query(ctx, listImportJobsQuery,
 		nullableUUID(filter.Cursor), nullableImportJobStatus(filter.Status),
-		nullableImportJobKind(filter.Kind), nullableUUIDPtr(filter.ExamYearID), normalizeLimit(filter.Limit),
+		nullableImportJobKind(filter.Kind), nullableUUIDPtr(filter.ExamYearID), filter.Unfinished,
+		normalizeLimit(filter.Limit),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать работы импорта: %w", err)

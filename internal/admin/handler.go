@@ -2288,6 +2288,7 @@ func (h *Handler) listImportJobs(c *gin.Context) {
 	if examYearID, ok := optionalUUID(c.Query("exam_year_id")); ok {
 		filter.ExamYearID = examYearID
 	}
+	filter.Unfinished = c.Query("unfinished") == "true"
 	jobs, err := h.service.ListImportJobs(c.Request.Context(), actor, filter)
 	if err != nil {
 		h.writeError(c, err)

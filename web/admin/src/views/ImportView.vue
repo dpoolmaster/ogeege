@@ -28,7 +28,7 @@ const refreshing = ref(false)
 let pollTimer = null
 const pollInterval = 5000
 
-const jobFilters = reactive({ status: '', kind: '', exam_year_id: '' })
+const jobFilters = reactive({ status: '', kind: '', exam_year_id: '', unfinished: true })
 const itemFilters = reactive({ status: '', source: '', min_score: '', incomplete: false })
 const createForm = reactive({
   kind: 'fipi_scan',
@@ -180,6 +180,7 @@ async function loadJobs(silent = false) {
     if (jobFilters.status) params.set('status', jobFilters.status)
     if (jobFilters.kind) params.set('kind', jobFilters.kind)
     if (jobFilters.exam_year_id) params.set('exam_year_id', jobFilters.exam_year_id)
+    if (jobFilters.unfinished) params.set('unfinished', 'true')
     const data = await api('/admin/import/jobs?' + params.toString())
     jobs.value = data.items || []
     if (selectedJob.value) {
@@ -562,6 +563,10 @@ onUnmounted(stopPolling)
           <option value="">Все годы</option>
           <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
         </select>
+      </label>
+      <label class="admin-field">
+        <input v-model="jobFilters.unfinished" type="checkbox" />
+        Незавершённые
       </label>
       <button type="submit">Применить</button>
     </form>
