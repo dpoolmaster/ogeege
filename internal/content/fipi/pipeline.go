@@ -243,10 +243,10 @@ func (p *Pipeline) match(ctx context.Context, job *content.ImportJob, item conte
 	number, found, err := p.positions.Resolve(ctx, item.StatementMD, item.KesCodes)
 	if err != nil {
 		p.logger.Warn("импорт: не удалось определить номер задания во внешнем банке", "item", item.ExternalID, "error", err)
-		return result, nil
+		return withMatchNote(result, "поиск в банке решений завершился ошибкой"), nil
 	}
 	if !found {
-		return result, nil
+		return withMatchNote(result, "банк решений не определил номер задания"), nil
 	}
 
 	resolved, err := p.matcher.MatchWithNumber(ctx, job.ExamYearID, item.KesCodes, item.Difficulty, number)
@@ -256,8 +256,24 @@ func (p *Pipeline) match(ctx context.Context, job *content.ImportJob, item conte
 	if resolved.Matched() {
 		return resolved, nil
 	}
+	if resolved.Reason != "" {
+		return resolved, nil
+	}
 
-	return result, nil
+	return withMatchNote(result, "банк решений не определил номер задания"), nil
+}
+
+// withMatchNote дополняет причину ручной проверки сведениями о поиске во
+// внешнем банке решений, чтобы было видно, что номер пытались определить.
+func withMatchNote(result MatchResult, note string) MatchResult {
+	if result.Reason == "" {
+		result.Reason = note
+
+		return result
+	}
+	result.Reason += "; " + note
+
+	return result
 }
 
 func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item content.ImportQueueItem) error {

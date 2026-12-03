@@ -387,6 +387,28 @@ func TestPipelineResolvesPriorityWhenNoTopicLink(t *testing.T) {
 	}
 }
 
+func TestPipelineReportsBankSearchMiss(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+	fixture.catalog.links = nil
+	fixture.resolver.number = 0
+	fixture.resolver.found = false
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	if fixture.resolver.calls != 1 {
+		t.Fatalf("вызовов резолвера = %d, ожидался 1", fixture.resolver.calls)
+	}
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemNeedsReview {
+		t.Fatalf("статус элемента = %s, ожидался needs_review", item.Status)
+	}
+	if !strings.Contains(item.ReviewReason, "банк решений не определил номер задания") {
+		t.Fatalf("причина = %q, ожидалось упоминание банка решений", item.ReviewReason)
+	}
+}
+
 func TestPipelineDuplicateSkipsAI(t *testing.T) {
 	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
 	options := []content.ImportOption{{Label: "1", ContentMD: "4"}, {Label: "2", ContentMD: "5"}}
