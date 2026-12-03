@@ -121,8 +121,8 @@ func TestHandlerUpdateSettings(t *testing.T) {
 	if valid.Code != http.StatusOK {
 		t.Fatalf("корректные настройки: код %d, тело %s", valid.Code, valid.Body.String())
 	}
-	if fixture.repo.settings.TimeOfDay != "04:15" || fixture.repo.settings.RetentionDays != 14 || fixture.repo.settings.Format != FormatPlain {
-		t.Fatalf("настройки не сохранены: %+v", fixture.repo.settings)
+	if fixture.repo.settings[KindDatabase].TimeOfDay != "04:15" || fixture.repo.settings[KindDatabase].RetentionDays != 14 || fixture.repo.settings[KindDatabase].Format != FormatPlain {
+		t.Fatalf("настройки не сохранены: %+v", fixture.repo.settings[KindDatabase])
 	}
 }
 
@@ -141,7 +141,7 @@ func TestHandlerStartRun(t *testing.T) {
 
 	t.Run("активный запуск", func(t *testing.T) {
 		fixture := newServiceFixture(t)
-		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Status: StatusRunning}
+		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Kind: KindDatabase, Status: StatusRunning}
 		router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
 		rec := doRequest(t, router, http.MethodPost, "/api/admin/maintenance/backup/runs", nil)
 		if rec.Code != http.StatusConflict {
@@ -179,7 +179,7 @@ func TestHandlerListRuns(t *testing.T) {
 	now := fixture.clk.now
 	for i := 0; i < 3; i++ {
 		id := uuid.Must(uuid.NewV7())
-		fixture.repo.runs[id] = &BackupRun{ID: id, CreatedAt: now, Status: StatusSucceeded}
+		fixture.repo.runs[id] = &BackupRun{Kind: KindDatabase, ID: id, CreatedAt: now, Status: StatusSucceeded}
 	}
 	rec := doRequest(t, router, http.MethodGet, "/api/admin/maintenance/backup/runs?limit=2", nil)
 	if rec.Code != http.StatusOK {
@@ -202,7 +202,7 @@ func TestHandlerDownloadFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	finished := fixture.clk.now
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: fileName, FinishedAt: &finished}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: fileName, FinishedAt: &finished}
 	fixture.repo.runs[run.ID] = run
 	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
 
@@ -227,13 +227,13 @@ func TestHandlerDownloadUnavailable(t *testing.T) {
 	deleted := fixture.clk.now
 	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
 
-	deletedRun := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "gone.dump", FinishedAt: &finished, FileDeletedAt: &deleted}
+	deletedRun := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "gone.dump", FinishedAt: &finished, FileDeletedAt: &deleted}
 	fixture.repo.runs[deletedRun.ID] = deletedRun
 	if rec := doRequest(t, router, http.MethodGet, "/api/admin/maintenance/backup/runs/"+deletedRun.ID.String()+"/file", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("удалённый файл: код %d", rec.Code)
 	}
 
-	traversal := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "../secret", FinishedAt: &finished}
+	traversal := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "../secret", FinishedAt: &finished}
 	fixture.repo.runs[traversal.ID] = traversal
 	if rec := doRequest(t, router, http.MethodGet, "/api/admin/maintenance/backup/runs/"+traversal.ID.String()+"/file", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("выход за каталог: код %d", rec.Code)
@@ -251,7 +251,7 @@ func TestHandlerDeleteFileIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	finished := fixture.clk.now
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: fileName, FinishedAt: &finished}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: fileName, FinishedAt: &finished}
 	fixture.repo.runs[run.ID] = run
 	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
 	path := "/api/admin/maintenance/backup/runs/" + run.ID.String() + "/file"
@@ -270,7 +270,7 @@ func TestHandlerDeleteFileIdempotent(t *testing.T) {
 func TestHandlerMethodistCannotDelete(t *testing.T) {
 	fixture := newServiceFixture(t)
 	finished := fixture.clk.now
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "x.dump", FinishedAt: &finished}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "x.dump", FinishedAt: &finished}
 	fixture.repo.runs[run.ID] = run
 	router := newHandlerRouter(fixture.service, adminUser(auth.RoleMethodist))
 
@@ -337,5 +337,157 @@ func TestHandlerUpdateSettingsRequiresCSRF(t *testing.T) {
 	router.ServeHTTP(withToken, req)
 	if withToken.Code != http.StatusOK {
 		t.Fatalf("с CSRF: код %d, тело %s", withToken.Code, withToken.Body.String())
+	}
+}
+
+func TestHandlerFilesAccess(t *testing.T) {
+	fixture := newServiceFixture(t)
+
+	admin := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
+	if rec := doRequest(t, admin, http.MethodGet, "/api/admin/maintenance/files", nil); rec.Code != http.StatusOK {
+		t.Fatalf("администратор: код %d, тело %s", rec.Code, rec.Body.String())
+	}
+
+	methodist := newHandlerRouter(fixture.service, adminUser(auth.RoleMethodist))
+	if rec := doRequest(t, methodist, http.MethodGet, "/api/admin/maintenance/files", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("методист: код %d", rec.Code)
+	}
+
+	anonymous := newHandlerRouter(fixture.service, nil)
+	if rec := doRequest(t, anonymous, http.MethodGet, "/api/admin/maintenance/files", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("аноним: код %d", rec.Code)
+	}
+}
+
+func TestHandlerFilesSettings(t *testing.T) {
+	fixture := newServiceFixture(t)
+	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
+
+	rec := doRequest(t, router, http.MethodGet, "/api/admin/maintenance/files", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("код %d", rec.Code)
+	}
+	var response settingsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Kind != string(KindFiles) || response.TimeOfDay != "03:30" {
+		t.Fatalf("ответ = %+v", response)
+	}
+
+	valid := doRequest(t, router, http.MethodPut, "/api/admin/maintenance/files", settingsRequest{
+		Enabled: true, TimeOfDay: "04:45", Timezone: "UTC", RetentionDays: 45, Format: "tar",
+	})
+	if valid.Code != http.StatusOK {
+		t.Fatalf("код %d, тело %s", valid.Code, valid.Body.String())
+	}
+	if fixture.repo.settings[KindFiles].TimeOfDay != "04:45" || fixture.repo.settings[KindFiles].RetentionDays != 45 {
+		t.Fatalf("настройки файлов = %+v", fixture.repo.settings[KindFiles])
+	}
+	if fixture.repo.settings[KindFiles].Format != FormatCustom {
+		t.Fatalf("формат файлов = %q", fixture.repo.settings[KindFiles].Format)
+	}
+}
+
+func TestHandlerFilesRunsJSON(t *testing.T) {
+	fixture := newServiceFixture(t)
+	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
+
+	accepted := doRequest(t, router, http.MethodPost, "/api/admin/maintenance/files/runs", nil)
+	if accepted.Code != http.StatusAccepted {
+		t.Fatalf("код %d, тело %s", accepted.Code, accepted.Body.String())
+	}
+	var created runResponse
+	if err := json.Unmarshal(accepted.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Kind != string(KindFiles) {
+		t.Fatalf("тип запуска = %q", created.Kind)
+	}
+
+	finished := fixture.clk.now
+	run := &BackupRun{
+		ID: uuid.Must(uuid.NewV7()), Kind: KindFiles, Status: StatusSucceeded,
+		ObjectCount: 7, FileName: "files.tar.gz", FinishedAt: &finished,
+	}
+	fixture.repo.runs[run.ID] = run
+
+	list := doRequest(t, router, http.MethodGet, "/api/admin/maintenance/files/runs", nil)
+	if list.Code != http.StatusOK {
+		t.Fatalf("код %d", list.Code)
+	}
+	var response runListResponse
+	if err := json.Unmarshal(list.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, item := range response.Items {
+		if item.Kind != string(KindFiles) {
+			t.Fatalf("чужой тип в списке: %+v", item)
+		}
+		if item.FileName == "files.tar.gz" {
+			found = true
+			if item.ObjectCount != 7 {
+				t.Fatalf("число объектов = %d", item.ObjectCount)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("файловый запуск отсутствует: %+v", response.Items)
+	}
+
+	databaseList := doRequest(t, router, http.MethodGet, "/api/admin/maintenance/backup/runs", nil)
+	if databaseList.Code != http.StatusOK {
+		t.Fatalf("код %d", databaseList.Code)
+	}
+	if strings.Contains(databaseList.Body.String(), "files.tar.gz") {
+		t.Fatalf("файловый запуск попал в список базы: %s", databaseList.Body.String())
+	}
+}
+
+func TestHandlerFilesKindIsolation(t *testing.T) {
+	fixture := newServiceFixture(t)
+	fileName := "files.tar.gz"
+	if err := os.WriteFile(filepath.Join(fixture.dir, fileName), []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	finished := fixture.clk.now
+	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Kind: KindFiles, Status: StatusSucceeded, FileName: fileName, FinishedAt: &finished}
+	fixture.repo.runs[run.ID] = run
+	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
+
+	databasePath := "/api/admin/maintenance/backup/runs/" + run.ID.String() + "/file"
+	if rec := doRequest(t, router, http.MethodGet, databasePath, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("файловый запуск через маршрут базы: код %d", rec.Code)
+	}
+	if rec := doRequest(t, router, http.MethodDelete, databasePath, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("удаление файлового запуска через маршрут базы: код %d", rec.Code)
+	}
+
+	filesPath := "/api/admin/maintenance/files/runs/" + run.ID.String() + "/file"
+	download := doRequest(t, router, http.MethodGet, filesPath, nil)
+	if download.Code != http.StatusOK || download.Body.String() != "archive" {
+		t.Fatalf("скачивание файла: код %d, тело %s", download.Code, download.Body.String())
+	}
+	if rec := doRequest(t, router, http.MethodDelete, filesPath, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("удаление файла: код %d", rec.Code)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.dir, fileName)); !os.IsNotExist(err) {
+		t.Fatal("файл не удалён")
+	}
+}
+
+func TestHandlerFilesUnavailable(t *testing.T) {
+	fixture := newServiceFixture(t)
+	fixture.filesRunner.available = false
+	fixture.filesRunner.reason = "хранилище недоступно"
+	router := newHandlerRouter(fixture.service, adminUser(auth.RoleAdmin))
+
+	rec := doRequest(t, router, http.MethodPost, "/api/admin/maintenance/files/runs", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("код %d, тело %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "хранилище недоступно") {
+		t.Fatalf("нет причины: %s", rec.Body.String())
 	}
 }

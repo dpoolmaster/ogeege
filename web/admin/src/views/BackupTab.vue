@@ -2,9 +2,22 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api } from '../api'
 
+const props = defineProps({
+  kind: { type: String, default: 'database' },
+  basePath: { type: String, default: '/admin/maintenance/backup' },
+  title: { type: String, default: 'Резервное копирование базы данных' },
+  showFormat: { type: Boolean, default: true },
+  startLabel: { type: String, default: 'Создать копию сейчас' },
+  emptyText: {
+    type: String,
+    default: 'Запусков ещё нет. Создайте первую копию вручную или дождитесь расписания.'
+  }
+})
+
 const settings = reactive({
+  kind: props.kind,
   enabled: true,
-  time_of_day: '03:00',
+  time_of_day: props.kind === 'files' ? '03:30' : '03:00',
   timezone: 'Europe/Moscow',
   retention_days: 30,
   format: 'custom'
@@ -83,8 +96,9 @@ function formatSize(bytes) {
 }
 
 function applySettings(data) {
+  settings.kind = data.kind || props.kind
   settings.enabled = Boolean(data.enabled)
-  settings.time_of_day = data.time_of_day || '03:00'
+  settings.time_of_day = data.time_of_day || (props.kind === 'files' ? '03:30' : '03:00')
   settings.timezone = data.timezone || 'Europe/Moscow'
   settings.retention_days = data.retention_days || 30
   settings.format = data.format || 'custom'
@@ -98,7 +112,7 @@ async function loadSettings() {
   settingsError.value = ''
   settingsLoaded.value = false
   try {
-    applySettings(await api('/admin/maintenance/backup'))
+    applySettings(await api(props.basePath))
     settingsLoaded.value = true
   } catch (err) {
     settingsError.value = err.message
@@ -113,7 +127,7 @@ async function saveSettings() {
   settingsSuccess.value = ''
   settingsSaving.value = true
   try {
-    const data = await api('/admin/maintenance/backup', {
+    const data = await api(props.basePath, {
       method: 'PUT',
       body: JSON.stringify({
         enabled: settings.enabled,
@@ -157,7 +171,7 @@ async function loadRuns(reset = true) {
     params.set('cursor', nextCursor.value)
   }
   try {
-    const data = await api('/admin/maintenance/backup/runs?' + params.toString())
+    const data = await api(props.basePath + '/runs?' + params.toString())
     const items = data.items || []
     if (reset) {
       runs.value = items
@@ -185,7 +199,7 @@ async function startRun() {
   actionSuccess.value = ''
   manualStarting.value = true
   try {
-    await api('/admin/maintenance/backup/runs', { method: 'POST' })
+    await api(props.basePath + '/runs', { method: 'POST' })
     actionSuccess.value = 'Резервное копирование запущено'
     await loadRuns(true)
   } catch (err) {
@@ -203,7 +217,7 @@ async function removeFile(run) {
   actionSuccess.value = ''
   deletingId.value = run.id
   try {
-    await api('/admin/maintenance/backup/runs/' + run.id + '/file', { method: 'DELETE' })
+    await api(props.basePath + '/runs/' + run.id + '/file', { method: 'DELETE' })
     actionSuccess.value = 'Файл удалён'
     await loadRuns(true)
   } catch (err) {
@@ -214,7 +228,7 @@ async function removeFile(run) {
 }
 
 function downloadFile(run) {
-  window.location.href = '/api/admin/maintenance/backup/runs/' + run.id + '/file'
+  window.location.href = '/api' + props.basePath + '/runs/' + run.id + '/file'
 }
 
 onMounted(async () => {
@@ -235,7 +249,7 @@ onUnmounted(clearPoll)
 
   <template v-else>
     <article v-if="!available" class="admin-panel" role="alert">
-      <h3>Резервное копирование недоступно</h3>
+      <h3>{{ title }} недоступно</h3>
       <p class="admin-error">{{ unavailableReason || 'Причина недоступности не указана' }}</p>
       <p>Остальные данные раздела доступны. Устраните причину в окружении сервера.</p>
     </article>
@@ -290,7 +304,7 @@ onUnmounted(clearPoll)
         <p v-if="fieldErrors.retention_days" id="backup-retention-error" class="admin-error">
           {{ fieldErrors.retention_days }}
         </p>
-        <label>
+        <label v-if="showFormat">
           Формат дампа
           <select
             v-model="settings.format"
@@ -301,7 +315,7 @@ onUnmounted(clearPoll)
             <option value="plain">plain (.sql, psql)</option>
           </select>
         </label>
-        <p v-if="fieldErrors.format" id="backup-format-error" class="admin-error">
+        <p v-if="showFormat && fieldErrors.format" id="backup-format-error" class="admin-error">
           {{ fieldErrors.format }}
         </p>
         <p v-if="nextRunAt" class="admin-hint">Следующий запуск: {{ formatDate(nextRunAt) }}</p>
@@ -314,7 +328,7 @@ onUnmounted(clearPoll)
     <article class="admin-panel">
       <div class="admin-actions admin-actions-bar">
         <button type="button" class="backup-action" :disabled="!available || manualStarting" @click="startRun">
-          {{ manualStarting ? 'Запуск...' : 'Создать копию сейчас' }}
+          {{ manualStarting ? 'Запуск...' : startLabel }}
         </button>
         <span v-if="!available" class="admin-hint">Ручной запуск недоступен: {{ unavailableReason }}</span>
       </div>
@@ -328,7 +342,7 @@ onUnmounted(clearPoll)
         <button type="button" class="secondary" @click="loadRuns(true)">Повторить</button>
       </p>
       <p v-else-if="runs.length === 0" class="admin-empty">
-        Запусков ещё нет. Создайте первую копию вручную или дождитесь расписания.
+        {{ emptyText }}
       </p>
 
       <table v-else class="backup-table">
@@ -339,6 +353,7 @@ onUnmounted(clearPoll)
             <th scope="col">Статус</th>
             <th scope="col">Длительность</th>
             <th scope="col">Размер</th>
+            <th v-if="kind === 'files'" scope="col">Объектов</th>
             <th scope="col">Файл</th>
             <th scope="col">Действия</th>
           </tr>
@@ -353,6 +368,7 @@ onUnmounted(clearPoll)
             </td>
             <td>{{ formatDuration(run.duration_seconds) }}</td>
             <td>{{ formatSize(run.size_bytes) }}</td>
+            <td v-if="kind === 'files'">{{ run.object_count }}</td>
             <td>
               <template v-if="run.file_deleted_at">удалён</template>
               <template v-else-if="run.file_name">{{ run.file_name }}</template>

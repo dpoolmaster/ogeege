@@ -34,18 +34,45 @@ func (testTx) WithTx(_ context.Context, fn func(q db.Querier) error) error {
 }
 
 type fakeRepo struct {
-	settings  BackupSettings
+	settings  map[BackupKind]BackupSettings
 	runs      map[uuid.UUID]*BackupRun
 	insertErr error
 	updateErr error
 }
 
 func newFakeRepo(settings BackupSettings) *fakeRepo {
-	return &fakeRepo{settings: settings, runs: make(map[uuid.UUID]*BackupRun)}
+	settings.Kind = KindDatabase
+	return &fakeRepo{
+		settings: map[BackupKind]BackupSettings{
+			KindDatabase: settings,
+			KindFiles: {
+				Kind:          KindFiles,
+				Enabled:       false,
+				TimeOfDay:     "03:30",
+				Timezone:      "Europe/Moscow",
+				RetentionDays: 30,
+				Format:        FormatCustom,
+				UpdatedAt:     settings.UpdatedAt,
+			},
+		},
+		runs: make(map[uuid.UUID]*BackupRun),
+	}
 }
 
-func (r *fakeRepo) GetSettings(context.Context, db.Querier) (*BackupSettings, error) {
-	settings := r.settings
+func (r *fakeRepo) setDB(update func(settings *BackupSettings)) {
+	settings := r.settings[KindDatabase]
+	update(&settings)
+	r.settings[KindDatabase] = settings
+}
+
+func (r *fakeRepo) setFiles(update func(settings *BackupSettings)) {
+	settings := r.settings[KindFiles]
+	update(&settings)
+	r.settings[KindFiles] = settings
+}
+
+func (r *fakeRepo) GetSettings(_ context.Context, _ db.Querier, kind BackupKind) (*BackupSettings, error) {
+	settings := r.settings[kind]
 	return &settings, nil
 }
 
@@ -53,7 +80,7 @@ func (r *fakeRepo) UpdateSettings(_ context.Context, _ db.Querier, settings *Bac
 	if r.updateErr != nil {
 		return r.updateErr
 	}
-	r.settings = *settings
+	r.settings[settings.Kind] = *settings
 	return nil
 }
 
@@ -61,7 +88,7 @@ func (r *fakeRepo) InsertRun(_ context.Context, _ db.Querier, run *BackupRun) er
 	if r.insertErr != nil {
 		return r.insertErr
 	}
-	if r.hasActiveLocked() {
+	if r.hasActiveLocked(run.Kind) {
 		return ErrActiveRun
 	}
 	copyRun := *run
@@ -78,9 +105,12 @@ func (r *fakeRepo) GetRun(_ context.Context, _ db.Querier, id uuid.UUID) (*Backu
 	return &copyRun, nil
 }
 
-func (r *fakeRepo) ListRuns(_ context.Context, _ db.Querier, cursor *uuid.UUID, limit int) ([]BackupRun, error) {
+func (r *fakeRepo) ListRuns(_ context.Context, _ db.Querier, kind BackupKind, cursor *uuid.UUID, limit int) ([]BackupRun, error) {
 	runs := make([]BackupRun, 0, len(r.runs))
 	for _, run := range r.runs {
+		if run.Kind != kind {
+			continue
+		}
 		if cursor != nil && run.ID.String() >= cursor.String() {
 			continue
 		}
@@ -115,7 +145,7 @@ func (r *fakeRepo) ClaimPendingRun(_ context.Context, _ db.Querier, startedAt ti
 	return &copyRun, nil
 }
 
-func (r *fakeRepo) CompleteRun(_ context.Context, _ db.Querier, id uuid.UUID, finishedAt time.Time, sizeBytes int64, fileName string) error {
+func (r *fakeRepo) CompleteRun(_ context.Context, _ db.Querier, id uuid.UUID, finishedAt time.Time, sizeBytes, objectCount int64, fileName string) error {
 	run, ok := r.runs[id]
 	if !ok {
 		return ErrNotFound
@@ -123,6 +153,7 @@ func (r *fakeRepo) CompleteRun(_ context.Context, _ db.Querier, id uuid.UUID, fi
 	run.Status = StatusSucceeded
 	run.FinishedAt = &finishedAt
 	run.SizeBytes = &sizeBytes
+	run.ObjectCount = objectCount
 	run.FileName = fileName
 	run.Error = ""
 	return nil
@@ -151,23 +182,23 @@ func (r *fakeRepo) MarkInterrupted(_ context.Context, _ db.Querier, finishedAt t
 	return count, nil
 }
 
-func (r *fakeRepo) HasActiveRun(context.Context, db.Querier) (bool, error) {
-	return r.hasActiveLocked(), nil
+func (r *fakeRepo) HasActiveRun(_ context.Context, _ db.Querier, kind BackupKind) (bool, error) {
+	return r.hasActiveLocked(kind), nil
 }
 
-func (r *fakeRepo) hasActiveLocked() bool {
+func (r *fakeRepo) hasActiveLocked(kind BackupKind) bool {
 	for _, run := range r.runs {
-		if run.Status.Active() {
+		if run.Kind == kind && run.Status.Active() {
 			return true
 		}
 	}
 	return false
 }
 
-func (r *fakeRepo) LastSuccessfulRun(context.Context, db.Querier) (*BackupRun, error) {
+func (r *fakeRepo) LastSuccessfulRun(_ context.Context, _ db.Querier, kind BackupKind) (*BackupRun, error) {
 	var last *BackupRun
 	for _, run := range r.runs {
-		if run.Status != StatusSucceeded || run.FileName == "" || run.FileDeletedAt != nil {
+		if run.Kind != kind || run.Status != StatusSucceeded || run.FileName == "" || run.FileDeletedAt != nil {
 			continue
 		}
 		if last == nil || (run.FinishedAt != nil && last.FinishedAt != nil && run.FinishedAt.After(*last.FinishedAt)) {
@@ -181,10 +212,10 @@ func (r *fakeRepo) LastSuccessfulRun(context.Context, db.Querier) (*BackupRun, e
 	return last, nil
 }
 
-func (r *fakeRepo) ExpiredSuccessfulRuns(_ context.Context, _ db.Querier, cutoff time.Time, keepID uuid.UUID) ([]BackupRun, error) {
+func (r *fakeRepo) ExpiredSuccessfulRuns(_ context.Context, _ db.Querier, kind BackupKind, cutoff time.Time, keepID uuid.UUID) ([]BackupRun, error) {
 	var runs []BackupRun
 	for _, run := range r.runs {
-		if run.Status != StatusSucceeded || run.FileName == "" || run.FileDeletedAt != nil || run.ID == keepID {
+		if run.Kind != kind || run.Status != StatusSucceeded || run.FileName == "" || run.FileDeletedAt != nil || run.ID == keepID {
 			continue
 		}
 		if run.FinishedAt != nil && run.FinishedAt.Before(cutoff) {
@@ -212,6 +243,14 @@ type fakeRunner struct {
 	formats   []string
 }
 
+type fakeFilesRunner struct {
+	available bool
+	reason    string
+	result    DumpResult
+	err       error
+	calls     []uuid.UUID
+}
+
 func (r *fakeRunner) Available(context.Context) (bool, string) {
 	return r.available, r.reason
 }
@@ -219,6 +258,15 @@ func (r *fakeRunner) Available(context.Context) (bool, string) {
 func (r *fakeRunner) Run(_ context.Context, runID uuid.UUID, format string) (DumpResult, error) {
 	r.calls = append(r.calls, runID)
 	r.formats = append(r.formats, format)
+	return r.result, r.err
+}
+
+func (r *fakeFilesRunner) Available(context.Context) (bool, string) {
+	return r.available, r.reason
+}
+
+func (r *fakeFilesRunner) Run(_ context.Context, runID uuid.UUID) (DumpResult, error) {
+	r.calls = append(r.calls, runID)
 	return r.result, r.err
 }
 
@@ -260,14 +308,15 @@ func (n *fakeNotifier) Enqueue(_ context.Context, _ db.Querier, msg notify.Messa
 }
 
 type serviceFixture struct {
-	repo       *fakeRepo
-	runner     *fakeRunner
-	audit      *fakeAudit
-	recipients *fakeRecipients
-	notifier   *fakeNotifier
-	clk        *testClock
-	service    *Service
-	dir        string
+	repo        *fakeRepo
+	runner      *fakeRunner
+	filesRunner *fakeFilesRunner
+	audit       *fakeAudit
+	recipients  *fakeRecipients
+	notifier    *fakeNotifier
+	clk         *testClock
+	service     *Service
+	dir         string
 }
 
 func newServiceFixture(t *testing.T) *serviceFixture {
@@ -284,24 +333,26 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 			Format:        FormatCustom,
 			UpdatedAt:     now,
 		}),
-		runner:     &fakeRunner{available: true},
-		audit:      &fakeAudit{},
-		recipients: &fakeRecipients{},
-		notifier:   &fakeNotifier{},
-		clk:        &testClock{now: now},
-		dir:        dir,
+		runner:      &fakeRunner{available: true},
+		filesRunner: &fakeFilesRunner{available: true},
+		audit:       &fakeAudit{},
+		recipients:  &fakeRecipients{},
+		notifier:    &fakeNotifier{},
+		clk:         &testClock{now: now},
+		dir:         dir,
 	}
 	fixture.service = NewService(Options{
-		Repository: fixture.repo,
-		Tx:         testTx{},
-		DB:         nil,
-		Clock:      fixture.clk,
-		Runner:     fixture.runner,
-		Audit:      fixture.audit,
-		Recipients: fixture.recipients,
-		Notifier:   fixture.notifier,
-		Dir:        dir,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Repository:  fixture.repo,
+		Tx:          testTx{},
+		DB:          nil,
+		Clock:       fixture.clk,
+		Runner:      fixture.runner,
+		FilesRunner: fixture.filesRunner,
+		Audit:       fixture.audit,
+		Recipients:  fixture.recipients,
+		Notifier:    fixture.notifier,
+		Dir:         dir,
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
 	return fixture
@@ -355,7 +406,7 @@ func TestUpdateSettings(t *testing.T) {
 	fixture := newServiceFixture(t)
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: "admin", IP: "127.0.0.1"}
 
-	settings, err := fixture.service.UpdateSettings(context.Background(), actor, SettingsInput{
+	settings, err := fixture.service.UpdateSettings(context.Background(), actor, KindDatabase, SettingsInput{
 		Enabled:       true,
 		TimeOfDay:     "05:30",
 		Timezone:      "Europe/Moscow",
@@ -371,7 +422,7 @@ func TestUpdateSettings(t *testing.T) {
 		t.Fatalf("аудит не записан: %+v", fixture.audit.calls)
 	}
 
-	disabled, err := fixture.service.UpdateSettings(context.Background(), actor, SettingsInput{
+	disabled, err := fixture.service.UpdateSettings(context.Background(), actor, KindDatabase, SettingsInput{
 		Enabled:       false,
 		TimeOfDay:     "05:30",
 		Timezone:      "Europe/Moscow",
@@ -387,10 +438,10 @@ func TestUpdateSettings(t *testing.T) {
 
 func TestRunDumpUsesConfiguredFormat(t *testing.T) {
 	fixture := newServiceFixture(t)
-	fixture.repo.settings.Format = FormatPlain
+	fixture.repo.setDB(func(settings *BackupSettings) { settings.Format = FormatPlain })
 
 	runID := uuid.Must(uuid.NewV7())
-	if _, err := fixture.service.RunDump(context.Background(), runID); err != nil {
+	if _, err := fixture.service.RunDump(context.Background(), runID, KindDatabase); err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
 	if len(fixture.runner.formats) != 1 || fixture.runner.formats[0] != FormatPlain {
@@ -403,7 +454,7 @@ func TestStartManual(t *testing.T) {
 		fixture := newServiceFixture(t)
 		fixture.runner.available = false
 		fixture.runner.reason = "pg_dump не найден"
-		_, err := fixture.service.StartManual(context.Background(), Actor{ID: uuid.Must(uuid.NewV7())})
+		_, err := fixture.service.StartManual(context.Background(), Actor{ID: uuid.Must(uuid.NewV7())}, KindDatabase)
 		if !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("ожидалась ErrUnavailable, получено %v", err)
 		}
@@ -411,8 +462,8 @@ func TestStartManual(t *testing.T) {
 
 	t.Run("активный запуск", func(t *testing.T) {
 		fixture := newServiceFixture(t)
-		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Status: StatusRunning}
-		_, err := fixture.service.StartManual(context.Background(), Actor{ID: uuid.Must(uuid.NewV7())})
+		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Kind: KindDatabase, Status: StatusRunning}
+		_, err := fixture.service.StartManual(context.Background(), Actor{ID: uuid.Must(uuid.NewV7())}, KindDatabase)
 		if !errors.Is(err, ErrActiveRun) {
 			t.Fatalf("ожидалась ErrActiveRun, получено %v", err)
 		}
@@ -421,7 +472,7 @@ func TestStartManual(t *testing.T) {
 	t.Run("успешное создание", func(t *testing.T) {
 		fixture := newServiceFixture(t)
 		actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: "admin"}
-		run, err := fixture.service.StartManual(context.Background(), actor)
+		run, err := fixture.service.StartManual(context.Background(), actor, KindDatabase)
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -437,9 +488,11 @@ func TestStartManual(t *testing.T) {
 func TestRunDue(t *testing.T) {
 	t.Run("расписание выключено", func(t *testing.T) {
 		fixture := newServiceFixture(t)
-		fixture.repo.settings.Enabled = false
 		past := fixture.clk.now.Add(-time.Hour)
-		fixture.repo.settings.NextRunAt = &past
+		fixture.repo.setDB(func(settings *BackupSettings) {
+			settings.Enabled = false
+			settings.NextRunAt = &past
+		})
 		if err := fixture.service.RunDue(context.Background()); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -451,7 +504,7 @@ func TestRunDue(t *testing.T) {
 	t.Run("время ещё не наступило", func(t *testing.T) {
 		fixture := newServiceFixture(t)
 		future := fixture.clk.now.Add(time.Hour)
-		fixture.repo.settings.NextRunAt = &future
+		fixture.repo.setDB(func(settings *BackupSettings) { settings.NextRunAt = &future })
 		if err := fixture.service.RunDue(context.Background()); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -463,15 +516,15 @@ func TestRunDue(t *testing.T) {
 	t.Run("активный запуск покрывает расписание", func(t *testing.T) {
 		fixture := newServiceFixture(t)
 		past := fixture.clk.now.Add(-time.Hour)
-		fixture.repo.settings.NextRunAt = &past
-		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Status: StatusRunning}
+		fixture.repo.setDB(func(settings *BackupSettings) { settings.NextRunAt = &past })
+		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Kind: KindDatabase, Status: StatusRunning}
 		if err := fixture.service.RunDue(context.Background()); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 		if len(fixture.repo.runs) != 1 {
 			t.Fatalf("создан второй запуск, всего %d", len(fixture.repo.runs))
 		}
-		if fixture.repo.settings.NextRunAt == nil || !fixture.repo.settings.NextRunAt.After(fixture.clk.now) {
+		if fixture.repo.settings[KindDatabase].NextRunAt == nil || !fixture.repo.settings[KindDatabase].NextRunAt.After(fixture.clk.now) {
 			t.Fatal("время следующего запуска не перенесено")
 		}
 	})
@@ -479,7 +532,7 @@ func TestRunDue(t *testing.T) {
 	t.Run("создаёт плановый запуск", func(t *testing.T) {
 		fixture := newServiceFixture(t)
 		past := fixture.clk.now.Add(-time.Hour)
-		fixture.repo.settings.NextRunAt = &past
+		fixture.repo.setDB(func(settings *BackupSettings) { settings.NextRunAt = &past })
 		if err := fixture.service.RunDue(context.Background()); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -508,7 +561,7 @@ func TestEnsureCatchUp(t *testing.T) {
 	t.Run("свежая успешная копия", func(t *testing.T) {
 		fixture := newServiceFixture(t)
 		finished := fixture.clk.now.Add(-time.Hour)
-		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{
+		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Kind: KindDatabase,
 			Status: StatusSucceeded, FileName: "fresh.dump", FinishedAt: &finished,
 		}
 		if err := fixture.service.EnsureCatchUp(context.Background()); err != nil {
@@ -535,7 +588,7 @@ func TestEnsureCatchUp(t *testing.T) {
 	t.Run("копия старше 24 часов", func(t *testing.T) {
 		fixture := newServiceFixture(t)
 		finished := fixture.clk.now.Add(-48 * time.Hour)
-		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{
+		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Kind: KindDatabase,
 			Status: StatusSucceeded, FileName: "old.dump", FinishedAt: &finished,
 		}
 		if err := fixture.service.EnsureCatchUp(context.Background()); err != nil {
@@ -550,7 +603,7 @@ func TestEnsureCatchUp(t *testing.T) {
 func TestFailRunNotification(t *testing.T) {
 	started := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
 	newRun := func(fixture *serviceFixture) *BackupRun {
-		run := &BackupRun{
+		run := &BackupRun{Kind: KindDatabase,
 			ID:        uuid.Must(uuid.NewV7()),
 			Status:    StatusRunning,
 			StartedAt: &started,
@@ -583,6 +636,9 @@ func TestFailRunNotification(t *testing.T) {
 		payload := msg.Payload
 		if payload["run_id"] != run.ID.String() || payload["reason"] != "pg_dump завершился ошибкой" {
 			t.Fatalf("payload = %+v", payload)
+		}
+		if payload["kind"] != string(KindDatabase) || payload["kind_title"] != "база данных" {
+			t.Fatalf("тип в payload = %+v", payload)
 		}
 		if _, ok := payload["password"]; ok {
 			t.Fatal("payload содержит пароль")
@@ -643,12 +699,12 @@ func TestApplyRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldRun := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "old.dump", FinishedAt: &oldTime}
-	keepRun := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "keep.dump", FinishedAt: &recentTime}
+	oldRun := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "old.dump", FinishedAt: &oldTime}
+	keepRun := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "keep.dump", FinishedAt: &recentTime}
 	fixture.repo.runs[oldRun.ID] = oldRun
 	fixture.repo.runs[keepRun.ID] = keepRun
 
-	fixture.service.applyRetention(context.Background())
+	fixture.service.applyRetention(context.Background(), KindDatabase)
 
 	if _, err := os.Stat(oldFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("старый файл не удалён")
@@ -671,10 +727,10 @@ func TestApplyRetentionKeepsOnlyOldSuccess(t *testing.T) {
 	if err := os.WriteFile(oldFile, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "only.dump", FinishedAt: &oldTime}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "only.dump", FinishedAt: &oldTime}
 	fixture.repo.runs[run.ID] = run
 
-	fixture.service.applyRetention(context.Background())
+	fixture.service.applyRetention(context.Background(), KindDatabase)
 
 	if _, err := os.Stat(oldFile); err != nil {
 		t.Fatal("единственная успешная копия удалена")
@@ -688,11 +744,11 @@ func TestDeleteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	finished := fixture.clk.now
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "backup.dump", FinishedAt: &finished}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "backup.dump", FinishedAt: &finished}
 	fixture.repo.runs[run.ID] = run
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: "admin"}
 
-	if err := fixture.service.DeleteFile(context.Background(), actor, run.ID); err != nil {
+	if err := fixture.service.DeleteFile(context.Background(), actor, KindDatabase, run.ID); err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
@@ -705,7 +761,7 @@ func TestDeleteFile(t *testing.T) {
 		t.Fatalf("аудит удаления не записан: %+v", fixture.audit.calls)
 	}
 
-	if err := fixture.service.DeleteFile(context.Background(), actor, run.ID); err != nil {
+	if err := fixture.service.DeleteFile(context.Background(), actor, KindDatabase, run.ID); err != nil {
 		t.Fatalf("повторное удаление вернуло ошибку: %v", err)
 	}
 	if len(fixture.audit.calls) != 1 {
@@ -718,9 +774,9 @@ func TestBackupFilePathRejectsTraversal(t *testing.T) {
 	finished := fixture.clk.now
 
 	for _, name := range []string{"../secret.dump", "/etc/passwd", ".."} {
-		run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: name, FinishedAt: &finished}
+		run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: name, FinishedAt: &finished}
 		fixture.repo.runs[run.ID] = run
-		if _, _, err := fixture.service.BackupFilePath(context.Background(), run.ID); !errors.Is(err, ErrFileUnavailable) {
+		if _, _, err := fixture.service.BackupFilePath(context.Background(), KindDatabase, run.ID); !errors.Is(err, ErrFileUnavailable) {
 			t.Fatalf("путь %q не отклонён: %v", name, err)
 		}
 	}
@@ -733,14 +789,145 @@ func TestBackupFilePathSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	finished := fixture.clk.now
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "ok.dump", FinishedAt: &finished}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusSucceeded, FileName: "ok.dump", FinishedAt: &finished}
 	fixture.repo.runs[run.ID] = run
 
-	path, name, err := fixture.service.BackupFilePath(context.Background(), run.ID)
+	path, name, err := fixture.service.BackupFilePath(context.Background(), KindDatabase, run.ID)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
 	if !strings.HasSuffix(path, "ok.dump") || name != "ok.dump" {
 		t.Fatalf("путь = %q, имя = %q", path, name)
+	}
+}
+
+func TestRunDumpDispatchesByKind(t *testing.T) {
+	fixture := newServiceFixture(t)
+	databaseRun := uuid.Must(uuid.NewV7())
+	filesRun := uuid.Must(uuid.NewV7())
+
+	if _, err := fixture.service.RunDump(context.Background(), databaseRun, KindDatabase); err != nil {
+		t.Fatalf("дамп базы: %v", err)
+	}
+	if _, err := fixture.service.RunDump(context.Background(), filesRun, KindFiles); err != nil {
+		t.Fatalf("снимок файлов: %v", err)
+	}
+
+	if len(fixture.runner.calls) != 1 || fixture.runner.calls[0] != databaseRun {
+		t.Fatalf("вызовы DumpRunner = %v", fixture.runner.calls)
+	}
+	if len(fixture.filesRunner.calls) != 1 || fixture.filesRunner.calls[0] != filesRun {
+		t.Fatalf("вызовы FilesRunner = %v", fixture.filesRunner.calls)
+	}
+}
+
+func TestKindsAreIndependent(t *testing.T) {
+	t.Run("расписание файлов не зависит от базы", func(t *testing.T) {
+		fixture := newServiceFixture(t)
+		past := fixture.clk.now.Add(-time.Hour)
+		fixture.repo.setDB(func(settings *BackupSettings) {
+			settings.Enabled = false
+			settings.NextRunAt = &past
+		})
+		fixture.repo.setFiles(func(settings *BackupSettings) {
+			settings.Enabled = true
+			settings.NextRunAt = &past
+		})
+
+		if err := fixture.service.RunDue(context.Background()); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+
+		var databaseRuns, filesRuns int
+		for _, run := range fixture.repo.runs {
+			switch run.Kind {
+			case KindDatabase:
+				databaseRuns++
+			case KindFiles:
+				filesRuns++
+			}
+		}
+		if databaseRuns != 0 || filesRuns != 1 {
+			t.Fatalf("запуски: database=%d files=%d", databaseRuns, filesRuns)
+		}
+	})
+
+	t.Run("активный файловый запуск не блокирует базу", func(t *testing.T) {
+		fixture := newServiceFixture(t)
+		fixture.repo.runs[uuid.Must(uuid.NewV7())] = &BackupRun{Kind: KindFiles, Status: StatusRunning}
+		actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: "admin"}
+
+		if _, err := fixture.service.StartManual(context.Background(), actor, KindDatabase); err != nil {
+			t.Fatalf("ручной запуск базы отклонён: %v", err)
+		}
+		if _, err := fixture.service.StartManual(context.Background(), actor, KindFiles); !errors.Is(err, ErrActiveRun) {
+			t.Fatalf("активный файловый запуск не учтён: %v", err)
+		}
+	})
+
+	t.Run("сбой файлов не меняет запуски базы", func(t *testing.T) {
+		fixture := newServiceFixture(t)
+		fixture.recipients.emails = []string{"admin@example.ru"}
+		filesRun := &BackupRun{Kind: KindFiles, ID: uuid.Must(uuid.NewV7()), Status: StatusRunning}
+		databaseRun := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusRunning}
+		fixture.repo.runs[filesRun.ID] = filesRun
+		fixture.repo.runs[databaseRun.ID] = databaseRun
+
+		if err := fixture.service.FailRun(context.Background(), filesRun.ID, "ошибка хранилища"); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if fixture.repo.runs[filesRun.ID].Status != StatusFailed {
+			t.Fatal("файловый запуск не ошибочный")
+		}
+		if fixture.repo.runs[databaseRun.ID].Status != StatusRunning {
+			t.Fatal("статус запуска базы изменён")
+		}
+		if len(fixture.notifier.messages) != 1 {
+			t.Fatalf("писем = %d", len(fixture.notifier.messages))
+		}
+		if fixture.notifier.messages[0].Payload["kind"] != string(KindFiles) {
+			t.Fatalf("тип в письме = %+v", fixture.notifier.messages[0].Payload)
+		}
+	})
+}
+
+func TestCompleteRunRetentionPerKind(t *testing.T) {
+	fixture := newServiceFixture(t)
+	oldTime := fixture.clk.now.AddDate(0, 0, -40)
+
+	databaseFile := filepath.Join(fixture.dir, "database-old.dump")
+	filesFile := filepath.Join(fixture.dir, "files-old.tar.gz")
+	if err := os.WriteFile(databaseFile, []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filesFile, []byte("files"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	databaseOldID := uuid.Must(uuid.NewV7())
+	filesOldID := uuid.Must(uuid.NewV7())
+	fixture.repo.runs[databaseOldID] = &BackupRun{
+		ID: databaseOldID, Kind: KindDatabase, Status: StatusSucceeded, FileName: "database-old.dump", FinishedAt: &oldTime,
+	}
+	fixture.repo.runs[filesOldID] = &BackupRun{
+		ID: filesOldID, Kind: KindFiles, Status: StatusSucceeded, FileName: "files-old.tar.gz", FinishedAt: &oldTime,
+	}
+
+	newRunID := uuid.Must(uuid.NewV7())
+	fixture.repo.runs[newRunID] = &BackupRun{ID: newRunID, Kind: KindFiles, Status: StatusRunning}
+
+	if err := fixture.service.CompleteRun(context.Background(), newRunID, KindFiles, DumpResult{
+		FileName: "files-new.tar.gz", SizeBytes: 10, ObjectCount: 3,
+	}); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	if _, err := os.Stat(databaseFile); err != nil {
+		t.Fatal("ретеншен файлов удалил архив базы")
+	}
+	if _, err := os.Stat(filesFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("ретеншен файлов не удалил старый файловый архив")
+	}
+	if fixture.repo.runs[newRunID].ObjectCount != 3 {
+		t.Fatalf("число объектов = %d", fixture.repo.runs[newRunID].ObjectCount)
 	}
 }

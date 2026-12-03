@@ -37,8 +37,9 @@ type Runner interface {
 
 // DumpResult описывает опубликованную резервную копию.
 type DumpResult struct {
-	FileName  string
-	SizeBytes int64
+	FileName    string
+	SizeBytes   int64
+	ObjectCount int64
 }
 
 // DumpOptions содержит настройки запуска pg_dump.
@@ -81,14 +82,18 @@ func NewDumpRunner(opts DumpOptions) *DumpRunner {
 }
 
 func (r *DumpRunner) prepareDir() error {
-	if r.dir == "" {
+	return ensureBackupDir(r.dir)
+}
+
+func ensureBackupDir(dir string) error {
+	if dir == "" {
 		return errors.New("не задан каталог резервных копий")
 	}
 
-	info, err := os.Stat(r.dir)
+	info, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err := os.MkdirAll(r.dir, 0o700); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("создать каталог резервных копий: %w", err)
 		}
 	case err != nil:

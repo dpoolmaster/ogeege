@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -139,17 +140,24 @@ func run() error {
 		Timeout:     cfg.Backup.Timeout,
 		Logger:      logger,
 	})
+	filesRunner := maintenance.NewFilesRunner(maintenance.FilesOptions{
+		Dir:     cfg.Backup.Dir,
+		Source:  storageObjectSource{store: storageStore},
+		Timeout: cfg.Backup.Timeout,
+		Logger:  logger,
+	})
 	maintenanceService := maintenance.NewService(maintenance.Options{
-		Repository: maintenance.NewPgRepository(),
-		Tx:         txManager,
-		DB:         pool,
-		Clock:      clk,
-		Runner:     backupRunner,
-		Audit:      maintenanceAudit{service: adminService},
-		Recipients: authService,
-		Notifier:   notifyService,
-		Dir:        cfg.Backup.Dir,
-		Logger:     logger,
+		Repository:  maintenance.NewPgRepository(),
+		Tx:          txManager,
+		DB:          pool,
+		Clock:       clk,
+		Runner:      backupRunner,
+		FilesRunner: filesRunner,
+		Audit:       maintenanceAudit{service: adminService},
+		Recipients:  authService,
+		Notifier:    notifyService,
+		Dir:         cfg.Backup.Dir,
+		Logger:      logger,
 	})
 	maintenanceHandler := maintenance.NewHandler(maintenanceService, logger)
 	maintenanceWorker := maintenance.NewWorker(maintenanceService, cfg.Backup.WorkerInterval, logger)
@@ -413,4 +421,35 @@ func (a maintenanceAudit) RecordAudit(ctx context.Context, actor maintenance.Act
 		before,
 		after,
 	)
+}
+
+type storageObjectSource struct {
+	store *storage.MinIO
+}
+
+func (s storageObjectSource) ListObjects(ctx context.Context) ([]maintenance.ObjectInfo, error) {
+	objects, err := s.store.ListObjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]maintenance.ObjectInfo, 0, len(objects))
+	for _, object := range objects {
+		result = append(result, maintenance.ObjectInfo{
+			Key:         object.Key,
+			Size:        object.Size,
+			ContentType: object.ContentType,
+			ETag:        object.ETag,
+		})
+	}
+
+	return result, nil
+}
+
+func (s storageObjectSource) Get(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	return s.store.Get(ctx, key)
+}
+
+func (s storageObjectSource) Bucket() string {
+	return s.store.Bucket()
 }

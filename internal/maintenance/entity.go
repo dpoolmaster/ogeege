@@ -21,6 +21,31 @@ var (
 	ErrFileUnavailable = errors.New("файл резервной копии недоступен")
 )
 
+// BackupKind — тип резервного копирования.
+type BackupKind string
+
+const (
+	// KindDatabase — резервное копирование базы данных.
+	KindDatabase BackupKind = "database"
+	// KindFiles — резервное копирование файлового хранилища.
+	KindFiles BackupKind = "files"
+)
+
+// Valid сообщает, допустим ли тип резервного копирования.
+func (k BackupKind) Valid() bool {
+	return k == KindDatabase || k == KindFiles
+}
+
+// Title возвращает человекочитаемое название типа.
+func (k BackupKind) Title() string {
+	switch k {
+	case KindFiles:
+		return "файлы S3"
+	default:
+		return "база данных"
+	}
+}
+
 // BackupTrigger — причина создания запуска.
 type BackupTrigger string
 
@@ -76,6 +101,7 @@ type Actor struct {
 
 // BackupSettings — настройки резервного копирования.
 type BackupSettings struct {
+	Kind          BackupKind
 	Enabled       bool
 	TimeOfDay     string
 	Timezone      string
@@ -98,12 +124,14 @@ type SettingsInput struct {
 // BackupRun — запуск резервного копирования.
 type BackupRun struct {
 	ID            uuid.UUID
+	Kind          BackupKind
 	Trigger       BackupTrigger
 	Status        BackupStatus
 	CreatedAt     time.Time
 	StartedAt     *time.Time
 	FinishedAt    *time.Time
 	SizeBytes     *int64
+	ObjectCount   int64
 	FileName      string
 	Error         string
 	CreatedBy     *uuid.UUID
@@ -131,11 +159,18 @@ func (e *ValidationError) Error() string {
 }
 
 // ValidateInput проверяет настройки и возвращает нормализованное значение.
-func ValidateInput(input SettingsInput) (SettingsInput, error) {
+func ValidateInput(kind BackupKind, input SettingsInput) (SettingsInput, error) {
+	if !kind.Valid() {
+		return input, &ValidationError{Field: "kind", Message: "неизвестный тип резервного копирования"}
+	}
+
 	input.TimeOfDay = strings.TrimSpace(input.TimeOfDay)
 	input.Timezone = strings.TrimSpace(input.Timezone)
 	input.Format = strings.ToLower(strings.TrimSpace(input.Format))
-	if input.Format == "" {
+
+	if kind == KindFiles {
+		input.Format = FormatCustom
+	} else if input.Format == "" {
 		input.Format = FormatCustom
 	}
 
@@ -148,7 +183,7 @@ func ValidateInput(input SettingsInput) (SettingsInput, error) {
 	if _, err := time.LoadLocation(input.Timezone); err != nil {
 		return input, &ValidationError{Field: "timezone", Message: "неизвестный часовой пояс"}
 	}
-	if input.Format != FormatCustom && input.Format != FormatPlain {
+	if kind == KindDatabase && input.Format != FormatCustom && input.Format != FormatPlain {
 		return input, &ValidationError{Field: "format", Message: "формат должен быть custom или plain"}
 	}
 

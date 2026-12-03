@@ -42,72 +42,84 @@ type Notifier interface {
 
 // Options содержит зависимости сервиса maintenance.
 type Options struct {
-	Repository Repository
-	Tx         TxManager
-	DB         db.Querier
-	Clock      clock.Clock
-	Runner     Runner
-	Audit      AuditRecorder
-	Recipients AdminRecipients
-	Notifier   Notifier
-	Dir        string
-	Logger     *slog.Logger
+	Repository  Repository
+	Tx          TxManager
+	DB          db.Querier
+	Clock       clock.Clock
+	Runner      Runner
+	FilesRunner FilesRunner
+	Audit       AuditRecorder
+	Recipients  AdminRecipients
+	Notifier    Notifier
+	Dir         string
+	Logger      *slog.Logger
 }
 
 // Service содержит бизнес-логику резервного копирования.
 type Service struct {
-	repo       Repository
-	tx         TxManager
-	db         db.Querier
-	clock      clock.Clock
-	runner     Runner
-	audit      AuditRecorder
-	recipients AdminRecipients
-	notifier   Notifier
-	dir        string
-	logger     *slog.Logger
+	repo        Repository
+	tx          TxManager
+	db          db.Querier
+	clock       clock.Clock
+	runner      Runner
+	filesRunner FilesRunner
+	audit       AuditRecorder
+	recipients  AdminRecipients
+	notifier    Notifier
+	dir         string
+	logger      *slog.Logger
 }
 
 // NewService создаёт сервис резервного копирования.
 func NewService(opts Options) *Service {
 	return &Service{
-		repo:       opts.Repository,
-		tx:         opts.Tx,
-		db:         opts.DB,
-		clock:      opts.Clock,
-		runner:     opts.Runner,
-		audit:      opts.Audit,
-		recipients: opts.Recipients,
-		notifier:   opts.Notifier,
-		dir:        opts.Dir,
-		logger:     opts.Logger,
+		repo:        opts.Repository,
+		tx:          opts.Tx,
+		db:          opts.DB,
+		clock:       opts.Clock,
+		runner:      opts.Runner,
+		filesRunner: opts.FilesRunner,
+		audit:       opts.Audit,
+		recipients:  opts.Recipients,
+		notifier:    opts.Notifier,
+		dir:         opts.Dir,
+		logger:      opts.Logger,
 	}
 }
 
-// GetSettings возвращает настройки резервного копирования.
-func (s *Service) GetSettings(ctx context.Context) (*BackupSettings, error) {
-	return s.repo.GetSettings(ctx, s.db)
+// GetSettings возвращает настройки резервного копирования заданного типа.
+func (s *Service) GetSettings(ctx context.Context, kind BackupKind) (*BackupSettings, error) {
+	return s.repo.GetSettings(ctx, s.db, kind)
 }
 
-// Availability сообщает, доступно ли резервное копирование, и причину недоступности.
-func (s *Service) Availability(ctx context.Context) (bool, string) {
+// Availability сообщает, доступно ли резервное копирование заданного типа, и причину недоступности.
+func (s *Service) Availability(ctx context.Context, kind BackupKind) (bool, string) {
+	if kind == KindFiles {
+		if s.filesRunner == nil {
+			return false, "не настроен файловый движок резервного копирования"
+		}
+
+		return s.filesRunner.Available(ctx)
+	}
+
 	return s.runner.Available(ctx)
 }
 
 // UpdateSettings сохраняет настройки и пересчитывает время следующего запуска.
-func (s *Service) UpdateSettings(ctx context.Context, actor Actor, input SettingsInput) (*BackupSettings, error) {
-	validated, err := ValidateInput(input)
+func (s *Service) UpdateSettings(ctx context.Context, actor Actor, kind BackupKind, input SettingsInput) (*BackupSettings, error) {
+	validated, err := ValidateInput(kind, input)
 	if err != nil {
 		return nil, err
 	}
 
-	before, err := s.repo.GetSettings(ctx, s.db)
+	before, err := s.repo.GetSettings(ctx, s.db, kind)
 	if err != nil {
 		return nil, err
 	}
 
 	now := s.clock.Now()
 	settings := &BackupSettings{
+		Kind:          kind,
 		Enabled:       validated.Enabled,
 		TimeOfDay:     validated.TimeOfDay,
 		Timezone:      validated.Timezone,
@@ -135,9 +147,9 @@ func (s *Service) UpdateSettings(ctx context.Context, actor Actor, input Setting
 	return settings, nil
 }
 
-// StartManual создаёт ручной запуск в статусе pending.
-func (s *Service) StartManual(ctx context.Context, actor Actor) (*BackupRun, error) {
-	if ok, reason := s.runner.Available(ctx); !ok {
+// StartManual создаёт ручной запуск заданного типа в статусе pending.
+func (s *Service) StartManual(ctx context.Context, actor Actor, kind BackupKind) (*BackupRun, error) {
+	if ok, reason := s.Availability(ctx, kind); !ok {
 		return nil, fmt.Errorf("%w: %s", ErrUnavailable, reason)
 	}
 
@@ -149,6 +161,7 @@ func (s *Service) StartManual(ctx context.Context, actor Actor) (*BackupRun, err
 
 	run := &BackupRun{
 		ID:        id,
+		Kind:      kind,
 		Trigger:   TriggerManual,
 		Status:    StatusPending,
 		CreatedAt: now,
@@ -163,9 +176,20 @@ func (s *Service) StartManual(ctx context.Context, actor Actor) (*BackupRun, err
 	return run, nil
 }
 
-// RunDue создаёт плановый запуск, если наступило время расписания.
+// RunDue создаёт плановые запуски, если наступило время расписания любого типа.
 func (s *Service) RunDue(ctx context.Context) error {
-	settings, err := s.repo.GetSettings(ctx, s.db)
+	var errs []error
+	for _, kind := range []BackupKind{KindDatabase, KindFiles} {
+		if err := s.runDue(ctx, kind); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", kind, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func (s *Service) runDue(ctx context.Context, kind BackupKind) error {
+	settings, err := s.repo.GetSettings(ctx, s.db, kind)
 	if err != nil {
 		return err
 	}
@@ -187,7 +211,7 @@ func (s *Service) RunDue(ctx context.Context) error {
 	}
 
 	return s.tx.WithTx(ctx, func(q db.Querier) error {
-		active, err := s.repo.HasActiveRun(ctx, q)
+		active, err := s.repo.HasActiveRun(ctx, q, kind)
 		if err != nil {
 			return err
 		}
@@ -198,6 +222,7 @@ func (s *Service) RunDue(ctx context.Context) error {
 			}
 			run := &BackupRun{
 				ID:        id,
+				Kind:      kind,
 				Trigger:   TriggerScheduled,
 				Status:    StatusPending,
 				CreatedAt: now,
@@ -214,9 +239,20 @@ func (s *Service) RunDue(ctx context.Context) error {
 	})
 }
 
-// EnsureCatchUp однократно создаёт догоняющий запуск при старте процесса.
+// EnsureCatchUp однократно создаёт догоняющий запуск каждого типа при старте процесса.
 func (s *Service) EnsureCatchUp(ctx context.Context) error {
-	settings, err := s.repo.GetSettings(ctx, s.db)
+	var errs []error
+	for _, kind := range []BackupKind{KindDatabase, KindFiles} {
+		if err := s.ensureCatchUp(ctx, kind); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", kind, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func (s *Service) ensureCatchUp(ctx context.Context, kind BackupKind) error {
+	settings, err := s.repo.GetSettings(ctx, s.db, kind)
 	if err != nil {
 		return err
 	}
@@ -224,7 +260,7 @@ func (s *Service) EnsureCatchUp(ctx context.Context) error {
 		return nil
 	}
 
-	active, err := s.repo.HasActiveRun(ctx, s.db)
+	active, err := s.repo.HasActiveRun(ctx, s.db, kind)
 	if err != nil {
 		return err
 	}
@@ -232,7 +268,7 @@ func (s *Service) EnsureCatchUp(ctx context.Context) error {
 		return nil
 	}
 
-	last, err := s.repo.LastSuccessfulRun(ctx, s.db)
+	last, err := s.repo.LastSuccessfulRun(ctx, s.db, kind)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -246,6 +282,7 @@ func (s *Service) EnsureCatchUp(ctx context.Context) error {
 	}
 	run := &BackupRun{
 		ID:        id,
+		Kind:      kind,
 		Trigger:   TriggerScheduled,
 		Status:    StatusPending,
 		CreatedAt: s.clock.Now(),
@@ -261,14 +298,22 @@ func (s *Service) EnsureCatchUp(ctx context.Context) error {
 	return nil
 }
 
-// ClaimPending атомарно захватывает один ожидающий запуск.
+// ClaimPending атомарно захватывает один ожидающий запуск любого типа.
 func (s *Service) ClaimPending(ctx context.Context) (*BackupRun, error) {
 	return s.repo.ClaimPendingRun(ctx, s.db, s.clock.Now())
 }
 
-// RunDump выполняет дамп захваченного запуска в настроенном формате.
-func (s *Service) RunDump(ctx context.Context, runID uuid.UUID) (DumpResult, error) {
-	settings, err := s.repo.GetSettings(ctx, s.db)
+// RunDump выполняет резервное копирование захваченного запуска по его типу.
+func (s *Service) RunDump(ctx context.Context, runID uuid.UUID, kind BackupKind) (DumpResult, error) {
+	if kind == KindFiles {
+		if s.filesRunner == nil {
+			return DumpResult{}, fmt.Errorf("%w: не настроен файловый движок резервного копирования", ErrUnavailable)
+		}
+
+		return s.filesRunner.Run(ctx, runID)
+	}
+
+	settings, err := s.repo.GetSettings(ctx, s.db, kind)
 	if err != nil {
 		return DumpResult{}, err
 	}
@@ -276,16 +321,16 @@ func (s *Service) RunDump(ctx context.Context, runID uuid.UUID) (DumpResult, err
 	return s.runner.Run(ctx, runID, settings.Format)
 }
 
-// CompleteRun помечает запуск успешным и применяет ретеншен.
-func (s *Service) CompleteRun(ctx context.Context, runID uuid.UUID, result DumpResult) error {
+// CompleteRun помечает запуск успешным и применяет ретеншен его типа.
+func (s *Service) CompleteRun(ctx context.Context, runID uuid.UUID, kind BackupKind, result DumpResult) error {
 	now := s.clock.Now()
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
-		return s.repo.CompleteRun(ctx, q, runID, now, result.SizeBytes, result.FileName)
+		return s.repo.CompleteRun(ctx, q, runID, now, result.SizeBytes, result.ObjectCount, result.FileName)
 	}); err != nil {
 		return err
 	}
 
-	s.applyRetention(ctx)
+	s.applyRetention(ctx, kind)
 
 	return nil
 }
@@ -320,13 +365,13 @@ func (s *Service) MarkInterrupted(ctx context.Context) error {
 	return err
 }
 
-// ListRuns возвращает страницу запусков.
-func (s *Service) ListRuns(ctx context.Context, cursor *uuid.UUID, limit int) ([]BackupRun, error) {
+// ListRuns возвращает страницу запусков заданного типа.
+func (s *Service) ListRuns(ctx context.Context, kind BackupKind, cursor *uuid.UUID, limit int) ([]BackupRun, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 
-	return s.repo.ListRuns(ctx, s.db, cursor, limit)
+	return s.repo.ListRuns(ctx, s.db, kind, cursor, limit)
 }
 
 // GetRun возвращает запуск по идентификатору.
@@ -334,11 +379,14 @@ func (s *Service) GetRun(ctx context.Context, id uuid.UUID) (*BackupRun, error) 
 	return s.repo.GetRun(ctx, s.db, id)
 }
 
-// BackupFilePath возвращает безопасный путь к файлу успешного запуска.
-func (s *Service) BackupFilePath(ctx context.Context, id uuid.UUID) (string, string, error) {
+// BackupFilePath возвращает безопасный путь к файлу успешного запуска заданного типа.
+func (s *Service) BackupFilePath(ctx context.Context, kind BackupKind, id uuid.UUID) (string, string, error) {
 	run, err := s.repo.GetRun(ctx, s.db, id)
 	if err != nil {
 		return "", "", err
+	}
+	if run.Kind != kind {
+		return "", "", ErrNotFound
 	}
 	if run.Status != StatusSucceeded || run.FileName == "" || run.FileDeletedAt != nil {
 		return "", "", ErrFileUnavailable
@@ -357,11 +405,14 @@ func (s *Service) BackupFilePath(ctx context.Context, id uuid.UUID) (string, str
 	return path, filepath.Base(run.FileName), nil
 }
 
-// DeleteFile идемпотентно удаляет файл запуска и пишет аудит.
-func (s *Service) DeleteFile(ctx context.Context, actor Actor, id uuid.UUID) error {
+// DeleteFile идемпотентно удаляет файл запуска заданного типа и пишет аудит.
+func (s *Service) DeleteFile(ctx context.Context, actor Actor, kind BackupKind, id uuid.UUID) error {
 	run, err := s.repo.GetRun(ctx, s.db, id)
 	if err != nil {
 		return err
+	}
+	if run.Kind != kind {
+		return ErrNotFound
 	}
 	if run.FileDeletedAt != nil {
 		return nil
@@ -402,14 +453,14 @@ func (s *Service) persistNextRun(ctx context.Context, settings *BackupSettings, 
 	})
 }
 
-func (s *Service) applyRetention(ctx context.Context) {
-	settings, err := s.repo.GetSettings(ctx, s.db)
+func (s *Service) applyRetention(ctx context.Context, kind BackupKind) {
+	settings, err := s.repo.GetSettings(ctx, s.db, kind)
 	if err != nil {
 		s.logError("не удалось прочитать настройки для ретеншена", err)
 		return
 	}
 
-	last, err := s.repo.LastSuccessfulRun(ctx, s.db)
+	last, err := s.repo.LastSuccessfulRun(ctx, s.db, kind)
 	if errors.Is(err, ErrNotFound) {
 		return
 	}
@@ -419,7 +470,7 @@ func (s *Service) applyRetention(ctx context.Context) {
 	}
 
 	cutoff := s.clock.Now().AddDate(0, 0, -settings.RetentionDays)
-	runs, err := s.repo.ExpiredSuccessfulRuns(ctx, s.db, cutoff, last.ID)
+	runs, err := s.repo.ExpiredSuccessfulRuns(ctx, s.db, kind, cutoff, last.ID)
 	if err != nil {
 		s.logError("не удалось выбрать истёкшие копии", err)
 		return
@@ -472,6 +523,8 @@ func (s *Service) notifyFailure(ctx context.Context, run *BackupRun) {
 			Template:  notify.TemplateCodeBackupFailure,
 			Payload: map[string]any{
 				"run_id":     run.ID.String(),
+				"kind":       string(run.Kind),
+				"kind_title": run.Kind.Title(),
 				"started_at": startedAt,
 				"reason":     trimReason(run.Error),
 			},

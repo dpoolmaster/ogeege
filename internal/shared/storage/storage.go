@@ -68,6 +68,40 @@ func NewMinIO(opts Options) (*MinIO, error) {
 	return &MinIO{client: client, bucket: opts.Bucket}, nil
 }
 
+// ObjectInfo описывает объект бакета.
+type ObjectInfo struct {
+	Key         string
+	Size        int64
+	ContentType string
+	ETag        string
+}
+
+// Bucket возвращает имя бакета.
+func (s *MinIO) Bucket() string {
+	return s.bucket
+}
+
+// ListObjects перечисляет все объекты бакета.
+func (s *MinIO) ListObjects(ctx context.Context) ([]ObjectInfo, error) {
+	var objects []ObjectInfo
+	for object := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Recursive: true}) {
+		if object.Err != nil {
+			return nil, fmt.Errorf("перечислить объекты бакета: %w", object.Err)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		objects = append(objects, ObjectInfo{
+			Key:         object.Key,
+			Size:        object.Size,
+			ContentType: object.ContentType,
+			ETag:        object.ETag,
+		})
+	}
+
+	return objects, nil
+}
+
 // Put сохраняет объект.
 func (s *MinIO) Put(ctx context.Context, key, contentType string, r io.Reader, size int64) error {
 	_, err := s.client.PutObject(ctx, s.bucket, key, r, size, minio.PutObjectOptions{ContentType: contentType})

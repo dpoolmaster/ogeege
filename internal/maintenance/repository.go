@@ -15,25 +15,26 @@ import (
 
 // Repository описывает хранилище настроек и запусков резервного копирования.
 type Repository interface {
-	GetSettings(ctx context.Context, q db.Querier) (*BackupSettings, error)
+	GetSettings(ctx context.Context, q db.Querier, kind BackupKind) (*BackupSettings, error)
 	UpdateSettings(ctx context.Context, q db.Querier, settings *BackupSettings) error
 
 	InsertRun(ctx context.Context, q db.Querier, run *BackupRun) error
 	GetRun(ctx context.Context, q db.Querier, id uuid.UUID) (*BackupRun, error)
-	ListRuns(ctx context.Context, q db.Querier, cursor *uuid.UUID, limit int) ([]BackupRun, error)
+	ListRuns(ctx context.Context, q db.Querier, kind BackupKind, cursor *uuid.UUID, limit int) ([]BackupRun, error)
 	ClaimPendingRun(ctx context.Context, q db.Querier, startedAt time.Time) (*BackupRun, error)
-	CompleteRun(ctx context.Context, q db.Querier, id uuid.UUID, finishedAt time.Time, sizeBytes int64, fileName string) error
+	CompleteRun(ctx context.Context, q db.Querier, id uuid.UUID, finishedAt time.Time, sizeBytes, objectCount int64, fileName string) error
 	FailRun(ctx context.Context, q db.Querier, id uuid.UUID, finishedAt time.Time, reason string) error
 	MarkInterrupted(ctx context.Context, q db.Querier, finishedAt time.Time) (int, error)
 
-	HasActiveRun(ctx context.Context, q db.Querier) (bool, error)
-	LastSuccessfulRun(ctx context.Context, q db.Querier) (*BackupRun, error)
-	ExpiredSuccessfulRuns(ctx context.Context, q db.Querier, cutoff time.Time, keepID uuid.UUID) ([]BackupRun, error)
+	HasActiveRun(ctx context.Context, q db.Querier, kind BackupKind) (bool, error)
+	LastSuccessfulRun(ctx context.Context, q db.Querier, kind BackupKind) (*BackupRun, error)
+	ExpiredSuccessfulRuns(ctx context.Context, q db.Querier, kind BackupKind, cutoff time.Time, keepID uuid.UUID) ([]BackupRun, error)
 	MarkFileDeleted(ctx context.Context, q db.Querier, id uuid.UUID, deletedAt time.Time) (bool, error)
 }
 
 const getSettingsQuery = `
 SELECT
+    kind,
     enabled,
     to_char(time_of_day, 'HH24:MI'),
     timezone,
@@ -43,48 +44,52 @@ SELECT
     updated_at,
     updated_by
 FROM maintenance.backup_settings
-WHERE id = 1
+WHERE kind = $1
 `
 
 const updateSettingsQuery = `
 UPDATE maintenance.backup_settings
 SET
-    enabled = $1,
-    time_of_day = $2::time,
-    timezone = $3,
-    retention_days = $4,
-    format = $5,
-    next_run_at = $6,
-    updated_at = $7,
-    updated_by = $8
-WHERE id = 1
+    enabled = $2,
+    time_of_day = $3::time,
+    timezone = $4,
+    retention_days = $5,
+    format = $6,
+    next_run_at = $7,
+    updated_at = $8,
+    updated_by = $9
+WHERE kind = $1
 `
 
 const insertRunQuery = `
 INSERT INTO maintenance.backup_runs (
     id,
+    kind,
     trigger,
     status,
     created_at,
     started_at,
     finished_at,
     size_bytes,
+    object_count,
     file_name,
     error,
     created_by,
     file_deleted_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 const getRunQuery = `
 SELECT
     id,
+    kind,
     trigger,
     status,
     created_at,
     started_at,
     finished_at,
     size_bytes,
+    COALESCE(object_count, 0),
     file_name,
     error,
     created_by,
@@ -96,20 +101,23 @@ WHERE id = $1
 const listRunsQuery = `
 SELECT
     id,
+    kind,
     trigger,
     status,
     created_at,
     started_at,
     finished_at,
     size_bytes,
+    COALESCE(object_count, 0),
     file_name,
     error,
     created_by,
     file_deleted_at
 FROM maintenance.backup_runs
-WHERE ($1::uuid IS NULL OR id < $1)
+WHERE kind = $1
+  AND ($2::uuid IS NULL OR id < $2)
 ORDER BY id DESC
-LIMIT $2
+LIMIT $3
 `
 
 const claimPendingRunQuery = `
@@ -125,12 +133,14 @@ WHERE id = (
 )
 RETURNING
     id,
+    kind,
     trigger,
     status,
     created_at,
     started_at,
     finished_at,
     size_bytes,
+    COALESCE(object_count, 0),
     file_name,
     error,
     created_by,
@@ -143,7 +153,8 @@ SET
     status = 'succeeded',
     finished_at = $2,
     size_bytes = $3,
-    file_name = $4,
+    object_count = $4,
+    file_name = $5,
     error = NULL
 WHERE id = $1
 `
@@ -164,25 +175,29 @@ const hasActiveRunQuery = `
 SELECT EXISTS (
     SELECT 1
     FROM maintenance.backup_runs
-    WHERE status IN ('pending', 'running')
+    WHERE kind = $1
+      AND status IN ('pending', 'running')
 )
 `
 
 const lastSuccessfulRunQuery = `
 SELECT
     id,
+    kind,
     trigger,
     status,
     created_at,
     started_at,
     finished_at,
     size_bytes,
+    COALESCE(object_count, 0),
     file_name,
     error,
     created_by,
     file_deleted_at
 FROM maintenance.backup_runs
-WHERE status = 'succeeded'
+WHERE kind = $1
+  AND status = 'succeeded'
   AND file_name IS NOT NULL
   AND file_deleted_at IS NULL
 ORDER BY finished_at DESC NULLS LAST, created_at DESC
@@ -192,22 +207,25 @@ LIMIT 1
 const expiredSuccessfulRunsQuery = `
 SELECT
     id,
+    kind,
     trigger,
     status,
     created_at,
     started_at,
     finished_at,
     size_bytes,
+    COALESCE(object_count, 0),
     file_name,
     error,
     created_by,
     file_deleted_at
 FROM maintenance.backup_runs
-WHERE status = 'succeeded'
+WHERE kind = $1
+  AND status = 'succeeded'
   AND file_name IS NOT NULL
   AND file_deleted_at IS NULL
-  AND finished_at < $1
-  AND id <> $2
+  AND finished_at < $2
+  AND id <> $3
 ORDER BY finished_at
 `
 
@@ -225,15 +243,17 @@ func NewPgRepository() *PgRepository {
 	return &PgRepository{}
 }
 
-// GetSettings возвращает singleton-настройки резервного копирования.
-func (r *PgRepository) GetSettings(ctx context.Context, q db.Querier) (*BackupSettings, error) {
+// GetSettings возвращает настройки резервного копирования заданного типа.
+func (r *PgRepository) GetSettings(ctx context.Context, q db.Querier, kind BackupKind) (*BackupSettings, error) {
 	var (
 		settings  BackupSettings
+		kindValue string
 		nextRunAt *time.Time
 		updatedBy *uuid.UUID
 	)
 
-	err := q.QueryRow(ctx, getSettingsQuery).Scan(
+	err := q.QueryRow(ctx, getSettingsQuery, string(kind)).Scan(
+		&kindValue,
 		&settings.Enabled,
 		&settings.TimeOfDay,
 		&settings.Timezone,
@@ -250,15 +270,17 @@ func (r *PgRepository) GetSettings(ctx context.Context, q db.Querier) (*BackupSe
 		return nil, fmt.Errorf("прочитать настройки резервного копирования: %w", err)
 	}
 
+	settings.Kind = BackupKind(kindValue)
 	settings.NextRunAt = nextRunAt
 	settings.UpdatedBy = updatedBy
 
 	return &settings, nil
 }
 
-// UpdateSettings сохраняет singleton-настройки.
+// UpdateSettings сохраняет настройки заданного типа.
 func (r *PgRepository) UpdateSettings(ctx context.Context, q db.Querier, settings *BackupSettings) error {
 	if _, err := q.Exec(ctx, updateSettingsQuery,
+		string(settings.Kind),
 		settings.Enabled,
 		settings.TimeOfDay,
 		settings.Timezone,
@@ -278,12 +300,14 @@ func (r *PgRepository) UpdateSettings(ctx context.Context, q db.Querier, setting
 func (r *PgRepository) InsertRun(ctx context.Context, q db.Querier, run *BackupRun) error {
 	_, err := q.Exec(ctx, insertRunQuery,
 		run.ID,
+		string(run.Kind),
 		string(run.Trigger),
 		string(run.Status),
 		run.CreatedAt,
 		run.StartedAt,
 		run.FinishedAt,
 		run.SizeBytes,
+		run.ObjectCount,
 		nullableString(run.FileName),
 		nullableString(run.Error),
 		run.CreatedBy,
@@ -314,9 +338,9 @@ func (r *PgRepository) GetRun(ctx context.Context, q db.Querier, id uuid.UUID) (
 	return &run, nil
 }
 
-// ListRuns возвращает запуски в обратном хронологическом порядке.
-func (r *PgRepository) ListRuns(ctx context.Context, q db.Querier, cursor *uuid.UUID, limit int) ([]BackupRun, error) {
-	rows, err := q.Query(ctx, listRunsQuery, cursor, limit)
+// ListRuns возвращает запуски заданного типа в обратном хронологическом порядке.
+func (r *PgRepository) ListRuns(ctx context.Context, q db.Querier, kind BackupKind, cursor *uuid.UUID, limit int) ([]BackupRun, error) {
+	rows, err := q.Query(ctx, listRunsQuery, string(kind), cursor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать запуски резервного копирования: %w", err)
 	}
@@ -351,8 +375,8 @@ func (r *PgRepository) ClaimPendingRun(ctx context.Context, q db.Querier, starte
 }
 
 // CompleteRun помечает запуск успешным.
-func (r *PgRepository) CompleteRun(ctx context.Context, q db.Querier, id uuid.UUID, finishedAt time.Time, sizeBytes int64, fileName string) error {
-	if _, err := q.Exec(ctx, completeRunQuery, id, finishedAt, sizeBytes, fileName); err != nil {
+func (r *PgRepository) CompleteRun(ctx context.Context, q db.Querier, id uuid.UUID, finishedAt time.Time, sizeBytes, objectCount int64, fileName string) error {
+	if _, err := q.Exec(ctx, completeRunQuery, id, finishedAt, sizeBytes, objectCount, fileName); err != nil {
 		return fmt.Errorf("завершить запуск резервного копирования: %w", err)
 	}
 
@@ -378,19 +402,19 @@ func (r *PgRepository) MarkInterrupted(ctx context.Context, q db.Querier, finish
 	return int(tag.RowsAffected()), nil
 }
 
-// HasActiveRun сообщает, есть ли ожидающий или выполняющийся запуск.
-func (r *PgRepository) HasActiveRun(ctx context.Context, q db.Querier) (bool, error) {
+// HasActiveRun сообщает, есть ли ожидающий или выполняющийся запуск заданного типа.
+func (r *PgRepository) HasActiveRun(ctx context.Context, q db.Querier, kind BackupKind) (bool, error) {
 	var active bool
-	if err := q.QueryRow(ctx, hasActiveRunQuery).Scan(&active); err != nil {
+	if err := q.QueryRow(ctx, hasActiveRunQuery, string(kind)).Scan(&active); err != nil {
 		return false, fmt.Errorf("проверить активный запуск: %w", err)
 	}
 
 	return active, nil
 }
 
-// LastSuccessfulRun возвращает последнюю успешную копию с существующим файлом.
-func (r *PgRepository) LastSuccessfulRun(ctx context.Context, q db.Querier) (*BackupRun, error) {
-	run, err := scanRun(q.QueryRow(ctx, lastSuccessfulRunQuery))
+// LastSuccessfulRun возвращает последнюю успешную копию заданного типа с существующим файлом.
+func (r *PgRepository) LastSuccessfulRun(ctx context.Context, q db.Querier, kind BackupKind) (*BackupRun, error) {
+	run, err := scanRun(q.QueryRow(ctx, lastSuccessfulRunQuery, string(kind)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -401,9 +425,9 @@ func (r *PgRepository) LastSuccessfulRun(ctx context.Context, q db.Querier) (*Ba
 	return &run, nil
 }
 
-// ExpiredSuccessfulRuns возвращает успешные запуски старше срока, кроме последнего.
-func (r *PgRepository) ExpiredSuccessfulRuns(ctx context.Context, q db.Querier, cutoff time.Time, keepID uuid.UUID) ([]BackupRun, error) {
-	rows, err := q.Query(ctx, expiredSuccessfulRunsQuery, cutoff, keepID)
+// ExpiredSuccessfulRuns возвращает успешные запуски заданного типа старше срока, кроме последнего.
+func (r *PgRepository) ExpiredSuccessfulRuns(ctx context.Context, q db.Querier, kind BackupKind, cutoff time.Time, keepID uuid.UUID) ([]BackupRun, error) {
+	rows, err := q.Query(ctx, expiredSuccessfulRunsQuery, string(kind), cutoff, keepID)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать истёкшие копии: %w", err)
 	}
@@ -441,6 +465,7 @@ type runScanner interface {
 func scanRun(row runScanner) (BackupRun, error) {
 	var (
 		run         BackupRun
+		kind        string
 		trigger     string
 		status      string
 		fileName    *string
@@ -451,12 +476,14 @@ func scanRun(row runScanner) (BackupRun, error) {
 
 	err := row.Scan(
 		&run.ID,
+		&kind,
 		&trigger,
 		&status,
 		&run.CreatedAt,
 		&run.StartedAt,
 		&run.FinishedAt,
 		&run.SizeBytes,
+		&run.ObjectCount,
 		&fileName,
 		&errorText,
 		&createdBy,
@@ -466,6 +493,7 @@ func scanRun(row runScanner) (BackupRun, error) {
 		return BackupRun{}, err
 	}
 
+	run.Kind = BackupKind(kind)
 	run.Trigger = BackupTrigger(trigger)
 	run.Status = BackupStatus(status)
 	if fileName != nil {

@@ -45,7 +45,7 @@ func TestValidateInput(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			validated, err := ValidateInput(tt.input)
+			validated, err := ValidateInput(KindDatabase, tt.input)
 			if tt.wantField == "" {
 				if err != nil {
 					t.Fatalf("неожиданная ошибка: %v", err)
@@ -64,6 +64,29 @@ func TestValidateInput(t *testing.T) {
 				t.Fatalf("поле ошибки = %q, ожидалось %q", validationErr.Field, tt.wantField)
 			}
 		})
+	}
+}
+
+func TestBackupKindValidation(t *testing.T) {
+	for _, kind := range []BackupKind{KindDatabase, KindFiles} {
+		if !kind.Valid() {
+			t.Fatalf("тип %q отвергнут", kind)
+		}
+	}
+	if BackupKind("other").Valid() {
+		t.Fatal("неизвестный тип признан допустимым")
+	}
+}
+
+func TestValidateFilesInputIgnoresFormat(t *testing.T) {
+	validated, err := ValidateInput(KindFiles, SettingsInput{
+		Enabled: true, TimeOfDay: "03:30", Timezone: "Europe/Moscow", RetentionDays: 30, Format: "tar",
+	})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if validated.Format != FormatCustom {
+		t.Fatalf("формат = %q", validated.Format)
 	}
 }
 

@@ -38,7 +38,7 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM maintenance.backup_runs`)
 	})
 
-	original, err := repo.GetSettings(ctx, pool)
+	original, err := repo.GetSettings(ctx, pool, KindDatabase)
 	if err != nil {
 		t.Fatalf("прочитать настройки: %v", err)
 	}
@@ -62,26 +62,27 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 
 	audit := &fakeAudit{}
 	service := NewService(Options{
-		Repository: repo,
-		Tx:         db.NewTxManager(pool),
-		DB:         pool,
-		Clock:      clock.New(),
-		Runner:     runner,
-		Audit:      audit,
-		Recipients: &fakeRecipients{},
-		Notifier:   &fakeNotifier{},
-		Dir:        backupDir,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Repository:  repo,
+		Tx:          db.NewTxManager(pool),
+		DB:          pool,
+		Clock:       clock.New(),
+		Runner:      runner,
+		FilesRunner: &fakeFilesRunner{available: true},
+		Audit:       audit,
+		Recipients:  &fakeRecipients{},
+		Notifier:    &fakeNotifier{},
+		Dir:         backupDir,
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: "admin", IP: "127.0.0.1"}
-	if _, err := service.UpdateSettings(ctx, actor, SettingsInput{
+	if _, err := service.UpdateSettings(ctx, actor, KindDatabase, SettingsInput{
 		Enabled: true, TimeOfDay: "03:00", Timezone: "UTC", RetentionDays: 30,
 	}); err != nil {
 		t.Fatalf("сохранить настройки: %v", err)
 	}
 
-	created, err := service.StartManual(ctx, actor)
+	created, err := service.StartManual(ctx, actor, KindDatabase)
 	if err != nil {
 		t.Fatalf("ручной запуск: %v", err)
 	}
@@ -94,11 +95,11 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 		t.Fatalf("захват запуска = %+v, ошибка %v", claimed, err)
 	}
 
-	result, err := service.RunDump(ctx, claimed.ID)
+	result, err := service.RunDump(ctx, claimed.ID, KindDatabase)
 	if err != nil {
 		t.Fatalf("выполнить дамп: %v", err)
 	}
-	if err := service.CompleteRun(ctx, claimed.ID, result); err != nil {
+	if err := service.CompleteRun(ctx, claimed.ID, KindDatabase, result); err != nil {
 		t.Fatalf("завершить запуск: %v", err)
 	}
 
@@ -110,7 +111,7 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 		t.Fatalf("запуск = %+v", stored)
 	}
 
-	path, _, err := service.BackupFilePath(ctx, claimed.ID)
+	path, _, err := service.BackupFilePath(ctx, KindDatabase, claimed.ID)
 	if err != nil {
 		t.Fatalf("получить файл: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 		t.Fatalf("содержимое файла = %q", data)
 	}
 
-	if err := service.DeleteFile(ctx, actor, claimed.ID); err != nil {
+	if err := service.DeleteFile(ctx, actor, KindDatabase, claimed.ID); err != nil {
 		t.Fatalf("удалить файл: %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -140,7 +141,7 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 	if err := service.EnsureCatchUp(ctx); err != nil {
 		t.Fatalf("догон: %v", err)
 	}
-	runs, err := service.ListRuns(ctx, nil, 10)
+	runs, err := service.ListRuns(ctx, KindDatabase, nil, 10)
 	if err != nil {
 		t.Fatalf("список запусков: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestMaintenanceServiceIntegration(t *testing.T) {
 	if err := service.EnsureCatchUp(ctx); err != nil {
 		t.Fatalf("повторный догон: %v", err)
 	}
-	runs, err = service.ListRuns(ctx, nil, 10)
+	runs, err = service.ListRuns(ctx, KindDatabase, nil, 10)
 	if err != nil {
 		t.Fatalf("список запусков: %v", err)
 	}

@@ -35,154 +35,181 @@ func NewHandler(service *Service, logger *slog.Logger) *Handler {
 // Register регистрирует маршруты резервного копирования.
 func (h *Handler) Register(group *gin.RouterGroup) {
 	backup := group.Group("/maintenance/backup")
-	backup.GET("", h.getSettings)
-	backup.PUT("", h.updateSettings)
-	backup.GET("/runs", h.listRuns)
-	backup.POST("/runs", h.startRun)
-	backup.GET("/runs/:id", h.getRun)
-	backup.GET("/runs/:id/file", h.downloadFile)
-	backup.DELETE("/runs/:id/file", h.deleteFile)
+	backup.GET("", h.getSettings(KindDatabase))
+	backup.PUT("", h.updateSettings(KindDatabase))
+	backup.GET("/runs", h.listRuns(KindDatabase))
+	backup.POST("/runs", h.startRun(KindDatabase))
+	backup.GET("/runs/:id", h.getRun(KindDatabase))
+	backup.GET("/runs/:id/file", h.downloadFile(KindDatabase))
+	backup.DELETE("/runs/:id/file", h.deleteFile(KindDatabase))
+
+	files := group.Group("/maintenance/files")
+	files.GET("", h.getSettings(KindFiles))
+	files.PUT("", h.updateSettings(KindFiles))
+	files.GET("/runs", h.listRuns(KindFiles))
+	files.POST("/runs", h.startRun(KindFiles))
+	files.GET("/runs/:id", h.getRun(KindFiles))
+	files.GET("/runs/:id/file", h.downloadFile(KindFiles))
+	files.DELETE("/runs/:id/file", h.deleteFile(KindFiles))
 }
 
-func (h *Handler) getSettings(c *gin.Context) {
-	settings, err := h.service.GetSettings(c.Request.Context())
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-
-	available, reason := h.service.Availability(c.Request.Context())
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, toSettingsResponse(settings, available, reason))
-}
-
-func (h *Handler) updateSettings(c *gin.Context) {
-	var req settingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей")
-		return
-	}
-
-	actor, ok := actorFrom(c)
-	if !ok {
-		return
-	}
-
-	settings, err := h.service.UpdateSettings(c.Request.Context(), actor, SettingsInput(req))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-
-	available, reason := h.service.Availability(c.Request.Context())
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, toSettingsResponse(settings, available, reason))
-}
-
-func (h *Handler) startRun(c *gin.Context) {
-	actor, ok := actorFrom(c)
-	if !ok {
-		return
-	}
-
-	run, err := h.service.StartManual(c.Request.Context(), actor)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-
-	c.JSON(http.StatusAccepted, toRunResponse(*run))
-}
-
-func (h *Handler) listRuns(c *gin.Context) {
-	var cursor *uuid.UUID
-	if value := strings.TrimSpace(c.Query("cursor")); value != "" {
-		id, err := uuid.Parse(value)
+func (h *Handler) getSettings(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		settings, err := h.service.GetSettings(c.Request.Context(), kind)
 		if err != nil {
-			httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный курсор")
+			h.writeError(c, err)
 			return
 		}
-		cursor = &id
-	}
 
-	limit := parseLimit(c.Query("limit"))
-	runs, err := h.service.ListRuns(c.Request.Context(), cursor, limit)
-	if err != nil {
-		h.writeError(c, err)
-		return
+		available, reason := h.service.Availability(c.Request.Context(), kind)
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, toSettingsResponse(settings, available, reason))
 	}
-
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, runListResponse{Items: toRunResponses(runs), NextCursor: nextRunCursor(runs)})
 }
 
-func (h *Handler) getRun(c *gin.Context) {
-	id, ok := pathID(c)
-	if !ok {
-		return
-	}
+func (h *Handler) updateSettings(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req settingsRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей")
+			return
+		}
 
-	run, err := h.service.GetRun(c.Request.Context(), id)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
+		actor, ok := actorFrom(c)
+		if !ok {
+			return
+		}
 
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, toRunResponse(*run))
+		settings, err := h.service.UpdateSettings(c.Request.Context(), actor, kind, SettingsInput(req))
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+
+		available, reason := h.service.Availability(c.Request.Context(), kind)
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, toSettingsResponse(settings, available, reason))
+	}
 }
 
-func (h *Handler) downloadFile(c *gin.Context) {
-	id, ok := pathID(c)
-	if !ok {
-		return
-	}
+func (h *Handler) startRun(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		actor, ok := actorFrom(c)
+		if !ok {
+			return
+		}
 
-	path, fileName, err := h.service.BackupFilePath(c.Request.Context(), id)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
+		run, err := h.service.StartManual(c.Request.Context(), actor, kind)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
 
-	file, err := os.Open(path)
-	if err != nil {
-		h.writeError(c, ErrFileUnavailable)
-		return
+		c.JSON(http.StatusAccepted, toRunResponse(*run))
 	}
-	defer func() {
-		_ = file.Close()
-	}()
-
-	info, err := file.Stat()
-	if err != nil || info.IsDir() {
-		h.writeError(c, ErrFileUnavailable)
-		return
-	}
-
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileName))
-	c.Header("Content-Type", "application/octet-stream")
-	c.Header("Cache-Control", "no-store")
-	c.Header("X-Content-Type-Options", "nosniff")
-	http.ServeContent(c.Writer, c.Request, fileName, info.ModTime(), file)
 }
 
-func (h *Handler) deleteFile(c *gin.Context) {
-	id, ok := pathID(c)
-	if !ok {
-		return
-	}
+func (h *Handler) listRuns(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var cursor *uuid.UUID
+		if value := strings.TrimSpace(c.Query("cursor")); value != "" {
+			id, err := uuid.Parse(value)
+			if err != nil {
+				httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный курсор")
+				return
+			}
+			cursor = &id
+		}
 
-	actor, ok := actorFrom(c)
-	if !ok {
-		return
-	}
+		limit := parseLimit(c.Query("limit"))
+		runs, err := h.service.ListRuns(c.Request.Context(), kind, cursor, limit)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
 
-	if err := h.service.DeleteFile(c.Request.Context(), actor, id); err != nil {
-		h.writeError(c, err)
-		return
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, runListResponse{Items: toRunResponses(runs), NextCursor: nextRunCursor(runs)})
 	}
+}
 
-	c.Status(http.StatusNoContent)
+func (h *Handler) getRun(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := pathID(c)
+		if !ok {
+			return
+		}
+
+		run, err := h.service.GetRun(c.Request.Context(), id)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		if run.Kind != kind {
+			h.writeError(c, ErrNotFound)
+			return
+		}
+
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, toRunResponse(*run))
+	}
+}
+
+func (h *Handler) downloadFile(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := pathID(c)
+		if !ok {
+			return
+		}
+
+		path, fileName, err := h.service.BackupFilePath(c.Request.Context(), kind, id)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+
+		file, err := os.Open(path)
+		if err != nil {
+			h.writeError(c, ErrFileUnavailable)
+			return
+		}
+		defer func() {
+			_ = file.Close()
+		}()
+
+		info, err := file.Stat()
+		if err != nil || info.IsDir() {
+			h.writeError(c, ErrFileUnavailable)
+			return
+		}
+
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileName))
+		c.Header("Content-Type", "application/octet-stream")
+		c.Header("Cache-Control", "no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+		http.ServeContent(c.Writer, c.Request, fileName, info.ModTime(), file)
+	}
+}
+
+func (h *Handler) deleteFile(kind BackupKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := pathID(c)
+		if !ok {
+			return
+		}
+
+		actor, ok := actorFrom(c)
+		if !ok {
+			return
+		}
+
+		if err := h.service.DeleteFile(c.Request.Context(), actor, kind, id); err != nil {
+			h.writeError(c, err)
+			return
+		}
+
+		c.Status(http.StatusNoContent)
+	}
 }
 
 func (h *Handler) writeError(c *gin.Context, err error) {

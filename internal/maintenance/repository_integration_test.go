@@ -35,7 +35,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM maintenance.backup_runs`)
 	})
 
-	original, err := repo.GetSettings(ctx, pool)
+	original, err := repo.GetSettings(ctx, pool, KindDatabase)
 	if err != nil {
 		t.Fatalf("прочитать настройки: %v", err)
 	}
@@ -53,12 +53,12 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		    next_run_at = NULL,
 		    updated_at = now(),
 		    updated_by = NULL
-		WHERE id = 1
+		WHERE kind = 'database'
 	`); err != nil {
 		t.Fatalf("сбросить настройки: %v", err)
 	}
 
-	defaults, err := repo.GetSettings(ctx, pool)
+	defaults, err := repo.GetSettings(ctx, pool, KindDatabase)
 	if err != nil {
 		t.Fatalf("прочитать настройки: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	if err := repo.UpdateSettings(ctx, pool, &updated); err != nil {
 		t.Fatalf("сохранить настройки: %v", err)
 	}
-	stored, err := repo.GetSettings(ctx, pool)
+	stored, err := repo.GetSettings(ctx, pool, KindDatabase)
 	if err != nil {
 		t.Fatalf("прочитать настройки: %v", err)
 	}
@@ -87,6 +87,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	now := time.Now().UTC()
 	pending := &BackupRun{
 		ID:        uuid.Must(uuid.NewV7()),
+		Kind:      KindDatabase,
 		Trigger:   TriggerManual,
 		Status:    StatusPending,
 		CreatedAt: now,
@@ -97,6 +98,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 
 	second := &BackupRun{
 		ID:        uuid.Must(uuid.NewV7()),
+		Kind:      KindDatabase,
 		Trigger:   TriggerManual,
 		Status:    StatusPending,
 		CreatedAt: now.Add(time.Second),
@@ -105,7 +107,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		t.Fatalf("вторая активная строка не отклонена: %v", err)
 	}
 
-	active, err := repo.HasActiveRun(ctx, pool)
+	active, err := repo.HasActiveRun(ctx, pool, KindDatabase)
 	if err != nil || !active {
 		t.Fatalf("активный запуск = %t, ошибка %v", active, err)
 	}
@@ -124,7 +126,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	}
 
 	finished := now.Add(4 * time.Minute)
-	if err := repo.CompleteRun(ctx, pool, pending.ID, finished, 4096, "current.dump"); err != nil {
+	if err := repo.CompleteRun(ctx, pool, pending.ID, finished, 4096, 0, "current.dump"); err != nil {
 		t.Fatalf("завершить запуск: %v", err)
 	}
 	storedRun, err := repo.GetRun(ctx, pool, pending.ID)
@@ -135,13 +137,14 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		t.Fatalf("завершённый запуск = %+v", storedRun)
 	}
 
-	last, err := repo.LastSuccessfulRun(ctx, pool)
+	last, err := repo.LastSuccessfulRun(ctx, pool, KindDatabase)
 	if err != nil || last.ID != pending.ID {
 		t.Fatalf("последняя успешная копия = %+v, ошибка %v", last, err)
 	}
 
 	old := &BackupRun{
 		ID:        uuid.Must(uuid.NewV7()),
+		Kind:      KindDatabase,
 		Trigger:   TriggerScheduled,
 		Status:    StatusPending,
 		CreatedAt: now.Add(-40 * 24 * time.Hour),
@@ -150,11 +153,11 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		t.Fatalf("создать старый запуск: %v", err)
 	}
 	oldFinished := now.Add(-40 * 24 * time.Hour)
-	if err := repo.CompleteRun(ctx, pool, old.ID, oldFinished, 1024, "old.dump"); err != nil {
+	if err := repo.CompleteRun(ctx, pool, old.ID, oldFinished, 1024, 0, "old.dump"); err != nil {
 		t.Fatalf("завершить старый запуск: %v", err)
 	}
 
-	expired, err := repo.ExpiredSuccessfulRuns(ctx, pool, now.AddDate(0, 0, -30), pending.ID)
+	expired, err := repo.ExpiredSuccessfulRuns(ctx, pool, KindDatabase, now.AddDate(0, 0, -30), pending.ID)
 	if err != nil {
 		t.Fatalf("выбрать истёкшие: %v", err)
 	}
@@ -171,7 +174,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 		t.Fatalf("повторная отметка = %t, ошибка %v", changed, err)
 	}
 
-	runs, err := repo.ListRuns(ctx, pool, nil, 10)
+	runs, err := repo.ListRuns(ctx, pool, KindDatabase, nil, 10)
 	if err != nil {
 		t.Fatalf("список запусков: %v", err)
 	}
@@ -183,7 +186,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 	}
 
 	cursor := runs[0].ID
-	next, err := repo.ListRuns(ctx, pool, &cursor, 10)
+	next, err := repo.ListRuns(ctx, pool, KindDatabase, &cursor, 10)
 	if err != nil {
 		t.Fatalf("страница запусков: %v", err)
 	}
@@ -193,6 +196,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 
 	interrupted := &BackupRun{
 		ID:        uuid.Must(uuid.NewV7()),
+		Kind:      KindDatabase,
 		Trigger:   TriggerScheduled,
 		Status:    StatusPending,
 		CreatedAt: now.Add(10 * time.Minute),
@@ -214,6 +218,7 @@ func TestMaintenanceRepositoryIntegration(t *testing.T) {
 
 	concurrent := &BackupRun{
 		ID:        uuid.Must(uuid.NewV7()),
+		Kind:      KindDatabase,
 		Trigger:   TriggerScheduled,
 		Status:    StatusPending,
 		CreatedAt: now.Add(20 * time.Minute),

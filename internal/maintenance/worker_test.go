@@ -18,7 +18,7 @@ type fakeWorkerService struct {
 	dueCalls     int
 	claimCalls   int
 	pending      []*BackupRun
-	runDump      func(ctx context.Context, runID uuid.UUID) (DumpResult, error)
+	runDump      func(ctx context.Context, runID uuid.UUID, kind BackupKind) (DumpResult, error)
 	completed    []uuid.UUID
 	failed       []uuid.UUID
 	interrupted  int
@@ -53,14 +53,14 @@ func (s *fakeWorkerService) ClaimPending(context.Context) (*BackupRun, error) {
 	return run, nil
 }
 
-func (s *fakeWorkerService) RunDump(ctx context.Context, runID uuid.UUID) (DumpResult, error) {
+func (s *fakeWorkerService) RunDump(ctx context.Context, runID uuid.UUID, kind BackupKind) (DumpResult, error) {
 	s.mu.Lock()
 	runDump := s.runDump
 	s.mu.Unlock()
-	return runDump(ctx, runID)
+	return runDump(ctx, runID, kind)
 }
 
-func (s *fakeWorkerService) CompleteRun(_ context.Context, runID uuid.UUID, _ DumpResult) error {
+func (s *fakeWorkerService) CompleteRun(_ context.Context, runID uuid.UUID, _ BackupKind, _ DumpResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.completed = append(s.completed, runID)
@@ -88,10 +88,10 @@ func (s *fakeWorkerService) snapshot() (int, int, int, int, int, int) {
 }
 
 func TestWorkerProcessesPendingRun(t *testing.T) {
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusPending}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusPending}
 	service := &fakeWorkerService{
 		pending: []*BackupRun{run},
-		runDump: func(context.Context, uuid.UUID) (DumpResult, error) {
+		runDump: func(context.Context, uuid.UUID, BackupKind) (DumpResult, error) {
 			return DumpResult{FileName: "backup.dump", SizeBytes: 10}, nil
 		},
 	}
@@ -131,11 +131,11 @@ func TestWorkerProcessesPendingRun(t *testing.T) {
 }
 
 func TestWorkerMarksInterruptedOnCancellation(t *testing.T) {
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusPending}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusPending}
 	started := make(chan struct{})
 	service := &fakeWorkerService{
 		pending: []*BackupRun{run},
-		runDump: func(ctx context.Context, _ uuid.UUID) (DumpResult, error) {
+		runDump: func(ctx context.Context, _ uuid.UUID, _ BackupKind) (DumpResult, error) {
 			close(started)
 			<-ctx.Done()
 			return DumpResult{}, ctx.Err()
@@ -175,10 +175,10 @@ func TestWorkerMarksInterruptedOnCancellation(t *testing.T) {
 }
 
 func TestWorkerMarksFailedRun(t *testing.T) {
-	run := &BackupRun{ID: uuid.Must(uuid.NewV7()), Status: StatusPending}
+	run := &BackupRun{Kind: KindDatabase, ID: uuid.Must(uuid.NewV7()), Status: StatusPending}
 	service := &fakeWorkerService{
 		pending: []*BackupRun{run},
-		runDump: func(context.Context, uuid.UUID) (DumpResult, error) {
+		runDump: func(context.Context, uuid.UUID, BackupKind) (DumpResult, error) {
 			return DumpResult{}, errors.New("pg_dump упал")
 		},
 	}

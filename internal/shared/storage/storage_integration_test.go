@@ -39,6 +39,27 @@ func TestMinIOIntegration(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 
+	objects, err := store.ListObjects(ctx)
+	if err != nil {
+		t.Fatalf("ListObjects: %v", err)
+	}
+	var listed *ObjectInfo
+	for i := range objects {
+		if objects[i].Key == key {
+			listed = &objects[i]
+			break
+		}
+	}
+	if listed == nil {
+		t.Fatalf("объект %q отсутствует в списке", key)
+	}
+	if listed.Size != int64(len(content)) {
+		t.Fatalf("размер в списке = %d", listed.Size)
+	}
+	if listed.ETag == "" {
+		t.Fatal("ETag не заполнен")
+	}
+
 	object, contentType, err := store.Get(ctx, key)
 	if err != nil {
 		t.Fatalf("Get: %v", err)

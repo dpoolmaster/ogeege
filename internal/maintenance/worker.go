@@ -15,8 +15,8 @@ type WorkerService interface {
 	EnsureCatchUp(ctx context.Context) error
 	RunDue(ctx context.Context) error
 	ClaimPending(ctx context.Context) (*BackupRun, error)
-	RunDump(ctx context.Context, runID uuid.UUID) (DumpResult, error)
-	CompleteRun(ctx context.Context, runID uuid.UUID, result DumpResult) error
+	RunDump(ctx context.Context, runID uuid.UUID, kind BackupKind) (DumpResult, error)
+	CompleteRun(ctx context.Context, runID uuid.UUID, kind BackupKind, result DumpResult) error
 	FailRun(ctx context.Context, runID uuid.UUID, reason string) error
 	MarkInterrupted(ctx context.Context) error
 }
@@ -77,7 +77,7 @@ func (w *Worker) process(ctx context.Context) {
 			return
 		}
 
-		result, err := w.service.RunDump(ctx, run.ID)
+		result, err := w.service.RunDump(ctx, run.ID, run.Kind)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -89,7 +89,7 @@ func (w *Worker) process(ctx context.Context) {
 		}
 
 		w.runWithTimeout(ctx, func(workCtx context.Context) error {
-			return w.service.CompleteRun(workCtx, run.ID, result)
+			return w.service.CompleteRun(workCtx, run.ID, run.Kind, result)
 		})
 	}
 }

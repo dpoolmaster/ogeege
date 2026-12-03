@@ -15,6 +15,7 @@ type settingsRequest struct {
 }
 
 type settingsResponse struct {
+	Kind              string     `json:"kind"`
 	Enabled           bool       `json:"enabled"`
 	TimeOfDay         string     `json:"time_of_day"`
 	Timezone          string     `json:"timezone"`
@@ -28,6 +29,7 @@ type settingsResponse struct {
 
 type runResponse struct {
 	ID              string     `json:"id"`
+	Kind            string     `json:"kind"`
 	Trigger         string     `json:"trigger"`
 	Status          string     `json:"status"`
 	CreatedAt       time.Time  `json:"created_at"`
@@ -35,6 +37,7 @@ type runResponse struct {
 	FinishedAt      *time.Time `json:"finished_at"`
 	DurationSeconds *int64     `json:"duration_seconds"`
 	SizeBytes       *int64     `json:"size_bytes"`
+	ObjectCount     int64      `json:"object_count"`
 	FileName        string     `json:"file_name"`
 	Error           string     `json:"error"`
 	CreatedBy       *string    `json:"created_by"`
@@ -48,6 +51,7 @@ type runListResponse struct {
 
 func toSettingsResponse(settings *BackupSettings, available bool, reason string) settingsResponse {
 	return settingsResponse{
+		Kind:              string(settings.Kind),
 		Enabled:           settings.Enabled,
 		TimeOfDay:         settings.TimeOfDay,
 		Timezone:          settings.Timezone,
@@ -75,6 +79,7 @@ func toRunResponse(run BackupRun) runResponse {
 
 	return runResponse{
 		ID:              run.ID.String(),
+		Kind:            string(run.Kind),
 		Trigger:         string(run.Trigger),
 		Status:          string(run.Status),
 		CreatedAt:       run.CreatedAt,
@@ -82,6 +87,7 @@ func toRunResponse(run BackupRun) runResponse {
 		FinishedAt:      run.FinishedAt,
 		DurationSeconds: duration,
 		SizeBytes:       run.SizeBytes,
+		ObjectCount:     run.ObjectCount,
 		FileName:        run.FileName,
 		Error:           run.Error,
 		CreatedBy:       createdBy,
