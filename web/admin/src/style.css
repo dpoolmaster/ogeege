@@ -860,6 +860,10 @@ body {
   background: color-mix(in srgb, var(--pico-primary) 8%, transparent);
 }
 
+.admin-row--error > td {
+  background: color-mix(in srgb, var(--pico-del-color) 10%, transparent);
+}
+
 .ai-payload {
   max-height: 320px;
   overflow: auto;

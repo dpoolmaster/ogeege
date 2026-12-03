@@ -644,11 +644,11 @@ onUnmounted(stopPolling)
     <p v-if="itemsLoading" aria-busy="true">Загрузка...</p>
     <p v-else-if="items.length === 0">Элементов с такими условиями нет.</p>
     <template v-else>
-      <p class="admin-hint">Синим подсвечены элементы импорта, которые ещё не стали заданиями.</p>
+      <p class="admin-hint">Синим подсвечены неполные элементы, красным — элементы с ошибкой обработки.</p>
       <table>
         <thead><tr><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
         <tbody>
-          <tr v-for="item in items" :key="item.id" :class="{ 'admin-row--staged': item.incomplete && !item.task_id }">
+          <tr v-for="item in items" :key="item.id" :class="{ 'admin-row--staged': item.incomplete, 'admin-row--error': item.status === 'failed' }">
             <td>
               {{ item.source }} ·
               <a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.source_url }}</a>
