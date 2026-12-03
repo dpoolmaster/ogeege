@@ -46,7 +46,14 @@ const taskColumns = `
         WHERE ii.task_id = content.tasks.id
         ORDER BY (ii.source = 'fipi') DESC, ii.created_at
         LIMIT 1
-    ), '')
+    ), ''),
+    EXISTS (
+        SELECT 1
+        FROM content.rubrics r
+        WHERE r.kim_number_id = content.tasks.kim_number_id
+          AND r.exam_year_id = content.tasks.exam_year_id
+          AND r.status = 'published'
+    )
 `
 
 const createTaskQuery = `
@@ -110,6 +117,19 @@ WHERE ($1::uuid IS NULL OR id > $1)
           WHERE ii.task_id = content.tasks.id
             AND ii.external_id ILIKE '%' || $6 || '%'
       ))
+  AND (NOT $8::boolean OR (
+      answer_spec ->> 'kind' = 'extended'
+      AND (
+          COALESCE(reference_solution_md, '') = ''
+          OR NOT EXISTS (
+              SELECT 1
+              FROM content.rubrics r
+              WHERE r.kim_number_id = content.tasks.kim_number_id
+                AND r.exam_year_id = content.tasks.exam_year_id
+                AND r.status = 'published'
+          )
+      )
+  ))
 ORDER BY id
 LIMIT $7
 `
@@ -258,6 +278,7 @@ func (r *PgRepository) ListTasks(ctx context.Context, q db.Querier, filter TaskF
 	rows, err := q.Query(ctx, listTasksQuery,
 		nullableUUID(filter.Cursor), nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
 		nullableUUIDPtr(filter.TopicID), nullableStatus(filter.Status), filter.Query, normalizeLimit(filter.Limit),
+		filter.Incomplete,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать задания: %w", err)
@@ -470,6 +491,7 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.UpdatedAt,
 		&task.ExternalID,
 		&task.ExternalURL,
+		&task.HasPublishedRubric,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

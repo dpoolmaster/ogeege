@@ -231,7 +231,26 @@ const importItemColumns = `
     error,
     review_reason,
     created_at,
-    updated_at
+    updated_at,
+    (
+        content.import_items.status = 'needs_review'
+        OR EXISTS (
+            SELECT 1
+            FROM content.tasks t
+            WHERE t.id = content.import_items.task_id
+              AND t.answer_spec ->> 'kind' = 'extended'
+              AND (
+                  COALESCE(t.reference_solution_md, '') = ''
+                  OR NOT EXISTS (
+                      SELECT 1
+                      FROM content.rubrics r
+                      WHERE r.kim_number_id = t.kim_number_id
+                        AND r.exam_year_id = t.exam_year_id
+                        AND r.status = 'published'
+                  )
+              )
+        )
+    )
 `
 
 const createImportItemQuery = `
@@ -273,6 +292,22 @@ WHERE job_id = $1
   AND ($5::numeric IS NULL OR EXISTS (
       SELECT 1 FROM content.external_task_matches m
       WHERE m.import_item_id = content.import_items.id AND m.score >= $5
+  ))
+  AND (NOT $7::boolean OR content.import_items.status = 'needs_review' OR EXISTS (
+      SELECT 1
+      FROM content.tasks t
+      WHERE t.id = content.import_items.task_id
+        AND t.answer_spec ->> 'kind' = 'extended'
+        AND (
+            COALESCE(t.reference_solution_md, '') = ''
+            OR NOT EXISTS (
+                SELECT 1
+                FROM content.rubrics r
+                WHERE r.kim_number_id = t.kim_number_id
+                  AND r.exam_year_id = t.exam_year_id
+                  AND r.status = 'published'
+            )
+        )
   ))
 ORDER BY id
 LIMIT $6
@@ -362,7 +397,7 @@ func (r *PgRepository) GetImportItemByExternal(ctx context.Context, q db.Querier
 func (r *PgRepository) ListImportItems(ctx context.Context, q db.Querier, filter ImportItemFilter) ([]ImportQueueItem, error) {
 	rows, err := q.Query(ctx, listImportItemsQuery,
 		filter.JobID, nullableUUID(filter.Cursor), nullableImportItemStatus(filter.Status),
-		filter.Source, filter.MinMatchScore, normalizeLimit(filter.Limit),
+		filter.Source, filter.MinMatchScore, normalizeLimit(filter.Limit), filter.Incomplete,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать элементы импорта: %w", err)
@@ -659,7 +694,7 @@ func scanImportItem(row rowScanner) (*ImportQueueItem, error) {
 		&item.Difficulty, &item.MaxPrimaryScore, &item.StatementMD, &item.StatementRaw,
 		&images, &options, &item.AnswerCandidate, &item.AnswerDisplay, &item.AnswerVerified,
 		&item.AIAttempts, &item.SolveAttempts, &item.ContentHash, &item.ImagePHash, &item.TaskID, &item.Error,
-		&item.ReviewReason, &item.CreatedAt, &item.UpdatedAt,
+		&item.ReviewReason, &item.CreatedAt, &item.UpdatedAt, &item.Incomplete,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

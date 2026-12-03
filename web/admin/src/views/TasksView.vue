@@ -26,7 +26,7 @@ const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
 const uploading = ref(false)
-const filter = reactive({ exam_year_id: '', kim_number_id: '', topic_id: '', status: '', query: '' })
+const filter = reactive({ exam_year_id: '', kim_number_id: '', topic_id: '', status: '', query: '', incomplete: false })
 const form = reactive({
   exam_year_id: '',
   kim_number_id: '',
@@ -34,6 +34,7 @@ const form = reactive({
   difficulty: 'easy',
   statement_md: '',
   answer_display: '1',
+  reference_solution_md: '',
   source: 'seed',
   source_ref: '',
   status: 'draft',
@@ -146,8 +147,11 @@ const answerSpec = reactive({
 const unknownKeys = ref({})
 
 const kindOptions = computed(() => {
-  if (formAnswerTypeCode.value === 'extended') return ['extended']
-  return shortKinds
+  const options = formAnswerTypeCode.value === 'extended' ? ['extended'] : [...shortKinds]
+  if (answerSpec.kind && !options.includes(answerSpec.kind)) {
+    options.push(answerSpec.kind)
+  }
+  return options
 })
 
 const kindSelectDisabled = computed(
@@ -178,9 +182,8 @@ function loadAnswerSpec(raw) {
     }
   }
   const parsedKind = typeof parsed.kind === 'string' ? parsed.kind : ''
-  answerSpec.kind = kindOptions.value.includes(parsedKind)
-    ? parsedKind
-    : (kindOptions.value[0] || 'number')
+  const knownKind = Object.prototype.hasOwnProperty.call(kindLabels, parsedKind)
+  answerSpec.kind = knownKind ? parsedKind : (kindOptions.value[0] || 'number')
   answerSpec.accepted =
     Array.isArray(parsed.accepted) && parsed.accepted.length
       ? parsed.accepted.map((item) => String(item))
@@ -275,7 +278,7 @@ function buildAnswerSpec() {
 watch(formAnswerTypeCode, (type) => {
   if (type === 'extended') {
     answerSpec.kind = 'extended'
-  } else if (type === 'short' && !shortKinds.includes(answerSpec.kind)) {
+  } else if (type === 'short' && !shortKinds.includes(answerSpec.kind) && answerSpec.kind !== 'extended') {
     answerSpec.kind = 'number'
   }
 })
@@ -290,6 +293,28 @@ const imagePattern = /!\[[^\]]*\]\(([^)\s]+)\)/
 
 function statusLabel(status) {
   return statusLabels[status] || status
+}
+
+function incompleteReasons(item) {
+  let spec = item.answer_spec
+  if (typeof spec === 'string') {
+    try {
+      spec = JSON.parse(spec)
+    } catch {
+      spec = {}
+    }
+  }
+  if (!spec || spec.kind !== 'extended') {
+    return []
+  }
+  const reasons = []
+  if (!(item.reference_solution_md || '').trim()) {
+    reasons.push('нет эталонного решения')
+  }
+  if (!item.has_published_rubric) {
+    reasons.push('нет опубликованной рубрики')
+  }
+  return reasons
 }
 
 function statementImage(markdown) {
@@ -398,6 +423,7 @@ function edit(item) {
   form.statement_md = item.statement_md
   loadAnswerSpec(item.answer_spec)
   form.answer_display = item.answer_display
+  form.reference_solution_md = item.reference_solution_md || ''
   form.source = item.source
   form.source_ref = item.source_ref
   form.status = item.status
@@ -415,6 +441,7 @@ function resetForm() {
   form.statement_md = ''
   resetAnswerSpec()
   form.answer_display = '1'
+  form.reference_solution_md = ''
   form.source_ref = ''
   form.status = 'draft'
   form.options = []
@@ -543,6 +570,7 @@ function applyRouteQuery() {
   for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
     filter[key] = route.query[key] ? String(route.query[key]) : ''
   }
+  filter.incomplete = route.query.incomplete === 'true'
 }
 
 watch(
@@ -602,6 +630,10 @@ onMounted(() => {
         Поиск
         <input v-model="filter.query" placeholder="Условие или код ФИПИ" />
       </label>
+      <label class="admin-field">
+        <input v-model="filter.incomplete" type="checkbox" />
+        Только неполные
+      </label>
       <button type="submit">Фильтр</button>
     </form>
   </section>
@@ -635,6 +667,12 @@ onMounted(() => {
             </td>
             <td>
               <span class="admin-badge" :class="{ 'admin-badge--warn': item.status === 'archived' }">{{ statusLabel(item.status) }}</span>
+              <span
+                v-if="incompleteReasons(item).length"
+                class="admin-badge admin-badge--warn"
+                :title="incompleteReasons(item).join(', ')"
+              >Неполное</span>
+              <div v-if="incompleteReasons(item).length" class="admin-hint">{{ incompleteReasons(item).join(', ') }}</div>
             </td>
             <td>{{ item.version }}</td>
             <td class="admin-actions">
@@ -750,6 +788,14 @@ onMounted(() => {
             Отображаемый ответ
             <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
           </label>
+          <label class="admin-wide">
+            Эталонное решение
+            <textarea
+              v-model="form.reference_solution_md"
+              rows="6"
+              placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
+            ></textarea>
+          </label>
           <div class="admin-field answer-spec">
             <span class="answer-spec__title">Правила проверки ответа</span>
             <label>
@@ -763,6 +809,9 @@ onMounted(() => {
             </p>
             <p v-else-if="kindSelectDisabled" class="admin-hint">
               Для развёрнутого ответа используется только тип extended.
+            </p>
+            <p v-if="formAnswerTypeCode === 'short' && answerSpec.kind === 'extended'" class="answer-spec__warning" role="status">
+              У номера КИМ краткий ответ, но задание настроено как развёрнутое. Проверьте номер КИМ или тип проверки.
             </p>
             <p v-if="unknownKeyList.length" class="answer-spec__warning" role="status">
               В answer_spec есть настройки, которые форма не отображает и сохранит без изменений:

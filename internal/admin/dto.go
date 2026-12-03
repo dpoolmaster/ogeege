@@ -229,6 +229,7 @@ type taskResponse struct {
 	SourceRef           string               `json:"source_ref"`
 	ExternalID          string               `json:"external_id"`
 	ExternalURL         string               `json:"external_url"`
+	HasPublishedRubric  bool                 `json:"has_published_rubric"`
 	Status              string               `json:"status"`
 	IsPublic            bool                 `json:"is_public"`
 	Version             int                  `json:"version"`
@@ -460,7 +461,8 @@ func toTaskResponse(task *content.Task) taskResponse {
 		Difficulty: string(task.Difficulty), StatementMD: task.StatementMD, AnswerSpec: task.AnswerSpec,
 		AnswerDisplay: task.AnswerDisplay, ReferenceSolutionMD: task.ReferenceSolutionMD,
 		Source: task.Source, SourceRef: task.SourceRef, ExternalID: task.ExternalID, ExternalURL: task.ExternalURL,
-		Status: string(task.Status), IsPublic: task.IsPublic, Version: task.Version,
+		HasPublishedRubric: task.HasPublishedRubric,
+		Status:             string(task.Status), IsPublic: task.IsPublic, Version: task.Version,
 		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
 		Options: make([]taskOptionResponse, 0, len(task.Options)),
 	}
@@ -858,6 +860,7 @@ type importItemResponse struct {
 	AIAttempts      int                    `json:"ai_attempts"`
 	SolveAttempts   int                    `json:"solve_attempts"`
 	TaskID          *uuid.UUID             `json:"task_id"`
+	Incomplete      bool                   `json:"incomplete"`
 	Error           string                 `json:"error"`
 	ReviewReason    string                 `json:"review_reason"`
 	CreatedAt       time.Time              `json:"created_at"`
@@ -922,7 +925,7 @@ func toImportItemResponse(item *content.ImportQueueItem) importItemResponse {
 		StatementMD: item.StatementMD, StatementRaw: item.StatementRaw, Images: item.Images,
 		Options: item.Options, AnswerCandidate: item.AnswerCandidate, AnswerDisplay: item.AnswerDisplay,
 		AnswerVerified: item.AnswerVerified, AIAttempts: item.AIAttempts, SolveAttempts: item.SolveAttempts,
-		TaskID: item.TaskID, Error: item.Error, ReviewReason: item.ReviewReason,
+		TaskID: item.TaskID, Incomplete: item.Incomplete, Error: item.Error, ReviewReason: item.ReviewReason,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
 	}
 }

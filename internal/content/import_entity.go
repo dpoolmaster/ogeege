@@ -215,6 +215,7 @@ type ImportQueueItem struct {
 	ContentHash     []byte
 	ImagePHash      string
 	TaskID          *uuid.UUID
+	Incomplete      bool
 	Error           string
 	ReviewReason    string
 	CreatedAt       time.Time
@@ -286,6 +287,7 @@ type ImportItemFilter struct {
 	Status        *ImportItemStatus
 	Source        string
 	MinMatchScore *float64
+	Incomplete    bool
 }
 
 // ImportItemUpdate содержит изменяемые поля элемента.

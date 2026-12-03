@@ -209,6 +209,7 @@ type Task struct {
 	SourceRef           string
 	ExternalID          string
 	ExternalURL         string
+	HasPublishedRubric  bool
 	Status              Status
 	IsPublic            bool
 	ContentHash         []byte
@@ -541,6 +542,7 @@ type TaskFilter struct {
 	Query                string
 	Kinds                []string
 	ExcludePublishedMock bool
+	Incomplete           bool
 }
 
 // VariantFilter — фильтр списка вариантов.

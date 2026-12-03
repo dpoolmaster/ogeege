@@ -27,7 +27,7 @@ let pollTimer = null
 const pollInterval = 5000
 
 const jobFilters = reactive({ status: '', kind: '', exam_year_id: '' })
-const itemFilters = reactive({ status: '', source: '', min_score: '' })
+const itemFilters = reactive({ status: '', source: '', min_score: '', incomplete: false })
 const createForm = reactive({
   kind: 'fipi_scan',
   source_bank: 'ege',
@@ -316,6 +316,7 @@ async function loadItems(silent = false) {
     if (itemFilters.status) params.set('status', itemFilters.status)
     if (itemFilters.source) params.set('source', itemFilters.source)
     if (itemFilters.min_score) params.set('min_score', itemFilters.min_score)
+    if (itemFilters.incomplete) params.set('incomplete', 'true')
     const data = await api(`/admin/import/jobs/${selectedJob.value.id}/items?` + params.toString())
     items.value = data.items || []
   } catch (err) {
@@ -611,6 +612,10 @@ onUnmounted(stopPolling)
         Минимальное сходство
         <input v-model="itemFilters.min_score" type="number" min="0" max="1" step="0.05" />
       </label>
+      <label class="admin-field">
+        <input v-model="itemFilters.incomplete" type="checkbox" />
+        Только неполные
+      </label>
       <button type="submit">Применить</button>
     </form>
 
@@ -625,7 +630,10 @@ onUnmounted(stopPolling)
             <a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.source_url }}</a>
             <span v-else>{{ item.external_id }}</span>
           </td>
-          <td>{{ label(itemStatusLabels, item.status) }}</td>
+          <td>
+            {{ label(itemStatusLabels, item.status) }}
+            <span v-if="item.incomplete" class="admin-badge admin-badge--warn" title="Элемент требует проверки или у созданного задания нет эталона/опубликованной рубрики">Неполное</span>
+          </td>
           <td>{{ item.answer_type || '—' }}</td>
           <td>{{ item.review_reason || item.error || '—' }}</td>
           <td class="admin-actions">
@@ -681,6 +689,13 @@ onUnmounted(stopPolling)
           <h3>Элемент {{ card.item.external_id }}</h3>
           <p class="review-work__meta">
             Статус: {{ label(itemStatusLabels, card.item.status) }} · Тип: {{ card.item.answer_type || '—' }}
+            <span v-if="card.item.incomplete" class="admin-badge admin-badge--warn">Неполное</span>
+          </p>
+          <p v-if="card.item.incomplete && card.item.task_id" class="admin-notice">
+            У созданного задания нет эталонного решения или опубликованной рубрики. Доработайте задание в разделе «Задания».
+          </p>
+          <p v-else-if="card.item.incomplete" class="admin-notice">
+            Элемент требует проверки: задание ещё не создано. Исправьте причину и нажмите «Повторить обработку».
           </p>
           <p v-if="card.item.source_url" class="review-work__meta">
             <a :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>

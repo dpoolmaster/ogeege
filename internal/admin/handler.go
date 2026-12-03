@@ -688,7 +688,10 @@ func (h *Handler) publishTheory(c *gin.Context) {
 }
 
 func (h *Handler) listTasks(c *gin.Context) {
-	filter := content.TaskFilter{Cursor: parseCursor(c), Limit: parseLimit(c), Query: c.Query("query")}
+	filter := content.TaskFilter{
+		Cursor: parseCursor(c), Limit: parseLimit(c), Query: c.Query("query"),
+		Incomplete: c.Query("incomplete") == "true",
+	}
 	if examYearID, ok := optionalUUID(c.Query("exam_year_id")); ok {
 		filter.ExamYearID = examYearID
 	}
@@ -2393,10 +2396,11 @@ func (h *Handler) listImportItems(c *gin.Context) {
 		return
 	}
 	filter := content.ImportItemFilter{
-		JobID:  jobID,
-		Cursor: parseCursor(c),
-		Limit:  parseLimit(c),
-		Source: strings.TrimSpace(c.Query("source")),
+		JobID:      jobID,
+		Cursor:     parseCursor(c),
+		Limit:      parseLimit(c),
+		Source:     strings.TrimSpace(c.Query("source")),
+		Incomplete: c.Query("incomplete") == "true",
 	}
 	if status := parseImportItemStatus(c.Query("status")); status != nil {
 		filter.Status = status
