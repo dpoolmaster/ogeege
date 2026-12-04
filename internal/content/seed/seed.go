@@ -22,6 +22,8 @@ type trackSpec struct {
 	part1Count      int
 	lastNumber      int
 	scoreMode       string
+	sourceBank      content.ImportBank
+	projectGUID     string
 }
 
 const (
@@ -30,9 +32,18 @@ const (
 )
 
 var tracks = []trackSpec{
-	{code: "oge_math", title: "ОГЭ математика", durationMinutes: 235, part1Count: 19, lastNumber: 25, scoreMode: scoreModeGrade},
-	{code: "ege_math_profile", title: "ЕГЭ математика (профиль)", durationMinutes: 235, part1Count: 11, lastNumber: 18, scoreMode: scoreModeTest},
-	{code: "ege_math_base", title: "ЕГЭ математика (база)", durationMinutes: 180, part1Count: 21, lastNumber: 21, scoreMode: scoreModeGrade},
+	{
+		code: "oge_math", title: "ОГЭ математика", durationMinutes: 235, part1Count: 19, lastNumber: 25,
+		scoreMode: scoreModeGrade, sourceBank: content.ImportBankOGE, projectGUID: "DE0E276E497AB3784C3FC4CC20248DC0",
+	},
+	{
+		code: "ege_math_profile", title: "ЕГЭ математика (профиль)", durationMinutes: 235, part1Count: 11, lastNumber: 18,
+		scoreMode: scoreModeTest, sourceBank: content.ImportBankEGE, projectGUID: "AC437B34557F88EA4115D2F374B0A07B",
+	},
+	{
+		code: "ege_math_base", title: "ЕГЭ математика (база)", durationMinutes: 180, part1Count: 21, lastNumber: 21,
+		scoreMode: scoreModeGrade, sourceBank: content.ImportBankEGE, projectGUID: "E040A72A1A3DABA14C90C97E0B6EE7DC",
+	},
 }
 
 // Options управляет составом стартового контента.
@@ -80,6 +91,10 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		if _, err := service.PublishExam(ctx, exam.ID); err != nil {
 			return fmt.Errorf("опубликовать трек: %w", err)
 		}
+	}
+
+	if err := service.EnsureImportPreset(ctx, exam.ID, spec.sourceBank, spec.projectGUID); err != nil {
+		return fmt.Errorf("задать настройки импорта: %w", err)
 	}
 
 	examYear, err := service.GetExamYearByYear(ctx, exam.ID, year)

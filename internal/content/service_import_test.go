@@ -412,6 +412,52 @@ func TestCreateImportJobUsesAndSavesPreset(t *testing.T) {
 	}
 }
 
+func TestEnsureImportPreset(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	examID := uuid.Must(uuid.NewV7())
+
+	t.Run("создаёт отсутствующие настройки", func(t *testing.T) {
+		repo := newImportTestRepo()
+		service := newImportTestService(repo, now)
+
+		if err := service.EnsureImportPreset(context.Background(), examID, ImportBankEGE, " PROJECT "); err != nil {
+			t.Fatalf("сохранить настройки: %v", err)
+		}
+		preset, ok := repo.presets[examID]
+		if !ok || preset.ProjectGUID != "PROJECT" || preset.SourceBank != ImportBankEGE {
+			t.Fatalf("сохранённые настройки = %+v", preset)
+		}
+	})
+
+	t.Run("не перезаписывает существующие настройки", func(t *testing.T) {
+		repo := newImportTestRepo()
+		repo.presets[examID] = &ImportPreset{ExamID: examID, SourceBank: ImportBankOGE, ProjectGUID: "OLD"}
+		service := newImportTestService(repo, now)
+
+		if err := service.EnsureImportPreset(context.Background(), examID, ImportBankEGE, "NEW"); err != nil {
+			t.Fatalf("сохранить настройки: %v", err)
+		}
+		if repo.presets[examID].ProjectGUID != "OLD" || repo.presets[examID].SourceBank != ImportBankOGE {
+			t.Fatalf("настройки перезаписаны: %+v", repo.presets[examID])
+		}
+	})
+
+	t.Run("проверяет банк и проект", func(t *testing.T) {
+		repo := newImportTestRepo()
+		service := newImportTestService(repo, now)
+
+		if err := service.EnsureImportPreset(context.Background(), examID, ImportBank("bad"), "PROJECT"); err == nil {
+			t.Fatal("ожидалась ошибка банка")
+		}
+		if err := service.EnsureImportPreset(context.Background(), examID, ImportBankEGE, "  "); err == nil {
+			t.Fatal("ожидалась ошибка проекта")
+		}
+		if len(repo.presets) != 0 {
+			t.Fatalf("настройки сохранены при ошибке: %+v", repo.presets)
+		}
+	})
+}
+
 func TestValidateImportSettingsPageRange(t *testing.T) {
 	tests := []struct {
 		name     string

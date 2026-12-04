@@ -91,6 +91,28 @@ func (s *Service) CreateImportJob(ctx context.Context, in ImportJobInput) (*Impo
 	return job, nil
 }
 
+// EnsureImportPreset сохраняет настройки источника для трека, если они ещё не заданы.
+func (s *Service) EnsureImportPreset(ctx context.Context, examID uuid.UUID, sourceBank ImportBank, projectGUID string) error {
+	if !sourceBank.Valid() {
+		return invalid("source_bank", "банк источника должен быть ege или oge")
+	}
+	projectGUID = strings.TrimSpace(projectGUID)
+	if projectGUID == "" {
+		return invalid("project_guid", "проект банка обязателен")
+	}
+	if _, err := s.repo.GetImportPreset(ctx, s.db, examID); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("прочитать настройки импорта: %w", err)
+	}
+	preset := &ImportPreset{ExamID: examID, SourceBank: sourceBank, ProjectGUID: projectGUID}
+	if err := s.repo.UpsertImportPreset(ctx, s.db, preset, s.clock.Now()); err != nil {
+		return fmt.Errorf("сохранить настройки импорта: %w", err)
+	}
+
+	return nil
+}
+
 // GetImportPreset возвращает сохранённые настройки источника для трека.
 func (s *Service) GetImportPreset(ctx context.Context, examYearID uuid.UUID) (*ImportPreset, error) {
 	year, err := s.repo.GetExamYear(ctx, s.db, examYearID)

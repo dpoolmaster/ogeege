@@ -5,6 +5,19 @@ import (
 	"time"
 )
 
+func TestTracksHaveImportPreset(t *testing.T) {
+	for _, track := range tracks {
+		t.Run(track.code, func(t *testing.T) {
+			if !track.sourceBank.Valid() {
+				t.Fatalf("банк источника = %q", track.sourceBank)
+			}
+			if track.projectGUID == "" {
+				t.Fatal("не задан проект банка")
+			}
+		})
+	}
+}
+
 func TestExamYearForDate(t *testing.T) {
 	tests := []struct {
 		name string
