@@ -681,6 +681,91 @@ body {
   font-size: 0.9rem;
 }
 
+/* Карточка узла рубрикатора: только чтение, шапка и подвал закреплены. */
+.topic-card {
+  width: min(880px, 96vw);
+}
+
+.topic-card article {
+  max-height: 92vh;
+}
+
+.topic-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+  padding: 0.9rem 1.1rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.topic-card__section h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+}
+
+.topic-card__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.topic-card__field {
+  display: grid;
+  grid-template-columns: minmax(10rem, 32%) minmax(0, 1fr);
+  gap: 0.35rem 1rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.topic-card__field dt {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--pico-muted-color);
+}
+
+.topic-card__field dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.topic-card__field ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.topic-card__field li {
+  margin: 0.1rem 0;
+}
+
+.topic-card__empty {
+  color: var(--pico-muted-color);
+  font-style: italic;
+}
+
+.topic-card__json {
+  margin: 0;
+  padding: 0.5rem;
+  overflow-x: auto;
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-code-background-color);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .topic-card__field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+  }
+}
+
 .task-dialog__body {
   display: flex;
   flex: 1;

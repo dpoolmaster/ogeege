@@ -285,6 +285,151 @@ function nodeTypeLabel(value) {
   return nodeTypeLabels[value] || value
 }
 
+const importanceLabels = { high: 'высокая', medium: 'средняя', low: 'вспомогательная' }
+
+// Структурированные поля рубрикатора: ключи и подписи сверены с
+// docs/spec_dop_fields_of_topics.md и internal/content/validation.go.
+const structuredFieldGroups = [
+  {
+    key: 'content',
+    title: 'Содержание',
+    entries: [
+      { key: 'concepts', label: 'Понятия', kind: 'list' },
+      { key: 'skills', label: 'Навыки', kind: 'list' },
+      { key: 'knowledge', label: 'Знания', kind: 'list' },
+      { key: 'boundaries', label: 'Границы содержания', kind: 'list' },
+    ],
+  },
+  {
+    key: 'learning_outcomes',
+    title: 'Ожидаемые результаты',
+    entries: [
+      { key: 'knowledge', label: 'Знания', kind: 'list' },
+      { key: 'skills', label: 'Умения', kind: 'list' },
+      { key: 'competencies', label: 'Компетенции', kind: 'list' },
+    ],
+  },
+  {
+    key: 'oge_significance',
+    title: 'Значимость для ОГЭ',
+    entries: [
+      { key: 'importance', label: 'Значимость', kind: 'enum', map: importanceLabels },
+      { key: 'description', label: 'Обоснование', kind: 'text' },
+      { key: 'exam_usage', label: 'Применение на экзамене', kind: 'list' },
+      { key: 'prerequisite', label: 'Необходимая предпосылка', kind: 'bool' },
+    ],
+  },
+  {
+    key: 'oge_relevance',
+    title: 'Связь с ОГЭ',
+    entries: [
+      { key: 'relevance', label: 'Релевантность', kind: 'enum', map: importanceLabels },
+      { key: 'description', label: 'Обоснование', kind: 'text' },
+      { key: 'related_content', label: 'Связанное содержание', kind: 'list' },
+      { key: 'application', label: 'Области применения', kind: 'list' },
+    ],
+  },
+  {
+    key: 'methodological_recommendations',
+    title: 'Методические рекомендации',
+    entries: [
+      { key: 'recommended_sequence', label: 'Рекомендуемая последовательность', kind: 'list' },
+      { key: 'teaching_approach', label: 'Методические подходы', kind: 'list' },
+      { key: 'common_difficulties', label: 'Типичные трудности', kind: 'list' },
+      { key: 'revision_focus', label: 'Фокус повторения', kind: 'list' },
+    ],
+  },
+]
+
+const detailTopic = ref(null)
+const detailDialog = ref(null)
+
+const detailParents = computed(() => {
+  const topic = detailTopic.value
+  if (!topic) return []
+  const byId = new Map(allItems.value.map((item) => [item.id, item]))
+  const chain = []
+  const seen = new Set([topic.id])
+  let current = topic.parent_id ? byId.get(topic.parent_id) : null
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id)
+    chain.unshift(current)
+    current = current.parent_id ? byId.get(current.parent_id) : null
+  }
+  return chain
+})
+
+const detailMainFields = computed(() => {
+  const topic = detailTopic.value
+  if (!topic) return []
+  return [
+    { key: 'order_index', label: 'Порядок', value: String(topic.order_index) },
+    { key: 'description', label: 'Описание', value: topic.description || '' },
+    { key: 'target_grade', label: 'Целевой класс', value: topic.target_grade == null ? '' : String(topic.target_grade) },
+    { key: 'introduced_in_grade', label: 'Класс введения', value: topic.introduced_in_grade == null ? '' : String(topic.introduced_in_grade) },
+    { key: 'recommended_grades', label: 'Рекомендуемые классы', value: Array.isArray(topic.recommended_grades) ? topic.recommended_grades.join(', ') : '' },
+  ]
+})
+
+const detailSections = computed(() => {
+  const topic = detailTopic.value
+  if (!topic) return []
+  return structuredFieldGroups.map((group) => {
+    const raw = topic[group.key]
+    const object = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
+    const entries = group.entries.map((entry) => ({
+      key: entry.key,
+      label: entry.label,
+      kind: entry.kind,
+      map: entry.map,
+      value: object ? object[entry.key] : undefined,
+    }))
+    if (object) {
+      const known = new Set(group.entries.map((entry) => entry.key))
+      for (const [key, value] of Object.entries(object)) {
+        if (known.has(key)) continue
+        entries.push({ key, label: key, kind: 'json', value })
+      }
+    } else if (raw !== null && raw !== undefined) {
+      // Поле не объект: показываем как есть, чтобы данные не терялись.
+      entries.push({ key: group.key, label: group.title, kind: 'json', value: raw })
+    }
+    return { key: group.key, title: group.title, entries }
+  })
+})
+
+function isEmptyValue(value) {
+  if (value === null || value === undefined) return true
+  if (Array.isArray(value)) return value.length === 0
+  if (typeof value === 'string') return value.trim() === ''
+  return false
+}
+
+function entryMode(entry) {
+  if (isEmptyValue(entry.value)) return 'empty'
+  if (entry.kind === 'list' && Array.isArray(entry.value)) return 'list'
+  if (entry.kind === 'json' || typeof entry.value === 'object') return 'json'
+  return 'text'
+}
+
+function formatEntryValue(entry) {
+  const value = entry.value
+  if (entry.kind === 'enum') return entry.map[value] || String(value)
+  if (entry.kind === 'bool') return value ? 'да' : 'нет'
+  if (typeof value === 'object') return JSON.stringify(value, null, 2)
+  return String(value)
+}
+
+function openDetails(row) {
+  detailTopic.value = row
+  nextTick(() => detailDialog.value?.showModal())
+}
+
+function closeDetails() {
+  detailDialog.value?.close()
+  detailTopic.value = null
+}
+
 function applyRouteQuery() {
   filter.exam_id = route.query.exam_id ? String(route.query.exam_id) : ''
 }
@@ -373,6 +518,7 @@ onMounted(() => {
         <td>{{ nodeTypeLabel(row.node_type) }}</td>
         <td>{{ examTitles[row.exam_id] || row.exam_id }}</td>
         <td class="admin-actions">
+          <button class="secondary" @click="openDetails(row)">Подробнее</button>
           <button
             v-if="row.node_type === 'topic'"
             :disabled="!promptFileFor(row)"
@@ -464,6 +610,60 @@ onMounted(() => {
             Отмена
           </button>
         </div>
+      </footer>
+    </article>
+  </dialog>
+
+  <dialog ref="detailDialog" class="review-dialog topic-card" @close="closeDetails">
+    <article v-if="detailTopic">
+      <header class="review-work__head">
+        <div>
+          <h3>{{ detailTopic.title }}</h3>
+          <p class="review-work__meta">
+            Код {{ detailTopic.code }} · {{ nodeTypeLabel(detailTopic.node_type) }} · {{ examTitles[detailTopic.exam_id] || detailTopic.exam_id }}
+          </p>
+          <p v-if="detailParents.length" class="review-work__meta">
+            Родители: {{ detailParents.map((parent) => parent.title).join(' → ') }}
+          </p>
+          <p v-else class="review-work__meta">Корневой узел</p>
+        </div>
+        <button type="button" class="review-dialog__close" aria-label="Закрыть" @click="closeDetails">×</button>
+      </header>
+
+      <div class="topic-card__body">
+        <section class="topic-card__section">
+          <h4>Основные поля</h4>
+          <dl class="topic-card__fields">
+            <div v-for="field in detailMainFields" :key="field.key" class="topic-card__field">
+              <dt>{{ field.label }}</dt>
+              <dd>
+                <span v-if="isEmptyValue(field.value)" class="topic-card__empty">не заполнено</span>
+                <span v-else>{{ field.value }}</span>
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section v-for="section in detailSections" :key="section.key" class="topic-card__section">
+          <h4>{{ section.title }}</h4>
+          <dl class="topic-card__fields">
+            <div v-for="entry in section.entries" :key="entry.key" class="topic-card__field">
+              <dt>{{ entry.label }}</dt>
+              <dd>
+                <span v-if="entryMode(entry) === 'empty'" class="topic-card__empty">не заполнено</span>
+                <ul v-else-if="entryMode(entry) === 'list'">
+                  <li v-for="(item, index) in entry.value" :key="index">{{ item }}</li>
+                </ul>
+                <pre v-else-if="entryMode(entry) === 'json'" class="topic-card__json">{{ formatEntryValue(entry) }}</pre>
+                <span v-else>{{ formatEntryValue(entry) }}</span>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <footer class="review-dialog__footer">
+        <button type="button" class="secondary" @click="closeDetails">Отмена</button>
       </footer>
     </article>
   </dialog>
