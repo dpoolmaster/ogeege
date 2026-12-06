@@ -46,7 +46,11 @@
           "name": "Plusvibe gpt-6.2-sol:ruby"
         },
 	"deepseek-v4.1-flash-1017": {
-          "name": "Deepseek-v4.1-flash-1017"
+          "name": "Deepseek-v4.1-flash-1017",
+	  "limit": {
+            "context": 1000000,
+            "output": 384000
+          }
         },
 	"qwen/qwen3.8-max:cxa": {
           "name": "Plus-Qwen3.8-max"

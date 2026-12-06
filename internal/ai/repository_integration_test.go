@@ -74,11 +74,26 @@ func TestRepositoryIntegration(t *testing.T) {
 	}
 
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	// Статистика накапливается вне транзакции теста, поэтому проверяется
+	// приращение, а не абсолютное значение за сутки.
+	before, err := repo.GetUsage(ctx, tx, day)
+	if err != nil {
+		t.Fatalf("прочитать статистику до записи: %v", err)
+	}
 	if err := repo.UpsertUsage(ctx, tx, day, 10, 5, 0.5, false); err != nil {
 		t.Fatalf("обновить статистику: %v", err)
 	}
 	usage, err := repo.GetUsage(ctx, tx, day)
-	if err != nil || usage.Requests != 1 || usage.TokensIn != 10 {
-		t.Fatalf("статистика = %+v, ошибка = %v", usage, err)
+	if err != nil {
+		t.Fatalf("прочитать статистику: %v", err)
+	}
+	if usage.Requests != before.Requests+1 {
+		t.Fatalf("число запросов = %d, ожидалось %d", usage.Requests, before.Requests+1)
+	}
+	if usage.TokensIn != before.TokensIn+10 || usage.TokensOut != before.TokensOut+5 {
+		t.Fatalf("токены = %d/%d, ожидалось %d/%d", usage.TokensIn, usage.TokensOut, before.TokensIn+10, before.TokensOut+5)
+	}
+	if usage.Cost != before.Cost+0.5 {
+		t.Fatalf("стоимость = %v, ожидалось %v", usage.Cost, before.Cost+0.5)
 	}
 }

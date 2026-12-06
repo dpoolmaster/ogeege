@@ -42,6 +42,9 @@ const (
 	TemplateSuggestAnswer   = "suggest_short_answer"
 )
 
+// KindGenerateText — вид запроса журнала для генерации текста по готовому промпту.
+const KindGenerateText = "generate_text"
+
 // DegradeReason — причина деградации без автоматической проверки.
 type DegradeReason string
 
@@ -59,6 +62,10 @@ var (
 	ErrNotFound = errors.New("данные не найдены")
 	ErrConflict = errors.New("конфликт данных")
 	ErrInvalid  = errors.New("некорректные данные")
+	// ErrDisabled сообщает, что AI-контур отключён конфигурацией.
+	ErrDisabled = errors.New("AI отключён")
+	// ErrBudgetExhausted сообщает, что дневной лимит стоимости исчерпан.
+	ErrBudgetExhausted = errors.New("дневной лимит стоимости AI исчерпан")
 )
 
 // Template — версия шаблона промпта.
@@ -230,4 +237,10 @@ type TestTemplateInput struct {
 	Answer              string
 	MaxPoints           float64
 	Criteria            []RubricCriterion
+}
+
+// GenerateTextResult — результат генерации текста по готовому промпту.
+type GenerateTextResult struct {
+	Content string
+	Model   string
 }

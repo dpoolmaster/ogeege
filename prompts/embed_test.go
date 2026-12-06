@@ -1,0 +1,56 @@
+package prompts
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestResolveReadsEmbeddedFile(t *testing.T) {
+	content, err := Resolve("prompts/themes-oge-math-rubriks-generator.md")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(content) == 0 {
+		t.Fatal("файл промпта пуст")
+	}
+}
+
+func TestResolveRejectsOutsidePromptSet(t *testing.T) {
+	tests := []string{
+		"docs/spec_dop_fields_of_topics.md",
+		"/etc/passwd.md",
+		"prompts/../docs/spec_dop_fields_of_topics.md",
+		"prompts/missing.md",
+		"themes-oge-math-rubriks-generator.md",
+	}
+
+	for _, path := range tests {
+		t.Run(path, func(t *testing.T) {
+			if _, err := Resolve(path); err == nil {
+				t.Fatalf("ожидалась ошибка для %q", path)
+			}
+		})
+	}
+}
+
+func TestEmbeddedPromptHasSubstitutions(t *testing.T) {
+	content, err := Resolve("prompts/themes-oge-math-rubriks-generator.md")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(content)
+	for _, placeholder := range []string{"{{theme_name}}", "{{subtheme_name}}", "{{topic_code}}", "{{spec_dop_fields}}"} {
+		if !strings.Contains(text, placeholder) {
+			t.Fatalf("в промпте нет подстановки %s", placeholder)
+		}
+	}
+	if strings.Contains(text, "/home/") {
+		t.Fatal("в промпте остался абсолютный путь")
+	}
+	for _, field := range []string{`"id":`, `"exam_id":`, `"parent_id":`, `"node_type":`} {
+		if strings.Contains(text, field) {
+			t.Fatalf("формат ответа содержит служебное поле %s", field)
+		}
+	}
+}

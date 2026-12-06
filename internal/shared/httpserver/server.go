@@ -3,6 +3,7 @@ package httpserver
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -13,6 +14,7 @@ type Options struct {
 	Logger           *slog.Logger
 	MaxBodyBytes     int64
 	RouteBodyLimits  map[string]int64
+	RouteWriteLimits map[string]time.Duration
 	Pinger           Pinger
 	MigrationChecker ReadinessChecker
 	CSRF             gin.HandlerFunc
@@ -28,6 +30,7 @@ func NewRouter(opts Options) *gin.Engine {
 		RequestLogger(opts.Logger),
 		SecurityHeaders(opts.Env),
 		BodyLimit(opts.MaxBodyBytes, opts.RouteBodyLimits),
+		WriteDeadline(opts.RouteWriteLimits, opts.Logger),
 	)
 	if opts.CSRF != nil {
 		router.Use(opts.CSRF)

@@ -541,10 +541,10 @@ exam (трек)
 
 | Таблица | Назначение |
 |---|---|
-| `content.exams` | code (`oge_math`, `ege_math_profile`, `ege_math_base`), title, subject, status |
+| `content.exams` | code (`oge_math`, `ege_math_profile`, `ege_math_base`), title, subject, status, subtopic_prompt_file |
 | `content.exam_years` | exam_id, year, duration_minutes, status (`draft`/`published`/`archived`) |
 | `content.kim_numbers` | exam_year_id, number, part, answer_type, max_primary_score, title |
-| `content.topics` | exam_id, parent_id, code, title, order_index |
+| `content.topics` | exam_id, parent_id, code, title, order_index, node_type (`section`/`topic`/`subtopic`), description, target_grade, introduced_in_grade, recommended_grades, content, learning_outcomes, oge_significance, oge_relevance, methodological_recommendations |
 | `content.kim_topics` | kim_number_id, topic_id, weight |
 | `content.theory` | topic_id, content_md, version, status, updated_by |
 | `content.tasks` | exam_year_id, kim_number_id, topic_id, difficulty, statement_md, answer_spec, answer_display, source, source_ref, status, is_public |
@@ -1285,13 +1285,14 @@ CREATE UNIQUE INDEX sessions_token_idx ON auth.sessions (token_hash);
 
 ```sql
 CREATE TABLE content.exams (
-    id         uuid PRIMARY KEY,
-    code       text NOT NULL UNIQUE,
-    title      text NOT NULL,
-    subject    text NOT NULL,
-    status     text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
+    id                   uuid PRIMARY KEY,
+    code                 text NOT NULL UNIQUE,
+    title                text NOT NULL,
+    subject              text NOT NULL,
+    status               text NOT NULL,
+    subtopic_prompt_file text,  -- путь внутри prompts/, пусто = генерация недоступна
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    updated_at           timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE content.exam_years (
@@ -1315,12 +1316,22 @@ CREATE TABLE content.kim_numbers (
 );
 
 CREATE TABLE content.topics (
-    id          uuid PRIMARY KEY,
-    exam_id     uuid NOT NULL,
-    parent_id   uuid,
-    code        text NOT NULL,
-    title       text NOT NULL,
-    order_index int  NOT NULL,
+    id                              uuid PRIMARY KEY,
+    exam_id                         uuid NOT NULL,
+    parent_id                       uuid,
+    code                            text NOT NULL,
+    title                           text NOT NULL,
+    order_index                     int  NOT NULL,
+    node_type                       text NOT NULL,  -- section | topic | subtopic
+    description                     text,
+    target_grade                    smallint,       -- 1..11
+    introduced_in_grade             smallint,       -- 1..11
+    recommended_grades              smallint[],
+    content                         jsonb,
+    learning_outcomes               jsonb,
+    oge_significance                jsonb,
+    oge_relevance                   jsonb,
+    methodological_recommendations  jsonb,
     UNIQUE (exam_id, code)
 );
 
@@ -1701,6 +1712,9 @@ content.tasks.id
 | POST | `/api/admin/kim-numbers` | создать номер |
 | GET | `/api/admin/topics` | темы |
 | POST | `/api/admin/topics` | создать тему |
+| POST | `/api/admin/topics/{id}/subtopics/prompt` | собрать промпт генерации подтем |
+| POST | `/api/admin/topics/{id}/subtopics/generate` | отправить промпт в модель |
+| POST | `/api/admin/topics/{id}/subtopics/apply` | сохранить ответ модели как подтемы |
 | GET | `/api/admin/tasks` | задания |
 | POST | `/api/admin/tasks` | создать задание |
 | PATCH | `/api/admin/tasks/{id}` | изменить задание |
@@ -2370,7 +2384,7 @@ test_score или grade = scale[primary_score]
 | `AI_TIMEOUT_SECONDS` | `60` | да |
 | `AI_MAX_RETRIES` | `2` | да |
 | `AI_TEMPERATURE` | `0.2` | да |
-| `AI_MAX_TOKENS` | `2000` | да |
+| `AI_MAX_TOKENS` | `100000` | да |
 | `AI_DAILY_BUDGET` | `1000` | да |
 | `AI_CONFIDENCE_AUTO_APPROVE` | `0.85` | да |
 | `AI_CONFIDENCE_HUMAN` | `0.60` | да |

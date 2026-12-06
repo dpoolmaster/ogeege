@@ -176,6 +176,7 @@ func run() error {
 	contentService.SetUsageChecker(learningService, profileService)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	adminService.SetSessionInspector(learningService)
+	adminService.SetTextGenerator(aiService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 
@@ -256,6 +257,11 @@ func run() error {
 		RouteBodyLimits: map[string]int64{
 			"/api/admin/tasks/images":          storage.MaxUploadRequestBytes,
 			"/api/admin/tasks/:id/attachments": storage.MaxUploadRequestBytes,
+		},
+		RouteWriteLimits: map[string]time.Duration{
+			// Генерация подтем ждёт модель, а серверный WriteTimeout рассчитан
+			// на обычные запросы. Лимит покрывает все попытки клиента AI.
+			"/api/admin/topics/:id/subtopics/generate": aiWriteLimit(cfg.AI),
 		},
 		Pinger:           pool,
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
@@ -425,6 +431,24 @@ func (a maintenanceAudit) RecordAudit(ctx context.Context, actor maintenance.Act
 
 type storageObjectSource struct {
 	store *storage.MinIO
+}
+
+// aiWriteLimit возвращает срок записи ответа для маршрута генерации подтем.
+//
+// Клиент AI повторяет временные ошибки, поэтому общий срок складывается из
+// таймаута одной попытки, числа попыток и пауз между ними.
+func aiWriteLimit(cfg config.AIConfig) time.Duration {
+	attempts := cfg.MaxRetries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+
+	limit := cfg.Timeout*time.Duration(attempts) + time.Duration(attempts)*time.Second
+	if limit < cfg.Timeout+10*time.Second {
+		return cfg.Timeout + 10*time.Second
+	}
+
+	return limit
 }
 
 func (s storageObjectSource) ListObjects(ctx context.Context) ([]maintenance.ObjectInfo, error) {

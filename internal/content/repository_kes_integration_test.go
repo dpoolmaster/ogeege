@@ -37,7 +37,7 @@ func TestKesRepositoryIntegration(t *testing.T) {
 	}
 	topic := &Topic{
 		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "1.1", Title: "Тема",
-		OrderIndex: 1, CreatedAt: now, UpdatedAt: now,
+		OrderIndex: 1, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM content.kes_elements WHERE codifier_id IN (SELECT id FROM content.kes_codifiers WHERE exam_year_id = $1)`, year.ID)

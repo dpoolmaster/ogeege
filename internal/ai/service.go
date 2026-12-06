@@ -43,6 +43,55 @@ func (s *Service) Enabled() bool {
 	return s.cfg.Enabled && s.client != nil
 }
 
+// GenerateText отправляет готовый промпт в модель одним пользовательским
+// сообщением и возвращает текст ответа.
+//
+// Системное сообщение не добавляется, схема структурированного ответа не
+// используется. При отключённом AI или исчерпанном дневном бюджете возвращается
+// явная ошибка: администратор ожидает результат в интерфейсе.
+func (s *Service) GenerateText(ctx context.Context, prompt string, userID uuid.UUID) (*GenerateTextResult, error) {
+	if !s.Enabled() {
+		return nil, fmt.Errorf("%w: генерация недоступна", ErrDisabled)
+	}
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil, fmt.Errorf("%w: промпт пуст", ErrInvalid)
+	}
+	if s.overBudget(ctx) {
+		return nil, fmt.Errorf("%w: попробуйте позже", ErrBudgetExhausted)
+	}
+
+	messages := []Message{{Role: "user", Content: prompt}}
+	payload := marshalMessages(messages)
+	started := s.clock.Now()
+	chat, callErr := s.client.Chat(ctx, messages, false)
+	latency := int(s.clock.Now().Sub(started).Milliseconds())
+	status := RequestSuccess
+	errorText := ""
+	if callErr != nil {
+		status = RequestError
+		errorText = callErr.Error()
+	}
+	if callErr == nil && strings.TrimSpace(chat.Content) == "" {
+		// Провайдер иногда возвращает успешный ответ без текста: весь лимит
+		// токенов уходит на рассуждение. Пустая строка выглядела бы как
+		// рабочий результат, поэтому такой ответ считается ошибкой запроса.
+		status = RequestError
+		errorText = "модель вернула пустой ответ"
+	}
+	s.saveRequest(ctx, KindGenerateText, userID, nil, payload, chat.Content, status, errorText, chat, latency)
+	if callErr != nil {
+		return nil, fmt.Errorf("сгенерировать текст: %w", callErr)
+	}
+
+	content := strings.TrimSpace(chat.Content)
+	if content == "" {
+		return nil, fmt.Errorf("%w: модель вернула пустой ответ", ErrInvalid)
+	}
+
+	return &GenerateTextResult{Content: content, Model: chat.Model}, nil
+}
+
 // CheckExtended проверяет развёрнутый ответ и возвращает черновик или признак ручной проверки.
 func (s *Service) CheckExtended(ctx context.Context, in ExtendedCheckInput) (*ExtendedCheckResult, error) {
 	result := &ExtendedCheckResult{MaxPoints: in.MaxPoints, Model: s.cfg.Model}
@@ -355,13 +404,19 @@ func (s *Service) saveRequest(ctx context.Context, kind string, userID uuid.UUID
 	if userID != uuid.Nil {
 		user = &userID
 	}
+	var templateID *uuid.UUID
+	version := 0
+	if template != nil {
+		templateID = &template.ID
+		version = template.Version
+	}
 	cost := float64(chat.TokensIn+chat.TokensOut) / 1000 * s.cfg.CostPer1KTokens
 	request := &Request{
 		ID:              id,
 		Kind:            kind,
 		UserID:          user,
-		TemplateID:      &template.ID,
-		TemplateVersion: template.Version,
+		TemplateID:      templateID,
+		TemplateVersion: version,
 		Model:           s.cfg.Model,
 		Payload:         payload,
 		Response:        response,

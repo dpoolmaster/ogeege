@@ -48,6 +48,13 @@ type Repository interface {
 	GetTopicByCode(ctx context.Context, q db.Querier, examID uuid.UUID, code string) (*Topic, error)
 	ListTopics(ctx context.Context, q db.Querier, filter TopicFilter) ([]Topic, error)
 	DeleteTopic(ctx context.Context, q db.Querier, id uuid.UUID) error
+	ListSubtopics(ctx context.Context, q db.Querier, parentID uuid.UUID) ([]Topic, error)
+	DeleteSubtopics(ctx context.Context, q db.Querier, parentID uuid.UUID) error
+	CreateTopics(ctx context.Context, q db.Querier, topics []Topic) error
+	TopicSubtreeMaxDepth(ctx context.Context, q db.Querier, id uuid.UUID) (int, error)
+	RecomputeTopicSubtreeTypes(ctx context.Context, q db.Querier, id uuid.UUID, rootDepth int) error
+	IsTopicDescendant(ctx context.Context, q db.Querier, ancestorID, candidateID uuid.UUID) (bool, error)
+	CountTopicReferences(ctx context.Context, q db.Querier, ids []uuid.UUID) (int, int, error)
 	ListDeleteBlockers(ctx context.Context, q db.Querier, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error)
 	ReplaceKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID, topics []KimTopic) error
 	EnsureKimTopic(ctx context.Context, q db.Querier, kimNumberID, topicID uuid.UUID, weight float64) error
@@ -153,18 +160,19 @@ const examColumns = `
     title,
     subject,
     status,
+    COALESCE(subtopic_prompt_file, ''),
     created_at,
     updated_at
 `
 
 const createExamQuery = `
-INSERT INTO content.exams (id, code, title, subject, status, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)
+INSERT INTO content.exams (id, code, title, subject, status, subtopic_prompt_file, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $7)
 `
 
 const updateExamQuery = `
 UPDATE content.exams
-SET code = $2, title = $3, subject = $4, updated_at = $5
+SET code = $2, title = $3, subject = $4, subtopic_prompt_file = NULLIF($5, ''), updated_at = $6
 WHERE id = $1
 `
 
@@ -208,7 +216,7 @@ const deleteExamQuery = `DELETE FROM content.exams WHERE id = $1`
 // CreateExam сохраняет трек.
 func (r *PgRepository) CreateExam(ctx context.Context, q db.Querier, exam *Exam) error {
 	if _, err := q.Exec(ctx, createExamQuery,
-		exam.ID, exam.Code, exam.Title, exam.Subject, string(exam.Status), exam.CreatedAt,
+		exam.ID, exam.Code, exam.Title, exam.Subject, string(exam.Status), exam.SubtopicPromptFile, exam.CreatedAt,
 	); err != nil {
 		return wrapWriteError("создать трек", err)
 	}
@@ -219,7 +227,7 @@ func (r *PgRepository) CreateExam(ctx context.Context, q db.Querier, exam *Exam)
 // UpdateExam обновляет трек.
 func (r *PgRepository) UpdateExam(ctx context.Context, q db.Querier, exam *Exam) error {
 	if _, err := q.Exec(ctx, updateExamQuery,
-		exam.ID, exam.Code, exam.Title, exam.Subject, exam.UpdatedAt,
+		exam.ID, exam.Code, exam.Title, exam.Subject, exam.SubtopicPromptFile, exam.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить трек", err)
 	}
@@ -450,6 +458,7 @@ func scanExam(row rowScanner) (*Exam, error) {
 		&exam.Title,
 		&exam.Subject,
 		&exam.Status,
+		&exam.SubtopicPromptFile,
 		&exam.CreatedAt,
 		&exam.UpdatedAt,
 	)

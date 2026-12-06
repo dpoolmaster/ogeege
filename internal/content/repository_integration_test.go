@@ -72,7 +72,7 @@ func TestRepositoryUniquenessIntegration(t *testing.T) {
 
 	topic := &Topic{
 		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "numbers", Title: "Числа",
-		OrderIndex: 1, CreatedAt: now, UpdatedAt: now,
+		OrderIndex: 1, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := repo.CreateTopic(ctx, pool, topic); err != nil {
 		t.Fatalf("создать тему: %v", err)

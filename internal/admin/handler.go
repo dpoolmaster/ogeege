@@ -64,6 +64,9 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/topics/:id", h.getTopic)
 	group.PATCH("/topics/:id", h.updateTopic)
 	group.DELETE("/topics/:id", h.deleteTopic)
+	group.POST("/topics/:id/subtopics/prompt", h.prepareSubtopicPrompt)
+	group.POST("/topics/:id/subtopics/generate", h.generateSubtopics)
+	group.POST("/topics/:id/subtopics/apply", h.applySubtopics)
 
 	group.GET("/theory", h.listTheory)
 	group.GET("/theory/active", h.getActiveTheory)
@@ -195,7 +198,7 @@ func (h *Handler) createExam(c *gin.Context) {
 		return
 	}
 
-	exam, err := h.service.CreateExam(c.Request.Context(), actor, content.ExamInput(req))
+	exam, err := h.service.CreateExam(c.Request.Context(), actor, req.input())
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -217,7 +220,7 @@ func (h *Handler) updateExam(c *gin.Context) {
 		return
 	}
 
-	exam, err := h.service.UpdateExam(c.Request.Context(), actor, id, content.ExamInput(req))
+	exam, err := h.service.UpdateExam(c.Request.Context(), actor, id, req.input())
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -597,6 +600,70 @@ func (h *Handler) deleteTopic(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) prepareSubtopicPrompt(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	prompt, err := h.service.PrepareSubtopicPrompt(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, subtopicPromptResponse{PromptFile: prompt.PromptFile, Prompt: prompt.Text})
+}
+
+func (h *Handler) generateSubtopics(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.GenerateSubtopics(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, subtopicGenerationResponse{Model: result.Model, Answer: result.Content})
+}
+
+func (h *Handler) applySubtopics(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req subtopicApplyRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Answer) == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"answer": "ответ модели пуст"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	replacement, err := h.service.ApplySubtopics(c.Request.Context(), actor, id, req.Answer)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, subtopicApplyResponse{
+		Created:          replacement.Created,
+		ReleasedKimLinks: replacement.ReleasedKimLinks,
+		ReleasedKesLinks: replacement.ReleasedKesLinks,
+		ReleasedLinks:    replacement.ReleasedLinks(),
+	})
 }
 
 func (h *Handler) listTheory(c *gin.Context) {
@@ -1560,6 +1627,10 @@ func (h *Handler) topicInput(c *gin.Context, req topicRequest) (content.TopicInp
 
 	return content.TopicInput{
 		ExamID: examID, ParentID: parentID, Code: req.Code, Title: req.Title, OrderIndex: req.OrderIndex,
+		Description: req.Description, TargetGrade: req.TargetGrade, IntroducedInGrade: req.IntroducedInGrade,
+		RecommendedGrades: req.RecommendedGrades, Content: req.Content, LearningOutcomes: req.LearningOutcomes,
+		OgeSignificance: req.OgeSignificance, OgeRelevance: req.OgeRelevance,
+		MethodologicalRecommendations: req.MethodologicalRecommendations,
 	}, true
 }
 
@@ -1996,9 +2067,12 @@ func (h *Handler) bindKesTopic(c *gin.Context) {
 func (h *Handler) writeError(c *gin.Context, err error) {
 	var validationErr *content.ValidationError
 	var deleteConflict *content.DeleteConflictError
+	var codeConflict *content.CodeConflictError
 	switch {
 	case errors.As(err, &deleteConflict):
 		httpserver.AbortWithDetails(c, http.StatusConflict, "conflict", deleteConflict.Message, relatedDetails(deleteConflict.Related))
+	case errors.As(err, &codeConflict):
+		httpserver.AbortWithFields(c, http.StatusConflict, "conflict", codeConflict.Message, map[string]string{codeConflict.Field: codeConflict.Message})
 	case errors.As(err, &validationErr):
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", validationErr.Message, map[string]string{validationErr.Field: validationErr.Message})
 	case errors.Is(err, content.ErrConflict):
@@ -2011,6 +2085,12 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrInsufficient):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+	case errors.Is(err, content.ErrSubtopicGenerationUnavailable):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
+	case errors.Is(err, ai.ErrDisabled):
+		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_disabled", err.Error())
+	case errors.Is(err, ai.ErrBudgetExhausted):
+		httpserver.AbortWithError(c, http.StatusTooManyRequests, "ai_budget_exhausted", err.Error())
 	case errors.Is(err, content.ErrKesConfig), errors.Is(err, content.ErrKesSnapshotMissing):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrKesSource):

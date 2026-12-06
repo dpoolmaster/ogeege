@@ -44,7 +44,7 @@ func TestKesImportTwoYearsIntegration(t *testing.T) {
 	}
 	year1 := &ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2025, DurationMinutes: 235, Status: StatusDraft, CreatedAt: now, UpdatedAt: now}
 	year2 := &ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, DurationMinutes: 235, Status: StatusDraft, CreatedAt: now, UpdatedAt: now}
-	topic := &Topic{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "1", Title: "Числа", OrderIndex: 1, CreatedAt: now, UpdatedAt: now}
+	topic := &Topic{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "1", Title: "Числа", OrderIndex: 1, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now}
 	kim := &KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: year1.ID, Number: 1, Part: 1, AnswerType: AnswerTypeShort, MaxPrimaryScore: 1, CreatedAt: now, UpdatedAt: now}
 	task := &Task{
 		ID: uuid.Must(uuid.NewV7()), ExamYearID: year1.ID, KimNumberID: kim.ID,

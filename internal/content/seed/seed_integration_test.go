@@ -172,6 +172,7 @@ func TestSeedTrackSkipContentIntegration(t *testing.T) {
 	spec := trackSpec{
 		code: "seed_skip_" + uuid.Must(uuid.NewV7()).String(), title: "Seed skip",
 		durationMinutes: 120, part1Count: 1, lastNumber: 2, scoreMode: scoreModeGrade,
+		sourceBank: content.ImportBankOGE, projectGUID: "seed-test",
 	}
 	if err := seedTrack(ctx, service, logger, spec, 2031, Options{SkipContent: true}); err != nil {
 		t.Fatalf("seedTrack без контента: %v", err)
@@ -224,5 +225,59 @@ func TestSeedTrackSkipContentIntegration(t *testing.T) {
 	}
 	if len(variants) != 0 {
 		t.Fatalf("демонстрационный пробник создан при SkipContent = %d", len(variants))
+	}
+}
+
+func TestSeedTrackNodeTypesIntegration(t *testing.T) {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+
+	ctx := context.Background()
+	pool, err := db.Open(ctx, databaseURL, 0, 2)
+	if err != nil {
+		t.Fatalf("открыть пул: %v", err)
+	}
+	defer pool.Close()
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	service := content.NewService(content.NewPgRepository(), tx, txOnly{tx: tx}, clock.New(), rand.New(rand.NewSource(1)), logger)
+
+	code := "seed_nodes_" + uuid.Must(uuid.NewV7()).String()
+	spec := trackSpec{
+		code: code, title: "Seed nodes", durationMinutes: 120, part1Count: 1, lastNumber: 2,
+		scoreMode: scoreModeGrade, sourceBank: content.ImportBankOGE, projectGUID: "seed-test",
+	}
+	if err := seedTrack(ctx, service, logger, spec, 2032, Options{}); err != nil {
+		t.Fatalf("seedTrack: %v", err)
+	}
+
+	exam, err := service.GetExamByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("получить трек: %v", err)
+	}
+	algebra, err := service.GetTopicByCode(ctx, exam.ID, "algebra")
+	if err != nil {
+		t.Fatalf("получить раздел: %v", err)
+	}
+	numbers, err := service.GetTopicByCode(ctx, exam.ID, "numbers")
+	if err != nil {
+		t.Fatalf("получить тему: %v", err)
+	}
+	if algebra.NodeType != content.NodeSection {
+		t.Fatalf("тип algebra = %q, ожидался section", algebra.NodeType)
+	}
+	if numbers.NodeType != content.NodeTopic {
+		t.Fatalf("тип numbers = %q, ожидался topic", numbers.NodeType)
+	}
+	if numbers.ParentID == nil || *numbers.ParentID != algebra.ID {
+		t.Fatalf("родитель numbers = %v", numbers.ParentID)
 	}
 }

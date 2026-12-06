@@ -55,6 +55,8 @@ type ContentAdmin interface {
 	CreateTopic(ctx context.Context, in content.TopicInput) (*content.Topic, error)
 	UpdateTopic(ctx context.Context, id uuid.UUID, in content.TopicInput) (*content.Topic, error)
 	DeleteTopic(ctx context.Context, id uuid.UUID) error
+	BuildSubtopicPrompt(ctx context.Context, topicID uuid.UUID) (*content.SubtopicPrompt, error)
+	ReplaceSubtopicsFromText(ctx context.Context, topicID uuid.UUID, raw string) (*content.SubtopicReplacement, error)
 
 	ListTheoryVersions(ctx context.Context, topicID uuid.UUID) ([]content.Theory, error)
 	GetTheory(ctx context.Context, id uuid.UUID) (*content.Theory, error)
@@ -162,6 +164,11 @@ type LearningAdmin interface {
 	ApplyDecision(ctx context.Context, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error
 }
 
+// TextGenerator описывает генерацию свободного текста по готовому промпту.
+type TextGenerator interface {
+	GenerateText(ctx context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
+}
+
 // SessionInspector описывает read-only просмотр учебных сессий для поддержки.
 type SessionInspector interface {
 	InspectSession(ctx context.Context, sessionID uuid.UUID) (*learning.SessionInspection, error)
@@ -175,6 +182,7 @@ type Service struct {
 	users    UserAdmin
 	accounts AccountDeleter
 	prompts  PromptAdmin
+	text     TextGenerator
 	reviews  ReviewAdmin
 	learning LearningAdmin
 	sessions SessionInspector
@@ -208,6 +216,11 @@ func (s *Service) ConfigureIntegrations(prompts PromptAdmin, reviews ReviewAdmin
 // SetSessionInspector подключает read-only просмотр учебных сессий.
 func (s *Service) SetSessionInspector(inspector SessionInspector) {
 	s.sessions = inspector
+}
+
+// SetTextGenerator подключает генерацию текста по готовому промпту.
+func (s *Service) SetTextGenerator(generator TextGenerator) {
+	s.text = generator
 }
 
 // SetAccountDeleter подключает сценарий полного обезличивания учётной записи.
@@ -648,6 +661,68 @@ func (s *Service) DeleteTopic(ctx context.Context, actor Actor, id uuid.UUID) er
 	s.recordAudit(ctx, actor, "delete", "topic", &id, before, nil)
 
 	return nil
+}
+
+// PrepareSubtopicPrompt собирает промпт генерации подтем и пишет аудит.
+func (s *Service) PrepareSubtopicPrompt(ctx context.Context, actor Actor, topicID uuid.UUID) (*content.SubtopicPrompt, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	prompt, err := s.content.BuildSubtopicPrompt(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "prepare_subtopics_prompt", "topic", &topicID, nil, promptAudit{PromptFile: prompt.PromptFile})
+
+	return prompt, nil
+}
+
+// GenerateSubtopics отправляет готовый промпт в модель и пишет аудит.
+func (s *Service) GenerateSubtopics(ctx context.Context, actor Actor, topicID uuid.UUID) (*ai.GenerateTextResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.text == nil {
+		return nil, errors.New("генерация текста не настроена")
+	}
+
+	prompt, err := s.content.BuildSubtopicPrompt(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.text.GenerateText(ctx, prompt.Text, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "generate_subtopics", "topic", &topicID, nil, promptAudit{PromptFile: prompt.PromptFile, Model: result.Model})
+
+	return result, nil
+}
+
+// ApplySubtopics разбирает ответ модели и заменяет подтемы темы одной транзакцией.
+func (s *Service) ApplySubtopics(ctx context.Context, actor Actor, topicID uuid.UUID, raw string) (*content.SubtopicReplacement, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	before, err := s.content.GetTopic(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	replacement, err := s.content.ReplaceSubtopicsFromText(ctx, topicID, raw)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "replace_subtopics", "topic", &topicID, before, replacement)
+
+	return replacement, nil
+}
+
+// promptAudit — краткая запись аудита подготовки и отправки промпта.
+type promptAudit struct {
+	PromptFile string `json:"prompt_file"`
+	Model      string `json:"model,omitempty"`
 }
 
 // CreateTheoryVersion создаёт версию теории и пишет аудит.

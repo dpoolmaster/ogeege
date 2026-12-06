@@ -15,9 +15,19 @@ import (
 )
 
 type examRequest struct {
-	Code    string `json:"code" form:"code"`
-	Title   string `json:"title" form:"title"`
-	Subject string `json:"subject" form:"subject"`
+	Code               string `json:"code" form:"code"`
+	Title              string `json:"title" form:"title"`
+	Subject            string `json:"subject" form:"subject"`
+	SubtopicPromptFile string `json:"subtopic_prompt_file" form:"subtopic_prompt_file"`
+}
+
+func (r examRequest) input() content.ExamInput {
+	return content.ExamInput{
+		Code:               r.Code,
+		Title:              r.Title,
+		Subject:            r.Subject,
+		SubtopicPromptFile: r.SubtopicPromptFile,
+	}
 }
 
 type examYearRequest struct {
@@ -45,16 +55,46 @@ type kimTopicsRequest struct {
 }
 
 type topicRequest struct {
-	ExamID     string  `json:"exam_id" form:"exam_id"`
-	ParentID   *string `json:"parent_id" form:"parent_id"`
-	Code       string  `json:"code" form:"code"`
-	Title      string  `json:"title" form:"title"`
-	OrderIndex int     `json:"order_index" form:"order_index"`
+	ExamID                        string          `json:"exam_id" form:"exam_id"`
+	ParentID                      *string         `json:"parent_id" form:"parent_id"`
+	Code                          string          `json:"code" form:"code"`
+	Title                         string          `json:"title" form:"title"`
+	OrderIndex                    int             `json:"order_index" form:"order_index"`
+	Description                   string          `json:"description" form:"description"`
+	TargetGrade                   *int            `json:"target_grade"`
+	IntroducedInGrade             *int            `json:"introduced_in_grade"`
+	RecommendedGrades             []int           `json:"recommended_grades"`
+	Content                       json.RawMessage `json:"content"`
+	LearningOutcomes              json.RawMessage `json:"learning_outcomes"`
+	OgeSignificance               json.RawMessage `json:"oge_significance"`
+	OgeRelevance                  json.RawMessage `json:"oge_relevance"`
+	MethodologicalRecommendations json.RawMessage `json:"methodological_recommendations"`
 }
 
 type theoryRequest struct {
 	TopicID   string `json:"topic_id" form:"topic_id"`
 	ContentMD string `json:"content_md" form:"content_md"`
+}
+
+type subtopicApplyRequest struct {
+	Answer string `json:"answer"`
+}
+
+type subtopicPromptResponse struct {
+	PromptFile string `json:"prompt_file"`
+	Prompt     string `json:"prompt"`
+}
+
+type subtopicGenerationResponse struct {
+	Model  string `json:"model"`
+	Answer string `json:"answer"`
+}
+
+type subtopicApplyResponse struct {
+	Created          int `json:"created"`
+	ReleasedKimLinks int `json:"released_kim_links"`
+	ReleasedKesLinks int `json:"released_kes_links"`
+	ReleasedLinks    int `json:"released_links"`
 }
 
 type taskRequest struct {
@@ -156,13 +196,14 @@ type userPatchRequest struct {
 }
 
 type examResponse struct {
-	ID        uuid.UUID `json:"id"`
-	Code      string    `json:"code"`
-	Title     string    `json:"title"`
-	Subject   string    `json:"subject"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID                 uuid.UUID `json:"id"`
+	Code               string    `json:"code"`
+	Title              string    `json:"title"`
+	Subject            string    `json:"subject"`
+	Status             string    `json:"status"`
+	SubtopicPromptFile string    `json:"subtopic_prompt_file"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 type examYearResponse struct {
@@ -194,14 +235,24 @@ type kimTopicResponse struct {
 }
 
 type topicResponse struct {
-	ID         uuid.UUID  `json:"id"`
-	ExamID     uuid.UUID  `json:"exam_id"`
-	ParentID   *uuid.UUID `json:"parent_id"`
-	Code       string     `json:"code"`
-	Title      string     `json:"title"`
-	OrderIndex int        `json:"order_index"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID                            uuid.UUID       `json:"id"`
+	ExamID                        uuid.UUID       `json:"exam_id"`
+	ParentID                      *uuid.UUID      `json:"parent_id"`
+	Code                          string          `json:"code"`
+	Title                         string          `json:"title"`
+	OrderIndex                    int             `json:"order_index"`
+	NodeType                      string          `json:"node_type"`
+	Description                   string          `json:"description"`
+	TargetGrade                   *int            `json:"target_grade"`
+	IntroducedInGrade             *int            `json:"introduced_in_grade"`
+	RecommendedGrades             []int           `json:"recommended_grades"`
+	Content                       json.RawMessage `json:"content"`
+	LearningOutcomes              json.RawMessage `json:"learning_outcomes"`
+	OgeSignificance               json.RawMessage `json:"oge_significance"`
+	OgeRelevance                  json.RawMessage `json:"oge_relevance"`
+	MethodologicalRecommendations json.RawMessage `json:"methodological_recommendations"`
+	CreatedAt                     time.Time       `json:"created_at"`
+	UpdatedAt                     time.Time       `json:"updated_at"`
 }
 
 type theoryResponse struct {
@@ -361,7 +412,8 @@ type auditResponse struct {
 func toExamResponse(exam *content.Exam) examResponse {
 	return examResponse{
 		ID: exam.ID, Code: exam.Code, Title: exam.Title, Subject: exam.Subject,
-		Status: string(exam.Status), CreatedAt: exam.CreatedAt, UpdatedAt: exam.UpdatedAt,
+		Status: string(exam.Status), SubtopicPromptFile: exam.SubtopicPromptFile,
+		CreatedAt: exam.CreatedAt, UpdatedAt: exam.UpdatedAt,
 	}
 }
 
@@ -433,7 +485,13 @@ func toKimTopicResponses(topics []content.KimTopic) []kimTopicResponse {
 func toTopicResponse(topic *content.Topic) topicResponse {
 	return topicResponse{
 		ID: topic.ID, ExamID: topic.ExamID, ParentID: topic.ParentID, Code: topic.Code,
-		Title: topic.Title, OrderIndex: topic.OrderIndex, CreatedAt: topic.CreatedAt, UpdatedAt: topic.UpdatedAt,
+		Title: topic.Title, OrderIndex: topic.OrderIndex, NodeType: string(topic.NodeType),
+		Description: topic.Description, TargetGrade: topic.TargetGrade,
+		IntroducedInGrade: topic.IntroducedInGrade, RecommendedGrades: topic.RecommendedGrades,
+		Content: topic.Content, LearningOutcomes: topic.LearningOutcomes,
+		OgeSignificance: topic.OgeSignificance, OgeRelevance: topic.OgeRelevance,
+		MethodologicalRecommendations: topic.MethodologicalRecommendations,
+		CreatedAt:                     topic.CreatedAt, UpdatedAt: topic.UpdatedAt,
 	}
 }
 

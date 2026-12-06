@@ -53,7 +53,7 @@ func TestKesTopicGenerationIntegration(t *testing.T) {
 	}
 	manualTopic := &Topic{
 		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "manual", Title: "Ручная тема",
-		OrderIndex: 10, CreatedAt: now, UpdatedAt: now,
+		OrderIndex: 10, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := repo.CreateTopic(ctx, pool, manualTopic); err != nil {
 		t.Fatalf("создать ручную тему: %v", err)
@@ -112,6 +112,9 @@ func TestKesTopicGenerationIntegration(t *testing.T) {
 	topic12 := mustTopicByCode(t, ctx, repo, pool, exam.ID, "1.2")
 	if topic1.ParentID != nil || topic1.Title != "Числа" {
 		t.Fatalf("тема 1 = %+v", topic1)
+	}
+	if topic1.NodeType != NodeSection || topic11.NodeType != NodeTopic || topic12.NodeType != NodeTopic {
+		t.Fatalf("типы узлов = %q/%q/%q", topic1.NodeType, topic11.NodeType, topic12.NodeType)
 	}
 	if topic11.ParentID == nil || *topic11.ParentID != topic1.ID || topic11.Title != "Натуральные" {
 		t.Fatalf("тема 1.1 = %+v", topic11)

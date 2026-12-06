@@ -114,15 +114,36 @@ func (k VariantKind) Valid() bool {
 	}
 }
 
+// NodeType — тип узла рубрикатора тем.
+type NodeType string
+
+// Допустимые типы узлов рубрикатора.
+const (
+	NodeSection  NodeType = "section"
+	NodeTopic    NodeType = "topic"
+	NodeSubtopic NodeType = "subtopic"
+)
+
+// Valid сообщает, известен ли тип узла.
+func (n NodeType) Valid() bool {
+	switch n {
+	case NodeSection, NodeTopic, NodeSubtopic:
+		return true
+	default:
+		return false
+	}
+}
+
 // Exam — учебный трек.
 type Exam struct {
-	ID        uuid.UUID
-	Code      string
-	Title     string
-	Subject   string
-	Status    Status
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID                 uuid.UUID
+	Code               string
+	Title              string
+	Subject            string
+	Status             Status
+	SubtopicPromptFile string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // ExamYear — учебный год трека.
@@ -157,14 +178,24 @@ type KimNumber struct {
 
 // Topic — тема трека.
 type Topic struct {
-	ID         uuid.UUID
-	ExamID     uuid.UUID
-	ParentID   *uuid.UUID
-	Code       string
-	Title      string
-	OrderIndex int
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID                            uuid.UUID
+	ExamID                        uuid.UUID
+	ParentID                      *uuid.UUID
+	Code                          string
+	Title                         string
+	OrderIndex                    int
+	NodeType                      NodeType
+	Description                   string
+	TargetGrade                   *int
+	IntroducedInGrade             *int
+	RecommendedGrades             []int
+	Content                       json.RawMessage
+	LearningOutcomes              json.RawMessage
+	OgeSignificance               json.RawMessage
+	OgeRelevance                  json.RawMessage
+	MethodologicalRecommendations json.RawMessage
+	CreatedAt                     time.Time
+	UpdatedAt                     time.Time
 }
 
 // KimTopic — связь номера КИМ с темой.
@@ -317,9 +348,10 @@ type ScoreScale struct {
 
 // ExamInput содержит данные трека.
 type ExamInput struct {
-	Code    string
-	Title   string
-	Subject string
+	Code               string
+	Title              string
+	Subject            string
+	SubtopicPromptFile string
 }
 
 // ExamYearInput содержит данные учебного года.
@@ -341,11 +373,48 @@ type KimNumberInput struct {
 
 // TopicInput содержит данные темы.
 type TopicInput struct {
-	ExamID     uuid.UUID
-	ParentID   *uuid.UUID
-	Code       string
-	Title      string
-	OrderIndex int
+	ExamID                        uuid.UUID
+	ParentID                      *uuid.UUID
+	Code                          string
+	Title                         string
+	OrderIndex                    int
+	Description                   string
+	TargetGrade                   *int
+	IntroducedInGrade             *int
+	RecommendedGrades             []int
+	Content                       json.RawMessage
+	LearningOutcomes              json.RawMessage
+	OgeSignificance               json.RawMessage
+	OgeRelevance                  json.RawMessage
+	MethodologicalRecommendations json.RawMessage
+}
+
+// SubtopicInput содержит данные подтемы для массовой замены.
+type SubtopicInput struct {
+	Code                          string
+	Title                         string
+	OrderIndex                    int
+	Description                   string
+	TargetGrade                   *int
+	IntroducedInGrade             *int
+	RecommendedGrades             []int
+	Content                       json.RawMessage
+	LearningOutcomes              json.RawMessage
+	OgeSignificance               json.RawMessage
+	OgeRelevance                  json.RawMessage
+	MethodologicalRecommendations json.RawMessage
+}
+
+// SubtopicReplacement описывает результат массовой замены подтем.
+type SubtopicReplacement struct {
+	Created          int
+	ReleasedKimLinks int
+	ReleasedKesLinks int
+}
+
+// ReleasedLinks возвращает общее число освобождённых привязок.
+func (r SubtopicReplacement) ReleasedLinks() int {
+	return r.ReleasedKimLinks + r.ReleasedKesLinks
 }
 
 // KimTopicInput содержит связь темы с номером КИМ.
@@ -653,6 +722,25 @@ func (e *DeleteConflictError) Error() string {
 
 // Is сохраняет совместимость с errors.Is(err, ErrConflict).
 func (e *DeleteConflictError) Is(target error) bool {
+	return target == ErrConflict
+}
+
+// CodeConflictError сообщает, что код занят другой темой трека.
+//
+// Это конфликт данных, но поле указывает на конкретный элемент набора, чтобы
+// интерфейс подсветил его, а не всю форму.
+type CodeConflictError struct {
+	Field   string
+	Message string
+}
+
+// Error возвращает текст ошибки.
+func (e *CodeConflictError) Error() string {
+	return e.Message
+}
+
+// Is сохраняет совместимость с errors.Is(err, ErrConflict).
+func (e *CodeConflictError) Is(target error) bool {
 	return target == ErrConflict
 }
 

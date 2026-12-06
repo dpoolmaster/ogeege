@@ -219,7 +219,7 @@ type rawConfig struct {
 	AITimeoutSeconds        string `env:"AI_TIMEOUT_SECONDS" env-default:"30"`
 	AIMaxRetries            string `env:"AI_MAX_RETRIES" env-default:"2"`
 	AITemperature           string `env:"AI_TEMPERATURE" env-default:"0"`
-	AIMaxTokens             string `env:"AI_MAX_TOKENS" env-default:"1000"`
+	AIMaxTokens             string `env:"AI_MAX_TOKENS" env-default:"100000"`
 	AIDailyBudget           string `env:"AI_DAILY_BUDGET" env-default:"0"`
 	AIConfidenceAutoApprove string `env:"AI_CONFIDENCE_AUTO_APPROVE" env-default:"0.85"`
 	AIConfidenceHuman       string `env:"AI_CONFIDENCE_HUMAN" env-default:"0.6"`

@@ -312,6 +312,13 @@ func (s *Service) ApplyKesTopicGeneration(ctx context.Context, examYearID uuid.U
 			if parentID, ok := topicIDs[creation.ParentCode]; ok && creation.ParentCode != "" {
 				topic.ParentID = &parentID
 			}
+			// Генерация КЭС создаёт только верхние уровни рубрикатора:
+			// корень — раздел, узел с родителем — крупная тема.
+			if topic.ParentID == nil {
+				topic.NodeType = NodeSection
+			} else {
+				topic.NodeType = NodeTopic
+			}
 			if err := s.repo.CreateTopic(ctx, q, topic); err != nil {
 				return err
 			}

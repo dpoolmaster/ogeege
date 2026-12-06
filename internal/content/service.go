@@ -90,6 +90,10 @@ func (s *Service) CreateExam(ctx context.Context, in ExamInput) (*Exam, error) {
 	if !ValidSubject(subject) {
 		return nil, invalid("subject", "неизвестный предмет")
 	}
+	promptFile, err := validateSubtopicPromptFile("subtopic_prompt_file", in.SubtopicPromptFile)
+	if err != nil {
+		return nil, err
+	}
 
 	id, err := ids.New()
 	if err != nil {
@@ -97,13 +101,14 @@ func (s *Service) CreateExam(ctx context.Context, in ExamInput) (*Exam, error) {
 	}
 	now := s.clock.Now()
 	exam := &Exam{
-		ID:        id,
-		Code:      code,
-		Title:     title,
-		Subject:   subject,
-		Status:    StatusDraft,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:                 id,
+		Code:               code,
+		Title:              title,
+		Subject:            subject,
+		Status:             StatusDraft,
+		SubtopicPromptFile: promptFile,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 
 	if err := s.repo.CreateExam(ctx, s.db, exam); err != nil {
@@ -130,6 +135,10 @@ func (s *Service) UpdateExam(ctx context.Context, id uuid.UUID, in ExamInput) (*
 	if !ValidSubject(subject) {
 		return nil, invalid("subject", "неизвестный предмет")
 	}
+	promptFile, err := validateSubtopicPromptFile("subtopic_prompt_file", in.SubtopicPromptFile)
+	if err != nil {
+		return nil, err
+	}
 
 	exam, err := s.repo.GetExam(ctx, s.db, id)
 	if err != nil {
@@ -138,6 +147,7 @@ func (s *Service) UpdateExam(ctx context.Context, id uuid.UUID, in ExamInput) (*
 	exam.Code = code
 	exam.Title = title
 	exam.Subject = subject
+	exam.SubtopicPromptFile = promptFile
 	exam.UpdatedAt = s.clock.Now()
 
 	if err := s.repo.UpdateExam(ctx, s.db, exam); err != nil {
@@ -452,7 +462,16 @@ func (s *Service) CreateTopic(ctx context.Context, in TopicInput) (*Topic, error
 	if in.OrderIndex < 0 {
 		return nil, invalid("order_index", "порядок не может быть отрицательным")
 	}
-	if err := s.validateParent(ctx, exam.ID, in.ParentID); err != nil {
+	parent, err := s.parentTopic(ctx, exam.ID, in.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	nodeType, err := childNodeType(parent)
+	if err != nil {
+		return nil, err
+	}
+	metadata := metadataFromTopicInput(in)
+	if err := metadata.validate(""); err != nil {
 		return nil, err
 	}
 
@@ -462,14 +481,24 @@ func (s *Service) CreateTopic(ctx context.Context, in TopicInput) (*Topic, error
 	}
 	now := s.clock.Now()
 	topic := &Topic{
-		ID:         id,
-		ExamID:     in.ExamID,
-		ParentID:   in.ParentID,
-		Code:       code,
-		Title:      title,
-		OrderIndex: in.OrderIndex,
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:                            id,
+		ExamID:                        in.ExamID,
+		ParentID:                      in.ParentID,
+		Code:                          code,
+		Title:                         title,
+		OrderIndex:                    in.OrderIndex,
+		NodeType:                      nodeType,
+		Description:                   metadata.Description,
+		TargetGrade:                   metadata.TargetGrade,
+		IntroducedInGrade:             metadata.IntroducedInGrade,
+		RecommendedGrades:             metadata.RecommendedGrades,
+		Content:                       metadata.Content,
+		LearningOutcomes:              metadata.LearningOutcomes,
+		OgeSignificance:               metadata.OgeSignificance,
+		OgeRelevance:                  metadata.OgeRelevance,
+		MethodologicalRecommendations: metadata.MethodologicalRecommendations,
+		CreatedAt:                     now,
+		UpdatedAt:                     now,
 	}
 
 	if err := s.repo.CreateTopic(ctx, s.db, topic); err != nil {
@@ -499,7 +528,33 @@ func (s *Service) UpdateTopic(ctx context.Context, id uuid.UUID, in TopicInput) 
 	if in.ParentID != nil && *in.ParentID == id {
 		return nil, invalid("parent_id", "тема не может быть родителем самой себя")
 	}
-	if err := s.validateParent(ctx, topic.ExamID, in.ParentID); err != nil {
+	parent, err := s.parentTopic(ctx, topic.ExamID, in.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	nodeType, err := childNodeType(parent)
+	if err != nil {
+		return nil, err
+	}
+	if in.ParentID != nil {
+		inside, err := s.repo.IsTopicDescendant(ctx, s.db, id, *in.ParentID)
+		if err != nil {
+			return nil, err
+		}
+		if inside {
+			return nil, invalid("parent_id", "нельзя переместить тему внутрь её собственного поддерева")
+		}
+	}
+	depth := nodeDepth(nodeType)
+	subtreeDepth, err := s.repo.TopicSubtreeMaxDepth(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if depth+subtreeDepth > 2 {
+		return nil, invalid("parent_id", "иерархия тем ограничена тремя уровнями")
+	}
+	metadata := metadataFromTopicInput(in)
+	if err := metadata.validate(""); err != nil {
 		return nil, err
 	}
 
@@ -507,9 +562,25 @@ func (s *Service) UpdateTopic(ctx context.Context, id uuid.UUID, in TopicInput) 
 	topic.Code = code
 	topic.Title = title
 	topic.OrderIndex = in.OrderIndex
+	topic.NodeType = nodeType
+	topic.Description = metadata.Description
+	topic.TargetGrade = metadata.TargetGrade
+	topic.IntroducedInGrade = metadata.IntroducedInGrade
+	topic.RecommendedGrades = metadata.RecommendedGrades
+	topic.Content = metadata.Content
+	topic.LearningOutcomes = metadata.LearningOutcomes
+	topic.OgeSignificance = metadata.OgeSignificance
+	topic.OgeRelevance = metadata.OgeRelevance
+	topic.MethodologicalRecommendations = metadata.MethodologicalRecommendations
 	topic.UpdatedAt = s.clock.Now()
 
-	if err := s.repo.UpdateTopic(ctx, s.db, topic); err != nil {
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.UpdateTopic(ctx, q, topic); err != nil {
+			return err
+		}
+
+		return s.repo.RecomputeTopicSubtreeTypes(ctx, q, id, depth)
+	}); err != nil {
 		return nil, err
 	}
 
@@ -634,20 +705,21 @@ func (s *Service) ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) 
 	return s.repo.ListKimTopicCodes(ctx, s.db, examYearID)
 }
 
-func (s *Service) validateParent(ctx context.Context, examID uuid.UUID, parentID *uuid.UUID) error {
+// parentTopic возвращает родительскую тему, проверив её принадлежность треку.
+func (s *Service) parentTopic(ctx context.Context, examID uuid.UUID, parentID *uuid.UUID) (*Topic, error) {
 	if parentID == nil {
-		return nil
+		return nil, nil
 	}
 
 	parent, err := s.repo.GetTopic(ctx, s.db, *parentID)
 	if err != nil {
-		return invalid("parent_id", "родительская тема не найдена")
+		return nil, invalid("parent_id", "родительская тема не найдена")
 	}
 	if parent.ExamID != examID {
-		return invalid("parent_id", "родительская тема принадлежит другому треку")
+		return nil, invalid("parent_id", "родительская тема принадлежит другому треку")
 	}
 
-	return nil
+	return parent, nil
 }
 
 func required(field, value string) (string, error) {

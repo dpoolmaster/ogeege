@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -155,18 +156,50 @@ const topicColumns = `
     code,
     title,
     order_index,
+    node_type,
+    COALESCE(description, ''),
+    target_grade,
+    introduced_in_grade,
+    recommended_grades,
+    content,
+    learning_outcomes,
+    oge_significance,
+    oge_relevance,
+    methodological_recommendations,
     created_at,
     updated_at
 `
 
 const createTopicQuery = `
-INSERT INTO content.topics (id, exam_id, parent_id, code, title, order_index, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+INSERT INTO content.topics (
+    id, exam_id, parent_id, code, title, order_index, node_type,
+    description, target_grade, introduced_in_grade, recommended_grades,
+    content, learning_outcomes, oge_significance, oge_relevance,
+    methodological_recommendations, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7,
+    NULLIF($8, ''), $9, $10, $11,
+    $12, $13, $14, $15,
+    $16, $17, $17
+)
 `
 
 const updateTopicQuery = `
 UPDATE content.topics
-SET parent_id = $2, code = $3, title = $4, order_index = $5, updated_at = $6
+SET parent_id = $2,
+    code = $3,
+    title = $4,
+    order_index = $5,
+    description = NULLIF($6, ''),
+    target_grade = $7,
+    introduced_in_grade = $8,
+    recommended_grades = $9,
+    content = $10,
+    learning_outcomes = $11,
+    oge_significance = $12,
+    oge_relevance = $13,
+    methodological_recommendations = $14,
+    updated_at = $15
 WHERE id = $1
 `
 
@@ -241,7 +274,11 @@ ORDER BY kt.kim_number_id, t.code
 // CreateTopic сохраняет тему.
 func (r *PgRepository) CreateTopic(ctx context.Context, q db.Querier, topic *Topic) error {
 	if _, err := q.Exec(ctx, createTopicQuery,
-		topic.ID, topic.ExamID, topic.ParentID, topic.Code, topic.Title, topic.OrderIndex, topic.CreatedAt,
+		topic.ID, topic.ExamID, topic.ParentID, topic.Code, topic.Title, topic.OrderIndex, string(topic.NodeType),
+		topic.Description, topic.TargetGrade, topic.IntroducedInGrade, nullableIntArray(topic.RecommendedGrades),
+		nullableJSON(topic.Content), nullableJSON(topic.LearningOutcomes), nullableJSON(topic.OgeSignificance),
+		nullableJSON(topic.OgeRelevance), nullableJSON(topic.MethodologicalRecommendations),
+		topic.CreatedAt,
 	); err != nil {
 		return wrapWriteError("создать тему", err)
 	}
@@ -252,7 +289,11 @@ func (r *PgRepository) CreateTopic(ctx context.Context, q db.Querier, topic *Top
 // UpdateTopic обновляет тему.
 func (r *PgRepository) UpdateTopic(ctx context.Context, q db.Querier, topic *Topic) error {
 	if _, err := q.Exec(ctx, updateTopicQuery,
-		topic.ID, topic.ParentID, topic.Code, topic.Title, topic.OrderIndex, topic.UpdatedAt,
+		topic.ID, topic.ParentID, topic.Code, topic.Title, topic.OrderIndex,
+		topic.Description, topic.TargetGrade, topic.IntroducedInGrade, nullableIntArray(topic.RecommendedGrades),
+		nullableJSON(topic.Content), nullableJSON(topic.LearningOutcomes), nullableJSON(topic.OgeSignificance),
+		nullableJSON(topic.OgeRelevance), nullableJSON(topic.MethodologicalRecommendations),
+		topic.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить тему", err)
 	}
@@ -443,6 +484,16 @@ func scanTopic(row rowScanner) (*Topic, error) {
 		&topic.Code,
 		&topic.Title,
 		&topic.OrderIndex,
+		&topic.NodeType,
+		&topic.Description,
+		&topic.TargetGrade,
+		&topic.IntroducedInGrade,
+		&topic.RecommendedGrades,
+		&topic.Content,
+		&topic.LearningOutcomes,
+		&topic.OgeSignificance,
+		&topic.OgeRelevance,
+		&topic.MethodologicalRecommendations,
 		&topic.CreatedAt,
 		&topic.UpdatedAt,
 	)
@@ -454,4 +505,24 @@ func scanTopic(row rowScanner) (*Topic, error) {
 	}
 
 	return &topic, nil
+}
+
+func nullableIntArray(values []int) any {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make([]int16, len(values))
+	for i, value := range values {
+		result[i] = int16(value)
+	}
+
+	return result
+}
+
+func nullableJSON(value json.RawMessage) any {
+	if len(value) == 0 {
+		return nil
+	}
+
+	return value
 }
