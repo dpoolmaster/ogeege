@@ -81,6 +81,10 @@ func (s *Service) GenerateText(ctx context.Context, prompt string, userID uuid.U
 	}
 	s.saveRequest(ctx, KindGenerateText, userID, nil, payload, chat.Content, status, errorText, chat, latency)
 	if callErr != nil {
+		var clientErr *ClientError
+		if errors.As(callErr, &clientErr) && clientErr.Timeout {
+			return nil, fmt.Errorf("%w: провайдер не ответил за %s: %w", ErrTimeout, s.cfg.Timeout, callErr)
+		}
 		return nil, fmt.Errorf("сгенерировать текст: %w", callErr)
 	}
 

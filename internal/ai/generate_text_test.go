@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -158,6 +159,33 @@ func TestGenerateTextEmptyAnswer(t *testing.T) {
 	}
 	if len(repo.requests) != 1 || repo.requests[0].Status != RequestError {
 		t.Fatalf("пустой ответ должен попадать в журнал как ошибка: %+v", repo.requests)
+	}
+}
+
+func TestGenerateTextTimeout(t *testing.T) {
+	repo := newFakeRepo()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Ответ дольше отведённого времени: клиент обязан вернуть ошибку, не
+		// дожидаясь провайдера.
+		time.Sleep(300 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer server.Close()
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model"})
+	service.client.timeout = 40 * time.Millisecond
+
+	started := time.Now()
+	_, err := service.GenerateText(context.Background(), "промпт", mustUUID())
+	elapsed := time.Since(started)
+
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("ошибка = %v, ожидалась ErrTimeout", err)
+	}
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("ожидание = %s, таймаут не соблюдается", elapsed)
+	}
+	if len(repo.requests) != 1 || repo.requests[0].Status != RequestError {
+		t.Fatalf("запрос с таймаутом не записан: %+v", repo.requests)
 	}
 }
 

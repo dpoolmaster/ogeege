@@ -1713,7 +1713,7 @@ content.tasks.id
 | GET | `/api/admin/topics` | темы |
 | POST | `/api/admin/topics` | создать тему |
 | POST | `/api/admin/topics/{id}/subtopics/prompt` | собрать промпт генерации подтем |
-| POST | `/api/admin/topics/{id}/subtopics/generate` | отправить промпт в модель |
+| POST | `/api/admin/topics/{id}/subtopics/generate` | отправить промпт в модель; при истечении `AI_TIMEOUT_SECONDS` отвечает 504 `ai_timeout` |
 | POST | `/api/admin/topics/{id}/subtopics/apply` | сохранить ответ модели как подтемы |
 | GET | `/api/admin/tasks` | задания |
 | POST | `/api/admin/tasks` | создать задание |
@@ -1797,7 +1797,7 @@ ai.Service
 | `AI_BASE_URL` | базовый URL провайдера | да |
 | `AI_API_KEY` | ключ доступа | да |
 | `AI_MODEL` | имя модели | да |
-| `AI_TIMEOUT_SECONDS` | таймаут запроса | да |
+| `AI_TIMEOUT_SECONDS` | таймаут всего обращения к провайдеру, включая повторы | да |
 | `AI_MAX_RETRIES` | число повторов | да |
 | `AI_TEMPERATURE` | температура | да |
 | `AI_MAX_TOKENS` | лимит токенов ответа | да |

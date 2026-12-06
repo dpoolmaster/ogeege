@@ -90,16 +90,72 @@ func TestClientTimeoutIsTemporary(t *testing.T) {
 	client := NewClient(ClientOptions{
 		BaseURL: "https://provider.test/v1",
 		Timeout: 10 * time.Millisecond,
-		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			time.Sleep(50 * time.Millisecond)
-			return response(http.StatusOK, `{}`), nil
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			<-request.Context().Done()
+
+			return nil, request.Context().Err()
 		})},
 	})
 
 	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
 	var clientErr *ClientError
-	if !errors.As(err, &clientErr) || !clientErr.Temporary {
+	if !errors.As(err, &clientErr) || !clientErr.Temporary || !clientErr.Timeout {
 		t.Fatalf("ожидалась временная ошибка таймаута, получено %v", err)
+	}
+}
+
+func TestClientTimeoutCoversAllAttempts(t *testing.T) {
+	var attempts atomic.Int32
+	client := NewClient(ClientOptions{
+		BaseURL:    "https://provider.test/v1",
+		Timeout:    50 * time.Millisecond,
+		MaxRetries: 2,
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			attempts.Add(1)
+			<-request.Context().Done()
+
+			return nil, request.Context().Err()
+		})},
+	})
+
+	started := time.Now()
+	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	elapsed := time.Since(started)
+
+	var clientErr *ClientError
+	if !errors.As(err, &clientErr) || !clientErr.Timeout {
+		t.Fatalf("ожидалась ошибка таймаута, получено %v", err)
+	}
+	// Таймаут общий для обращения: повторы не должны растягивать ожидание
+	// в AI_MAX_RETRIES+1 раз.
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("ожидание = %s, бюджет таймаута не соблюдается", elapsed)
+	}
+	if attempts.Load() != 1 {
+		t.Fatalf("попыток = %d, после таймаута повтор не нужен", attempts.Load())
+	}
+}
+
+func TestClientRepeatsAfterTimeoutNotExhausted(t *testing.T) {
+	var attempts atomic.Int32
+	client := NewClient(ClientOptions{
+		BaseURL:    "https://provider.test/v1",
+		Timeout:    time.Second,
+		MaxRetries: 2,
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			if attempts.Add(1) == 1 {
+				return nil, context.DeadlineExceeded
+			}
+			return response(http.StatusOK, `{"choices":[{"message":{"content":"ok"}}]}`), nil
+		})},
+	})
+
+	result, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	if err != nil {
+		t.Fatalf("ошибка: %v", err)
+	}
+	if result.Content != "ok" || attempts.Load() != 2 {
+		t.Fatalf("попыток = %d, результат = %q", attempts.Load(), result.Content)
 	}
 }
 

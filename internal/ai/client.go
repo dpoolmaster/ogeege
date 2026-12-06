@@ -30,6 +30,7 @@ type ChatResult struct {
 type ClientError struct {
 	StatusCode      int
 	Temporary       bool
+	Timeout         bool
 	UnsupportedJSON bool
 	Message         string
 }
@@ -63,6 +64,7 @@ type Client struct {
 	temperature float64
 	maxTokens   int
 	maxRetries  int
+	timeout     time.Duration
 	httpClient  *http.Client
 }
 
@@ -70,7 +72,9 @@ type Client struct {
 func NewClient(opts ClientOptions) *Client {
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: opts.Timeout}
+		// Таймаут задаётся бюджетом вызова в Chat, а не клиентом HTTP:
+		// иначе одна попытка могла бы израсходовать весь бюджет.
+		httpClient = &http.Client{}
 	}
 
 	return &Client{
@@ -80,6 +84,7 @@ func NewClient(opts ClientOptions) *Client {
 		temperature: opts.Temperature,
 		maxTokens:   opts.MaxTokens,
 		maxRetries:  opts.MaxRetries,
+		timeout:     opts.Timeout,
 		httpClient:  httpClient,
 	}
 }
@@ -110,7 +115,17 @@ type chatResponse struct {
 }
 
 // Chat отправляет запрос и повторяет временные ошибки не более MaxRetries раз.
+//
+// Таймаут из конфигурации ограничивает всё обращение целиком, включая повторы
+// и паузы между ними. Без этого бюджет из AI_MAX_RETRIES+1 попыток растягивал
+// ожидание ответа администратора в несколько раз.
 func (c *Client) Chat(ctx context.Context, messages []Message, jsonMode bool) (ChatResult, error) {
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+
 	attempts := c.maxRetries + 1
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
@@ -124,9 +139,17 @@ func (c *Client) Chat(ctx context.Context, messages []Message, jsonMode bool) (C
 		if errors.As(err, &clientErr) && !clientErr.Temporary {
 			return ChatResult{}, err
 		}
+		// Повтор бессмысленен, если время обращения уже исчерпано: следующая
+		// попытка не успеет получить ответ, а администратор продолжит ждать.
+		if clientErr != nil && clientErr.Timeout {
+			return ChatResult{}, err
+		}
+		if ctx.Err() != nil {
+			return ChatResult{}, err
+		}
 		if attempt+1 < attempts {
 			if err := sleep(ctx, time.Duration(attempt+1)*200*time.Millisecond); err != nil {
-				return ChatResult{}, err
+				return ChatResult{}, &ClientError{Temporary: true, Timeout: true, Message: "истёк таймаут запроса"}
 			}
 		}
 	}
@@ -160,8 +183,16 @@ func (c *Client) do(ctx context.Context, messages []Message, jsonMode bool) (Cha
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		// Timeout означает именно исчерпание общего бюджета обращения. Ошибку
+		// таймаута самого HTTP-клиента повторяем: у неё может остаться запас.
+		overallTimeout := errors.Is(ctx.Err(), context.DeadlineExceeded)
+		switch {
+		case errors.Is(err, context.DeadlineExceeded) && overallTimeout:
+			return ChatResult{}, &ClientError{Temporary: true, Timeout: true, Message: "истёк таймаут запроса"}
+		case errors.Is(err, context.DeadlineExceeded):
 			return ChatResult{}, &ClientError{Temporary: true, Message: "истёк таймаут запроса"}
+		case errors.Is(err, context.Canceled):
+			return ChatResult{}, &ClientError{Temporary: true, Message: "запрос к провайдеру отменён"}
 		}
 		return ChatResult{}, &ClientError{Temporary: true, Message: "сетевая ошибка провайдера"}
 	}
@@ -171,6 +202,10 @@ func (c *Client) do(ctx context.Context, messages []Message, jsonMode bool) (Cha
 
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
+		// Обрыв чтения после истечения таймаута — тоже таймаут, а не сетевой сбой.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return ChatResult{}, &ClientError{Temporary: true, Timeout: true, Message: "истёк таймаут запроса"}
+		}
 		return ChatResult{}, &ClientError{Temporary: true, Message: "не удалось прочитать ответ провайдера"}
 	}
 	if response.StatusCode != http.StatusOK {

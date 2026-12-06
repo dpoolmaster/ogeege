@@ -2089,6 +2089,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
 	case errors.Is(err, ai.ErrDisabled):
 		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_disabled", err.Error())
+	case errors.Is(err, ai.ErrTimeout):
+		httpserver.AbortWithError(c, http.StatusGatewayTimeout, "ai_timeout", "Модель не ответила за отведённое время: уменьшите промпт или увеличьте AI_TIMEOUT_SECONDS")
 	case errors.Is(err, ai.ErrBudgetExhausted):
 		httpserver.AbortWithError(c, http.StatusTooManyRequests, "ai_budget_exhausted", err.Error())
 	case errors.Is(err, content.ErrKesConfig), errors.Is(err, content.ErrKesSnapshotMissing):

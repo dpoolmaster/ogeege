@@ -435,20 +435,10 @@ type storageObjectSource struct {
 
 // aiWriteLimit возвращает срок записи ответа для маршрута генерации подтем.
 //
-// Клиент AI повторяет временные ошибки, поэтому общий срок складывается из
-// таймаута одной попытки, числа попыток и пауз между ними.
+// Таймаут AI ограничивает всё обращение к провайдеру целиком, поэтому срок
+// записи равен ему плюс запас на журналирование и запись ответа.
 func aiWriteLimit(cfg config.AIConfig) time.Duration {
-	attempts := cfg.MaxRetries + 1
-	if attempts < 1 {
-		attempts = 1
-	}
-
-	limit := cfg.Timeout*time.Duration(attempts) + time.Duration(attempts)*time.Second
-	if limit < cfg.Timeout+10*time.Second {
-		return cfg.Timeout + 10*time.Second
-	}
-
-	return limit
+	return cfg.Timeout + 10*time.Second
 }
 
 func (s storageObjectSource) ListObjects(ctx context.Context) ([]maintenance.ObjectInfo, error) {

@@ -66,6 +66,8 @@ var (
 	ErrDisabled = errors.New("AI отключён")
 	// ErrBudgetExhausted сообщает, что дневной лимит стоимости исчерпан.
 	ErrBudgetExhausted = errors.New("дневной лимит стоимости AI исчерпан")
+	// ErrTimeout сообщает, что провайдер не ответил за отведённое время.
+	ErrTimeout = errors.New("истёк таймаут AI")
 )
 
 // Template — версия шаблона промпта.
