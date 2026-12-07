@@ -989,6 +989,16 @@ onMounted(() => {
               Свяжите тему с номером в разделе «Номера КИМ».
             </span>
           </label>
+          <div class="admin-field">
+            <span>Условие</span>
+            <Editor
+              v-if="editorOpen"
+              v-model="form.statement_md"
+              upload-url="/admin/tasks/images"
+              @uploading="uploading = $event"
+              @error="onEditorError"
+            />
+          </div>
           <div class="admin-pair">
             <div class="admin-pair__left">
               <label class="admin-pair__answer">
@@ -1167,16 +1177,6 @@ onMounted(() => {
             </div>
             <button type="button" class="secondary" @click="addOption">Добавить вариант</button>
           </fieldset>
-          <div class="admin-field">
-            <span>Условие</span>
-            <Editor
-              v-if="editorOpen"
-              v-model="form.statement_md"
-              upload-url="/admin/tasks/images"
-              @uploading="uploading = $event"
-              @error="onEditorError"
-            />
-          </div>
         </form>
       </div>
 
