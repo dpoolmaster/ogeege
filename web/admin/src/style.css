@@ -12,6 +12,9 @@
   --admin-status-archived-bg: #e4e4e4;
   --admin-status-archived-border: #b9b9b9;
   --admin-status-archived-color: #3f3f3f;
+  --admin-status-extended-bg: #fdeacc;
+  --admin-status-extended-border: #e8c07a;
+  --admin-status-extended-color: #7a4a08;
 }
 
 body {
@@ -293,6 +296,23 @@ body {
   font-size: 0.85rem;
 }
 
+/* Ячейка действий. display: flex прямо на <td> ломает табличную раскладку:
+   пропадает нижняя граница и вертикальное выравнивание, кнопки прижимаются
+   к верху. Поэтому в таблице ячейка остаётся table-cell, а кнопки —
+   обычные строчные элементы с отступами вместо gap. */
+.admin-content table td.admin-actions {
+  display: table-cell;
+  vertical-align: middle;
+}
+
+.admin-content table td.admin-actions button {
+  margin: 0 0.35rem 0.35rem 0;
+}
+
+.admin-content table td.admin-actions button:last-child {
+  margin-right: 0;
+}
+
 .admin-actions--nowrap {
   flex-wrap: nowrap;
 }
@@ -300,6 +320,14 @@ body {
 .admin-actions--nowrap button {
   flex: none;
   white-space: nowrap;
+}
+
+.admin-content table td.admin-actions--nowrap {
+  white-space: nowrap;
+}
+
+.admin-content table td.admin-actions--nowrap button {
+  margin-bottom: 0;
 }
 
 .admin-actions--nowrap + .admin-hint {
@@ -862,7 +890,9 @@ body {
 .task-dialog__body .admin-form .admin-pair {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  /* Левая колонка (ответ и статус) занимает 1/6 ширины, правая (эталон) — 5/6:
+   поле «Отображаемый ответ» вдвое уже, чем при делении 1:2. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 5fr);
   gap: 0.5rem 0.75rem;
   align-items: start;
 }
@@ -884,6 +914,56 @@ body {
 .task-dialog__body .admin-form .admin-pair__solution textarea {
   min-height: 8rem;
   background-color: var(--admin-answer-bg);
+}
+
+.task-dialog__body .admin-form .admin-pair__solution {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+  align-items: start;
+}
+
+.admin-pair__solution-input {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.admin-pair__solution-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.admin-pair__solution-title {
+  line-height: 1.2;
+}
+
+/* Предпросмотр эталона оформлен как предпросмотр условия: та же рамка и
+   типографика, чтобы читать Markdown можно было без переключения режимов. */
+.admin-pair__solution-body {
+  min-height: 8rem;
+  max-height: 20rem;
+  overflow-y: auto;
+  padding: 0.75rem;
+  border: 1px dashed var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background-color: var(--admin-answer-bg);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.admin-pair__solution-empty {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .task-dialog__body .admin-form .admin-pair__solution {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .admin-status-field {
@@ -1238,6 +1318,13 @@ body {
   color: var(--pico-primary);
 }
 
+/* Развёрнутый ответ требует проверки методистом, поэтому выделяется фоном. */
+.admin-badge--extended {
+  background-color: var(--admin-status-extended-bg);
+  border-color: var(--admin-status-extended-border);
+  color: var(--admin-status-extended-color);
+}
+
 .admin-row--section > td {
   background: color-mix(in srgb, var(--pico-ins-color) 12%, transparent);
 }
@@ -1328,18 +1415,16 @@ body {
   object-fit: contain;
 }
 
-/* Длинные названия тем не должны растягивать таблицу: ячейка ограничена
-   по ширине, полный текст остаётся в подсказке. */
+/* Длинные названия тем не должны растягивать таблицу: ячейка ограничена по
+   ширине, а текст переносится по словам. Полный текст остаётся в подсказке. */
 .admin-topic-cell {
-  max-width: 14rem;
+  width: 18rem;
+  max-width: 18rem;
   font-size: 0.85rem;
 }
 
 .admin-topic-cell span {
-  display: -webkit-box;
-  overflow: hidden;
-  word-break: break-word;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  display: block;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }

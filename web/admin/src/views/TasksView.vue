@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import Editor from '../components/Editor.vue'
 import ErrorToast from '../components/ErrorToast.vue'
+import MarkdownView from '../components/MarkdownView.vue'
 import { kimNumberLabel } from '../labels'
 
 const route = useRoute()
@@ -124,6 +125,22 @@ const topicLabels = computed(() => {
   return map
 })
 
+const topicShortLabels = computed(() => {
+  const map = {}
+  for (const topic of topics.value) {
+    map[topic.id] = shortenWords(`${topic.code}. ${topic.title}`, 5)
+  }
+  return map
+})
+
+// Обрезает подпись до пяти слов: полное название остаётся в подсказке.
+function shortenWords(text, limit) {
+  const words = (text || '').split(/\s+/).filter((word) => word !== '')
+  if (words.length <= limit) return words.join(' ')
+
+  return `${words.slice(0, limit).join(' ')}…`
+}
+
 const filterKimNumbers = computed(() => {
   if (!filter.exam_year_id) return kimNumbers.value
   return kimNumbers.value.filter((number) => number.exam_year_id === filter.exam_year_id)
@@ -184,6 +201,16 @@ const kindLabels = {
   interval: 'Промежуток (interval)',
   choice: 'Выбор варианта (choice)',
   extended: 'Развёрнутый ответ (extended)'
+}
+
+// Короткие подписи для таблицы: код типа там лишний, он виден в диалоге.
+const kindShortLabels = {
+  number: 'Число',
+  text: 'Текст',
+  digits: 'Цифры',
+  interval: 'Промежуток',
+  choice: 'Выбор варианта',
+  extended: 'Развёрнутый'
 }
 
 const knownFieldKeys = new Set([
@@ -393,7 +420,7 @@ function statusLabel(status) {
   return statusLabels[status] || status
 }
 
-function incompleteReasons(item) {
+function answerKind(item) {
   let spec = item.answer_spec
   if (typeof spec === 'string') {
     try {
@@ -402,7 +429,18 @@ function incompleteReasons(item) {
       spec = {}
     }
   }
-  if (!spec || spec.kind !== 'extended') {
+  return spec?.kind || ''
+}
+
+function answerKindLabel(item) {
+  const kind = answerKind(item)
+  if (!kind) return '—'
+  return kindShortLabels[kind] || kindLabels[kind] || kind
+}
+
+function incompleteReasons(item) {
+  const spec = answerKind(item)
+  if (spec !== 'extended') {
     return []
   }
   const reasons = []
@@ -770,7 +808,7 @@ onMounted(() => {
     </p>
     <div v-else class="admin-table-scroll">
       <table>
-        <thead><tr><th>Условие</th><th>Год / КИМ</th><th>Тема</th><th>Код ФИПИ</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
+        <thead><tr><th>Условие</th><th>Год / КИМ</th><th>Тема</th><th>Проверка</th><th>Код ФИПИ</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
         <tbody>
           <tr v-for="item in items" :key="item.id">
             <td>
@@ -782,7 +820,15 @@ onMounted(() => {
               <div class="admin-hint">{{ kimNumberLabels[item.kim_number_id] || '—' }}</div>
             </td>
             <td class="admin-topic-cell">
-              <span v-if="item.topic_id" :title="topicLabels[item.topic_id]">{{ topicLabels[item.topic_id] || '—' }}</span>
+              <span v-if="item.topic_id" :title="topicLabels[item.topic_id]">{{ topicShortLabels[item.topic_id] || '—' }}</span>
+              <span v-else>—</span>
+            </td>
+            <td>
+              <span
+                v-if="answerKind(item)"
+                class="admin-badge"
+                :class="{ 'admin-badge--extended': answerKind(item) === 'extended' }"
+              >{{ answerKindLabel(item) }}</span>
               <span v-else>—</span>
             </td>
             <td>
@@ -950,14 +996,23 @@ onMounted(() => {
                 </button>
               </div>
             </div>
-            <label class="admin-pair__solution">
-              Эталонное решение
-              <textarea
-                v-model="form.reference_solution_md"
-                rows="6"
-                placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
-              ></textarea>
-            </label>
+            <div class="admin-pair__solution">
+              <label class="admin-pair__solution-input">
+                Эталонное решение
+                <textarea
+                  v-model="form.reference_solution_md"
+                  rows="6"
+                  placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
+                ></textarea>
+              </label>
+              <div class="admin-pair__solution-preview">
+                <span class="admin-pair__solution-title">Предпросмотр</span>
+                <div class="admin-pair__solution-body">
+                  <MarkdownView v-if="(form.reference_solution_md || '').trim()" :source="form.reference_solution_md" />
+                  <p v-else class="admin-hint admin-pair__solution-empty">Предпросмотр появится после ввода эталонного решения.</p>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="admin-field answer-spec">
             <span class="answer-spec__title">Правила проверки ответа</span>
