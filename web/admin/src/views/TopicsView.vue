@@ -109,10 +109,23 @@ watch(
   },
 )
 
+// Фильтр запоминается при любом изменении выбора. Watcher вместо @change
+// надёжнее: не зависит от порядка обработчиков v-model и @change.
 watch(
   () => filter.exam_id,
   () => {
+    if (filterRestoring) return
+    // Родительская тема принадлежит треку: при смене трека выбор сбрасывается.
     filter.parent_id = ''
+    rememberFilter()
+  },
+)
+
+watch(
+  () => filter.parent_id,
+  () => {
+    if (filterRestoring) return
+    rememberFilter()
   },
 )
 
@@ -131,6 +144,15 @@ async function load() {
       cursor = data.next_cursor
     }
     allItems.value = items
+    // Запомненная родительская тема могла быть удалена или сменить трек:
+    // иначе фильтр молча показывал бы пустой список.
+    if (
+      filter.parent_id &&
+      !items.some((topic) => topic.id === filter.parent_id && topic.exam_id === filter.exam_id)
+    ) {
+      filter.parent_id = ''
+      rememberFilter()
+    }
   } catch (err) {
     error.value = err.message
   }
@@ -141,6 +163,13 @@ async function loadExams() {
     const data = await api('/admin/exams?limit=200')
     exams.value = data.items || []
     if (!form.exam_id && exams.value.length > 0) form.exam_id = exams.value[0].id
+    // Запомненный трек мог быть удалён: сбрасываем фильтр, чтобы список
+    // не выглядел пустым без объяснения.
+    if (filter.exam_id && !exams.value.some((exam) => exam.id === filter.exam_id)) {
+      filter.exam_id = ''
+      filter.parent_id = ''
+      rememberFilter()
+    }
   } catch (err) {
     error.value = err.message
   }
@@ -430,8 +459,44 @@ function closeDetails() {
   detailTopic.value = null
 }
 
+const FILTER_KEY = 'admin-topics-filter'
+
+// Восстановление фильтра не должно считаться выбором пользователя: иначе
+// watcher перезапишет сохранённую родительскую тему пустым значением.
+let filterRestoring = false
+
+function rememberedFilter() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || '{}')
+    return { exam_id: saved.exam_id || '', parent_id: saved.parent_id || '' }
+  } catch (err) {
+    // Недоступное или повреждённое хранилище не должно мешать фильтру.
+    return { exam_id: '', parent_id: '' }
+  }
+}
+
+function rememberFilter() {
+  try {
+    localStorage.setItem(
+      FILTER_KEY,
+      JSON.stringify({ exam_id: filter.exam_id, parent_id: filter.parent_id }),
+    )
+  } catch (err) {
+    // Запоминание фильтра не должно ломать страницу.
+  }
+}
+
 function applyRouteQuery() {
-  filter.exam_id = route.query.exam_id ? String(route.query.exam_id) : ''
+  const saved = rememberedFilter()
+  // Ссылка с явным треком важнее запомненного значения. Родительскую тему
+  // восстанавливаем только вместе с её треком.
+  filterRestoring = true
+  filter.exam_id = route.query.exam_id ? String(route.query.exam_id) : saved.exam_id
+  filter.parent_id = saved.exam_id === filter.exam_id ? saved.parent_id : ''
+  // Watcher'ы отрабатывают до рендера, поэтому флаг снимаем в nextTick.
+  nextTick(() => {
+    filterRestoring = false
+  })
 }
 
 watch(
@@ -504,35 +569,46 @@ onMounted(() => {
     </label>
     <button type="submit">Создать</button>
   </form>
-  <table>
-    <thead>
-      <tr><th>Порядок</th><th>Код</th><th>Название</th><th>Тип</th><th>Трек</th><th></th></tr>
-    </thead>
-    <tbody>
-      <tr v-for="row in rows" :key="row.id">
-        <td>{{ row.order_index }}</td>
-        <td>{{ row.code }}</td>
-        <td :style="{ paddingLeft: row.depth * 1.5 + 'rem' }">
-          <span v-if="row.depth > 0">└ </span>{{ row.title }}
-        </td>
-        <td>{{ nodeTypeLabel(row.node_type) }}</td>
-        <td>{{ examTitles[row.exam_id] || row.exam_id }}</td>
-        <td class="admin-actions">
-          <button class="secondary" @click="openDetails(row)">Подробнее</button>
-          <button
-            v-if="row.node_type === 'topic'"
-            :disabled="!promptFileFor(row)"
-            :title="promptFileFor(row) ? '' : 'В треке не задан файл промпта'"
-            @click="openSubtopics(row)"
-          >Создать подтемы</button>
-          <small v-if="row.node_type === 'topic' && !promptFileFor(row)" class="admin-hint">
-            Задайте файл промпта в разделе «Треки»
-          </small>
-          <button class="secondary" @click="remove(row)">Удалить</button>
-        </td>
-      </tr>
-    </tbody>
-  </table>
+  <div class="admin-table-scroll">
+    <table>
+      <thead>
+        <tr><th>Порядок</th><th>Код</th><th>Название</th><th>Тип</th><th>Трек</th><th></th></tr>
+      </thead>
+      <tbody>
+        <tr
+          v-for="row in rows"
+          :key="row.id"
+          :class="{ 'admin-row--section': row.node_type === 'section' }"
+        >
+          <td>{{ row.order_index }}</td>
+          <td :style="{ paddingLeft: row.depth * 1.5 + 'rem' }">{{ row.code }}</td>
+          <td
+            :class="{ 'admin-title--topic': row.node_type === 'topic' }"
+            :style="{ paddingLeft: row.depth * 1.5 + 'rem' }"
+          >
+            <span v-if="row.depth > 0">└ </span>{{ row.title }}
+          </td>
+          <td>{{ nodeTypeLabel(row.node_type) }}</td>
+          <td>{{ examTitles[row.exam_id] || row.exam_id }}</td>
+          <td>
+            <div class="admin-actions admin-actions--nowrap">
+              <button class="secondary" @click="openDetails(row)">Подробнее</button>
+              <button
+                v-if="row.node_type === 'topic'"
+                :disabled="!promptFileFor(row)"
+                :title="promptFileFor(row) ? '' : 'В треке не задан файл промпта'"
+                @click="openSubtopics(row)"
+              >Создать подтемы</button>
+              <button class="secondary" @click="remove(row)">Удалить</button>
+            </div>
+            <small v-if="row.node_type === 'topic' && !promptFileFor(row)" class="admin-hint">
+              Задайте файл промпта в разделе «Треки»
+            </small>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 
   <dialog ref="dialog" class="review-dialog subtopics-dialog" @close="closeDialog">
     <article v-if="subtopicTopic">
@@ -553,6 +629,10 @@ onMounted(() => {
       </header>
 
       <div class="subtopics-dialog__body">
+        <p class="subtopics-dialog__warning" role="alert">
+          Внимание: при сохранении все существующие подтемы этой темы будут удалены и заменены новыми.
+        </p>
+
         <div aria-live="polite">
           <p v-if="subtopicsProgress" class="subtopics-dialog__status" aria-busy="true">{{ subtopicsProgress }}</p>
           <p v-else-if="subtopicError" class="admin-error subtopics-dialog__status" role="alert">{{ subtopicError }}</p>

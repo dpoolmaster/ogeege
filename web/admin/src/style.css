@@ -286,6 +286,20 @@ body {
   font-size: 0.85rem;
 }
 
+.admin-actions--nowrap {
+  flex-wrap: nowrap;
+}
+
+.admin-actions--nowrap button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.admin-actions--nowrap + .admin-hint {
+  display: block;
+  margin-top: 0.25rem;
+}
+
 .admin-actions-bar {
   margin-bottom: 1rem;
 }
@@ -621,6 +635,17 @@ body {
 .subtopics-dialog__status {
   flex: none;
   margin: 0;
+}
+
+.subtopics-dialog__warning {
+  flex: none;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--pico-del-color);
+  background: color-mix(in srgb, var(--pico-del-color) 10%, transparent);
+  color: var(--pico-del-color);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 .subtopics-dialog__grid {
@@ -1105,6 +1130,14 @@ body {
 .admin-badge--staged {
   border-color: var(--pico-primary);
   color: var(--pico-primary);
+}
+
+.admin-row--section > td {
+  background: color-mix(in srgb, var(--pico-ins-color) 12%, transparent);
+}
+
+.admin-title--topic {
+  font-weight: 600;
 }
 
 .admin-row--staged > td {
