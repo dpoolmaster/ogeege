@@ -61,6 +61,7 @@ type Repository interface {
 	HasCompletedDiagnostic(ctx context.Context, q db.Querier, userID, examID uuid.UUID) (bool, error)
 
 	CountTaskSessionItems(ctx context.Context, q db.Querier, taskID uuid.UUID) (int, error)
+	CountSessionItemsWithImage(ctx context.Context, q db.Querier, key string) (int, error)
 	CountVariantSessions(ctx context.Context, q db.Querier, variantID uuid.UUID) (int, error)
 	CountTopicMasteryByTopic(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error)
 	CountTopicPlanItems(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error)
@@ -444,6 +445,12 @@ const countTaskSessionItemsQuery = `
 SELECT count(*)::int
 FROM learning.session_items
 WHERE task_id = $1
+`
+
+const countSessionItemsWithImageQuery = `
+SELECT count(*)::int
+FROM learning.session_items
+WHERE position($1 in task_snapshot::text) > 0
 `
 
 const countVariantSessionsQuery = `
@@ -1149,6 +1156,16 @@ func (r *PgRepository) HasCompletedDiagnostic(ctx context.Context, q db.Querier,
 // CountTaskSessionItems считает элементы сессий с заданием.
 func (r *PgRepository) CountTaskSessionItems(ctx context.Context, q db.Querier, taskID uuid.UUID) (int, error) {
 	return countInt(ctx, q, "посчитать использование задания в сессиях", countTaskSessionItemsQuery, taskID)
+}
+
+// CountSessionItemsWithImage считает снимки сессий со ссылкой на изображение.
+func (r *PgRepository) CountSessionItemsWithImage(ctx context.Context, q db.Querier, key string) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countSessionItemsWithImageQuery, key).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать снимки сессий с изображением: %w", err)
+	}
+
+	return count, nil
 }
 
 // CountVariantSessions считает сессии с вариантом.

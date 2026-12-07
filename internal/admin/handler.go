@@ -78,6 +78,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/tasks", h.createTask)
 	group.POST("/tasks/import", h.importTasks)
 	group.POST("/tasks/images", h.uploadTaskImage)
+	group.DELETE("/tasks/images", h.deleteTaskImage)
 	group.GET("/tasks/:id", h.getTask)
 	group.PATCH("/tasks/:id", h.updateTask)
 	group.DELETE("/tasks/:id", h.deleteTask)
@@ -1041,6 +1042,18 @@ func (h *Handler) uploadTaskImage(c *gin.Context) {
 		"storage_key":  image.Key,
 		"content_type": image.ContentType,
 	})
+}
+
+func (h *Handler) deleteTaskImage(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteTaskImage(c.Request.Context(), actor, c.Query("key")); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 type uploadedImage struct {

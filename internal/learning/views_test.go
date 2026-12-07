@@ -26,6 +26,16 @@ func TestRenderStatementHTMLSanitizes(t *testing.T) {
 	}
 }
 
+func TestRenderOptionMarkdown(t *testing.T) {
+	html := renderStatementHTML("![График](/media/tasks/01930000-0000-7000-8000-000000000001/01930000-0000-7000-8000-000000000002.png) и $x^2$")
+	if !strings.Contains(html, `<img src="/media/tasks/01930000-0000-7000-8000-000000000001/01930000-0000-7000-8000-000000000002.png"`) {
+		t.Fatalf("изображение варианта потеряно: %s", html)
+	}
+	if !strings.Contains(html, "$x^2$") {
+		t.Fatalf("формула варианта потеряна: %s", html)
+	}
+}
+
 func TestAnswerHint(t *testing.T) {
 	tests := []struct {
 		name string

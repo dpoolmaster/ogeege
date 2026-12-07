@@ -18,6 +18,7 @@ import (
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
+	"oge-ege/internal/shared/storage"
 )
 
 // TxManager выполняет функцию в транзакции.
@@ -79,6 +80,7 @@ type ContentAdmin interface {
 	ListTaskVersions(ctx context.Context, taskID uuid.UUID) ([]content.TaskVersion, error)
 	ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]content.TaskAttachment, error)
 	AddTaskAttachment(ctx context.Context, taskID uuid.UUID, in content.TaskAttachmentInput) (*content.TaskAttachment, error)
+	ImageReferences(ctx context.Context, key string) ([]content.ImageReference, error)
 
 	ListVariants(ctx context.Context, filter content.VariantFilter) ([]content.Variant, error)
 	GetVariant(ctx context.Context, id uuid.UUID) (*content.Variant, error)
@@ -186,6 +188,7 @@ type Service struct {
 	reviews  ReviewAdmin
 	learning LearningAdmin
 	sessions SessionInspector
+	store    storage.Store
 	repo     Repository
 	database db.Querier
 	tx       TxManager
@@ -226,6 +229,11 @@ func (s *Service) SetTextGenerator(generator TextGenerator) {
 // SetAccountDeleter подключает сценарий полного обезличивания учётной записи.
 func (s *Service) SetAccountDeleter(deleter AccountDeleter) {
 	s.accounts = deleter
+}
+
+// SetImageStore подключает объектное хранилище для удаления изображений.
+func (s *Service) SetImageStore(store storage.Store) {
+	s.store = store
 }
 
 // ListAudit возвращает журнал аудита.
@@ -911,6 +919,44 @@ func (s *Service) AddTaskAttachment(ctx context.Context, actor Actor, taskID uui
 	s.recordAudit(ctx, actor, "attach", "task", &taskID, nil, attachment)
 
 	return attachment, nil
+}
+
+// DeleteTaskImage удаляет изображение задания, если на него больше нет ссылок.
+func (s *Service) DeleteTaskImage(ctx context.Context, actor Actor, key string) error {
+	if err := requireContent(actor); err != nil {
+		return err
+	}
+	key = strings.TrimSpace(key)
+	if !storage.ValidImageKey(key) {
+		return &content.ValidationError{Field: "key", Message: "некорректный ключ изображения"}
+	}
+	if s.store == nil {
+		return errors.New("хранилище изображений недоступно")
+	}
+
+	references, err := s.content.ImageReferences(ctx, key)
+	if err != nil {
+		return err
+	}
+	if len(references) > 0 {
+		related := make([]content.RelatedObject, 0, len(references))
+		for _, reference := range references {
+			related = append(related, content.RelatedObject{
+				Kind: reference.Kind, Filter: reference.Field, Count: reference.Count,
+			})
+		}
+		return &content.DeleteConflictError{
+			Message: "Нельзя удалить изображение: на него ещё ссылаются другие данные",
+			Related: related,
+		}
+	}
+
+	if err := s.store.Delete(ctx, key); err != nil {
+		return fmt.Errorf("удалить изображение: %w", err)
+	}
+	s.recordAudit(ctx, actor, "delete_image", "task_image", nil, nil, map[string]string{"storage_key": key})
+
+	return nil
 }
 
 // CreateVariant создаёт вариант и пишет аудит.

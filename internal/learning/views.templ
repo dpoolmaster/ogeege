@@ -340,7 +340,7 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 												value={ option.ID.String() }
 												checked?={ answerHasOption(item.Answer, option.ID) }
 											/>
-											<span>{ option.ContentMD }</span>
+											<div class="v-choice__content">@templ.Raw(renderStatementHTML(option.ContentMD))</div>
 										</label>
 									}
 								</fieldset>
@@ -411,7 +411,7 @@ templ TrialSessionPage(brand string, view SessionView, csrf string) {
 												value={ option.ID.String() }
 												checked?={ answerHasOption(item.Answer, option.ID) }
 											/>
-											<span>{ option.ContentMD }</span>
+											<div class="v-choice__content">@templ.Raw(renderStatementHTML(option.ContentMD))</div>
 										</label>
 									}
 								</fieldset>

@@ -19,6 +19,16 @@ func (s *Service) TaskUsage(ctx context.Context, taskID uuid.UUID) (content.Usag
 	return content.Usage{SessionItems: count}, nil
 }
 
+// ImageUsage сообщает, сколько снимков сессий ссылаются на изображение.
+func (s *Service) ImageUsage(ctx context.Context, key string) (int, error) {
+	count, err := s.repo.CountSessionItemsWithImage(ctx, s.db, key)
+	if err != nil {
+		return 0, fmt.Errorf("проверить изображение в снимках сессий: %w", err)
+	}
+
+	return count, nil
+}
+
 // VariantUsage сообщает, используется ли вариант в обучении.
 func (s *Service) VariantUsage(ctx context.Context, variantID uuid.UUID) (content.Usage, error) {
 	count, err := s.repo.CountVariantSessions(ctx, s.db, variantID)

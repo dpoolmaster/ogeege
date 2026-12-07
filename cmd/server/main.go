@@ -131,6 +131,7 @@ func run() error {
 	adminRepo := admin.NewPgRepository()
 	adminService := admin.NewService(contentService, authService, adminRepo, pool, txManager, clk, logger)
 	adminService.SetAccountDeleter(profileService)
+	adminService.SetImageStore(storageStore)
 	adminHandler := admin.NewHandler(contentService, adminService, storageStore, logger)
 
 	backupRunner := maintenance.NewDumpRunner(maintenance.DumpOptions{
@@ -174,6 +175,7 @@ func run() error {
 	)
 	learningService.ConfigureAI(cfg.AI.ConfidenceAutoApprove, cfg.AI.ConfidenceHuman, cfg.AI.AuditShare)
 	contentService.SetUsageChecker(learningService, profileService)
+	contentService.SetImageUsageChecker(learningService)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	adminService.SetSessionInspector(learningService)
 	adminService.SetTextGenerator(aiService)

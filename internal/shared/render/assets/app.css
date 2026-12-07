@@ -1573,11 +1573,31 @@ table th {
 
 .v-choice {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: var(--v-space-2);
 	min-height: 44px;
 	padding: var(--v-space-1) 0;
 	cursor: pointer;
+}
+
+.v-choice__content {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.v-choice__content > :first-child {
+	margin-top: 0;
+}
+
+.v-choice__content > :last-child {
+	margin-bottom: 0;
+}
+
+.v-choice__content img,
+.v-task__statement img,
+.v-task__image {
+	max-width: 100%;
+	height: auto;
 }
 
 .v-choice input {

@@ -644,19 +644,22 @@ var (
 
 // Виды связанных объектов, которые могут мешать удалению.
 const (
-	RelatedTasks        = "tasks"
-	RelatedImportJobs   = "import_jobs"
-	RelatedImportItems  = "import_items"
-	RelatedTopics       = "topics"
-	RelatedTheory       = "theory"
-	RelatedVariants     = "variants"
-	RelatedSessions     = "sessions"
-	RelatedSessionItems = "session_items"
-	RelatedPlans        = "study_plans"
-	RelatedPlanItems    = "plan_items"
-	RelatedTopicMastery = "topic_mastery"
-	RelatedKimMastery   = "kim_mastery"
-	RelatedStudyGoals   = "study_goals"
+	RelatedTasks           = "tasks"
+	RelatedTaskOptions     = "task_options"
+	RelatedTaskVersions    = "task_versions"
+	RelatedTaskAttachments = "task_attachments"
+	RelatedImportJobs      = "import_jobs"
+	RelatedImportItems     = "import_items"
+	RelatedTopics          = "topics"
+	RelatedTheory          = "theory"
+	RelatedVariants        = "variants"
+	RelatedSessions        = "sessions"
+	RelatedSessionItems    = "session_items"
+	RelatedPlans           = "study_plans"
+	RelatedPlanItems       = "plan_items"
+	RelatedTopicMastery    = "topic_mastery"
+	RelatedKimMastery      = "kim_mastery"
+	RelatedStudyGoals      = "study_goals"
 )
 
 // DeleteTarget — тип объекта, для которого ищутся связанные данные.
@@ -682,6 +685,19 @@ type Usage struct {
 	TopicMastery int
 	KimMastery   int
 	StudyGoals   int
+}
+
+// ImageReference описывает место, где ещё используется изображение.
+type ImageReference struct {
+	Kind  string
+	Field string
+	Count int
+}
+
+// ImageUsageChecker сообщает, сколько снимков сессий ссылаются на изображение.
+// Интерфейс объявлен потребителем (content); реализуется learning.
+type ImageUsageChecker interface {
+	ImageUsage(ctx context.Context, key string) (int, error)
 }
 
 // UsageChecker сообщает, используется ли сущность контента в других модулях.

@@ -42,6 +42,13 @@ const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
 const uploading = ref(false)
+const optionUploads = reactive({})
+const optionErrors = reactive({})
+const optionInputs = new Map()
+const pendingImageDeletes = ref([])
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const optionImagePattern = /!\[([^\]]*)\]\(([^)\s]+)\)/g
 const total = ref(0)
 const filter = reactive({
   exam_year_id: '',
@@ -258,6 +265,10 @@ const kindSelectDisabled = computed(
 const unknownKeyList = computed(() => Object.keys(unknownKeys.value))
 
 const showOptions = computed(() => answerSpec.kind === 'choice')
+
+const optionUploading = computed(() =>
+  form.options.some((option) => (optionUploads[option.id] || 0) > 0),
+)
 
 function extractUnknownKeys(parsed) {
   const extra = {}
@@ -586,9 +597,11 @@ function onCancel(event) {
 function onDialogClose() {
   editorOpen.value = false
   formError.value = ''
+  resetOptionState()
 }
 
 function edit(item) {
+  resetOptionState()
   editingId.value = item.id
   form.exam_year_id = item.exam_year_id
   form.kim_number_id = item.kim_number_id
@@ -611,6 +624,7 @@ function openCreate() {
 }
 
 function resetForm() {
+  resetOptionState()
   editingId.value = ''
   form.statement_md = ''
   resetAnswerSpec()
@@ -631,20 +645,187 @@ function addOption() {
 }
 
 function removeOption(index) {
-  form.options.splice(index, 1)
+  const [removed] = form.options.splice(index, 1)
+  if (removed) {
+    for (const image of optionImages(removed)) {
+      queueImageDeletion(image.url)
+    }
+  }
   form.options.forEach((option, position) => {
     option.position = position + 1
   })
 }
 
+function imageFiles(files) {
+  return Array.from(files || []).filter((file) => ALLOWED_IMAGE_TYPES.has(file.type))
+}
+
+// Возвращает серверный ключ только для собственных изображений: внешние
+// ссылки показываем, но удалять из хранилища по ним нельзя.
+function serverImageKey(url) {
+  if (!url || !url.startsWith('/media/tasks/')) return ''
+  const key = url.slice('/media/'.length)
+  const pattern = /^tasks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|gif|webp)$/i
+  return pattern.test(key) ? key : ''
+}
+
+function optionImages(option) {
+  const result = []
+  const seen = new Set()
+  for (const match of (option.content_md || '').matchAll(optionImagePattern)) {
+    const url = match[2]
+    if (seen.has(url)) continue
+    seen.add(url)
+    result.push({ alt: match[1], url, key: serverImageKey(url) })
+  }
+  return result
+}
+
+function setOptionInput(id, element) {
+  if (element) {
+    optionInputs.set(id, element)
+  } else {
+    optionInputs.delete(id)
+  }
+}
+
+function imageAlt(name) {
+  return (name || '').replace(/[\[\]\r\n]/g, ' ').trim() || 'изображение'
+}
+
+function insertOptionImage(option, url, alt) {
+  const input = optionInputs.get(option.id)
+  const snippet = `![${imageAlt(alt)}](${url})`
+  if (!input) {
+    option.content_md = `${option.content_md}${snippet}`
+    return
+  }
+  const start = input.selectionStart ?? option.content_md.length
+  const end = input.selectionEnd ?? start
+  option.content_md = option.content_md.slice(0, start) + snippet + option.content_md.slice(end)
+  nextTick(() => {
+    const position = start + snippet.length
+    input.focus()
+    input.setSelectionRange(position, position)
+  })
+}
+
+async function uploadOptionImages(option, files) {
+  const list = imageFiles(files)
+  if (!list.length) return
+  optionErrors[option.id] = ''
+  for (const file of list) {
+    if (file.size > MAX_IMAGE_BYTES) {
+      optionErrors[option.id] = 'Файл больше 5 МиБ'
+      continue
+    }
+    optionUploads[option.id] = (optionUploads[option.id] || 0) + 1
+    try {
+      const data = new FormData()
+      data.append('file', file)
+      const result = await api('/admin/tasks/images', { method: 'POST', body: data })
+      insertOptionImage(option, result.url, file.name)
+    } catch (err) {
+      optionErrors[option.id] = err.message || 'Не удалось загрузить изображение'
+    } finally {
+      const left = (optionUploads[option.id] || 1) - 1
+      if (left > 0) {
+        optionUploads[option.id] = left
+      } else {
+        delete optionUploads[option.id]
+      }
+    }
+  }
+}
+
+function onOptionFile(option, event) {
+  uploadOptionImages(option, event.target.files)
+  event.target.value = ''
+}
+
+function onOptionPaste(option, event) {
+  const files = imageFiles(event.clipboardData?.files)
+  if (!files.length) return
+  event.preventDefault()
+  uploadOptionImages(option, files)
+}
+
+function onOptionDrop(option, event) {
+  const files = imageFiles(event.dataTransfer?.files)
+  if (!files.length) return
+  event.preventDefault()
+  uploadOptionImages(option, files)
+}
+
+function removeImageLink(markdown, url) {
+  const pattern = /!\[[^\]]*\]\(([^)\s]+)\)/g
+  let result = ''
+  let last = 0
+  let match
+  while ((match = pattern.exec(markdown || '')) !== null) {
+    if (match[1] !== url) continue
+    result += markdown.slice(last, match.index)
+    last = match.index + match[0].length
+    if (markdown[last] === '\n') last += 1
+  }
+  return result + markdown.slice(last)
+}
+
+function queueImageDeletion(url) {
+  const key = serverImageKey(url)
+  if (key && !pendingImageDeletes.value.includes(key)) {
+    pendingImageDeletes.value.push(key)
+  }
+}
+
+function removeOptionImage(option, image) {
+  option.content_md = removeImageLink(option.content_md, image.url)
+  queueImageDeletion(image.url)
+}
+
+function resetOptionState() {
+  for (const key of Object.keys(optionUploads)) delete optionUploads[key]
+  for (const key of Object.keys(optionErrors)) delete optionErrors[key]
+  optionInputs.clear()
+  pendingImageDeletes.value = []
+}
+
+async function deletePendingImages() {
+  const keys = [...pendingImageDeletes.value]
+  pendingImageDeletes.value = []
+  let failure = ''
+  for (const key of keys) {
+    try {
+      await api('/admin/tasks/images?key=' + encodeURIComponent(key), { method: 'DELETE' })
+    } catch (err) {
+      if (err.status !== 409) failure = err.message
+    }
+  }
+  if (failure) error.value = failure
+}
+
+function buildPayload() {
+  return {
+    ...form,
+    topic_id: form.topic_id || null,
+    answer_spec: buildAnswerSpec(),
+    options: form.options.map((option) => ({
+      id: option.id,
+      position: option.position,
+      content_md: option.content_md,
+      is_correct: option.is_correct
+    }))
+  }
+}
+
 async function save() {
-  if (uploading.value) {
+  if (uploading.value || optionUploading.value) {
     return
   }
   formError.value = ''
   const desiredStatus = form.status
   try {
-    const payload = { ...form, topic_id: form.topic_id || null, answer_spec: buildAnswerSpec() }
+    const payload = buildPayload()
     delete payload.status
     let task
     if (editingId.value) {
@@ -653,6 +834,9 @@ async function save() {
       task = await api('/admin/tasks', { method: 'POST', body: JSON.stringify(payload) })
       editingId.value = task.id
     }
+    // Удаляем только после успешного сохранения: отмена или ошибка сохранения
+    // не должны оставить задание со ссылкой на удалённый файл.
+    await deletePendingImages()
     await applyStatus(task, desiredStatus)
     await load()
     formSnapshot.value = snapshotForm()
@@ -1154,7 +1338,7 @@ onMounted(() => {
             </div>
 
             <p v-else-if="answerSpec.kind === 'choice'" class="admin-hint">
-              Правильные варианты отмечаются в таблице «Варианты ответа» ниже — форма соберёт option_ids автоматически.
+              Правильные варианты отмечаются в карточках «Варианты ответа» ниже — форма соберёт option_ids автоматически.
             </p>
             <p v-else-if="answerSpec.kind === 'extended'" class="admin-hint">
               Для развёрнутого ответа правила проверки не требуются: ответ проверяет методист.
@@ -1162,18 +1346,57 @@ onMounted(() => {
           </div>
           <fieldset v-if="showOptions" class="admin-field">
             <legend>Варианты ответа (для choice)</legend>
-            <div v-if="form.options.length" class="admin-table-scroll">
-              <table>
-                <thead><tr><th>Позиция</th><th>Содержимое</th><th>Правильный</th><th></th></tr></thead>
-                <tbody>
-                  <tr v-for="(option, index) in form.options" :key="option.id">
-                    <td>{{ option.position }}</td>
-                    <td><input v-model="option.content_md" placeholder="Текст варианта" /></td>
-                    <td><input v-model="option.is_correct" type="checkbox" /></td>
-                    <td><button type="button" class="secondary" @click="removeOption(index)">Удалить</button></td>
-                  </tr>
-                </tbody>
-              </table>
+            <div v-if="form.options.length" class="admin-option-list">
+              <article v-for="(option, index) in form.options" :key="option.id" class="admin-option-card">
+                <header class="admin-option-card__head">
+                  <span class="admin-option-card__position">Вариант {{ option.position }}</span>
+                  <label class="admin-option-card__correct">
+                    <input v-model="option.is_correct" type="checkbox" />
+                    Правильный
+                  </label>
+                  <button type="button" class="secondary" @click="removeOption(index)">Удалить вариант</button>
+                </header>
+                <div class="admin-option-card__body">
+                  <label class="admin-option-card__field">
+                    Содержимое (Markdown)
+                    <textarea
+                      :ref="(element) => setOptionInput(option.id, element)"
+                      v-model="option.content_md"
+                      rows="3"
+                      placeholder="Текст варианта, формула $x^2$ или изображение"
+                      @paste="onOptionPaste(option, $event)"
+                      @drop.prevent="onOptionDrop(option, $event)"
+                      @dragover.prevent
+                    ></textarea>
+                  </label>
+                  <div class="admin-option-card__upload">
+                    <label class="admin-option-card__file">
+                      Загрузить изображение
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/gif,image/webp"
+                        @change="onOptionFile(option, $event)"
+                      />
+                    </label>
+                    <span class="admin-hint">Можно вставить из буфера обмена или перетащить файл в поле.</span>
+                  </div>
+                  <p v-if="optionErrors[option.id]" class="admin-error" role="alert">{{ optionErrors[option.id] }}</p>
+                  <p v-if="optionUploads[option.id]" class="admin-hint" role="status">Загрузка изображения…</p>
+                  <div v-if="optionImages(option).length" class="admin-option-thumbs">
+                    <figure v-for="image in optionImages(option)" :key="image.url" class="admin-option-thumb">
+                      <img :src="image.url" :alt="image.alt || ''" />
+                      <figcaption>
+                        <button type="button" class="secondary" @click="removeOptionImage(option, image)">Убрать</button>
+                      </figcaption>
+                    </figure>
+                  </div>
+                  <div class="admin-option-card__preview">
+                    <span class="admin-hint">Предпросмотр</span>
+                    <MarkdownView v-if="(option.content_md || '').trim()" :source="option.content_md" />
+                    <p v-else class="admin-hint">Предпросмотр появится после ввода содержимого.</p>
+                  </div>
+                </div>
+              </article>
             </div>
             <button type="button" class="secondary" @click="addOption">Добавить вариант</button>
           </fieldset>
@@ -1182,7 +1405,9 @@ onMounted(() => {
 
       <footer class="task-dialog__footer">
         <button type="button" class="secondary" @click="requestClose">Отмена</button>
-        <button type="submit" form="task-form" :disabled="uploading">{{ uploading ? 'Загрузка...' : 'Сохранить' }}</button>
+        <button type="submit" form="task-form" :disabled="uploading || optionUploading">
+          {{ uploading || optionUploading ? 'Загрузка...' : 'Сохранить' }}
+        </button>
       </footer>
     </article>
   </dialog>

@@ -8,12 +8,14 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/content"
 )
 
 type fakeImageStore struct {
@@ -72,6 +74,65 @@ func multipartImageRequest(t *testing.T, path, filename string, data []byte) *ht
 }
 
 var pngBytes = append([]byte("\x89PNG\r\n\x1a\n"), []byte("test-image")...)
+
+func TestDeleteTaskImageHandler(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+
+	t.Run("свободное изображение", func(t *testing.T) {
+		store := newFakeImageStore()
+		store.objects[testImageKey] = []byte("image")
+		contentAdmin := &fakeImageReferences{}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		service.SetImageStore(store)
+		router := newAdminRouterWithStore(methodist, contentAdmin, service, store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/admin/tasks/images?key="+url.QueryEscape(testImageKey), nil))
+
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if _, ok := store.objects[testImageKey]; ok {
+			t.Fatal("объект не удалён")
+		}
+	})
+
+	t.Run("изображение используется", func(t *testing.T) {
+		store := newFakeImageStore()
+		store.objects[testImageKey] = []byte("image")
+		contentAdmin := &fakeImageReferences{references: []content.ImageReference{
+			{Kind: content.RelatedTaskOptions, Field: "content_md", Count: 1},
+		}}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		service.SetImageStore(store)
+		router := newAdminRouterWithStore(methodist, contentAdmin, service, store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/admin/tasks/images?key="+url.QueryEscape(testImageKey), nil))
+
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if _, ok := store.objects[testImageKey]; !ok {
+			t.Fatal("объект удалён, хотя на него есть ссылки")
+		}
+	})
+
+	t.Run("некорректный ключ", func(t *testing.T) {
+		store := newFakeImageStore()
+		contentAdmin := &fakeImageReferences{}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		service.SetImageStore(store)
+		router := newAdminRouterWithStore(methodist, contentAdmin, service, store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/admin/tasks/images?key=tasks/not-a-key.png", nil))
+
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+}
 
 func TestUploadTaskImage(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
