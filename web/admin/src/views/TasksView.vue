@@ -846,13 +846,6 @@ onMounted(() => {
             </select>
           </label>
           <label>
-            Тема
-            <select v-model="form.topic_id">
-              <option value="">Без темы</option>
-              <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topic.code }}. {{ topic.title }}</option>
-            </select>
-          </label>
-          <label>
             Сложность
             <select v-model="form.difficulty">
               <option value="easy">Лёгкое</option>
@@ -865,14 +858,6 @@ onMounted(() => {
             <input :value="formAnswerType" readonly />
           </label>
           <label>
-            Статус
-            <select v-model="form.status">
-              <option value="draft">Черновик</option>
-              <option value="published">Опубликовано</option>
-              <option value="archived">Архив</option>
-            </select>
-          </label>
-          <label>
             Источник
             <input v-model="form.source" placeholder="Источник" required />
           </label>
@@ -880,18 +865,37 @@ onMounted(() => {
             Ссылка на источник
             <input v-model="form.source_ref" placeholder="Ссылка на источник" />
           </label>
-          <label>
-            Отображаемый ответ
-            <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
+          <label class="admin-wide admin-topic">
+            Тема
+            <select v-model="form.topic_id">
+              <option value="">Без темы</option>
+              <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topic.code }}. {{ topic.title }}</option>
+            </select>
           </label>
-          <label class="admin-wide">
-            Эталонное решение
-            <textarea
-              v-model="form.reference_solution_md"
-              rows="6"
-              placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
-            ></textarea>
-          </label>
+          <div class="admin-pair">
+            <div class="admin-pair__left">
+              <label class="admin-pair__answer">
+                Отображаемый ответ
+                <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
+              </label>
+              <label>
+                Статус
+                <select v-model="form.status">
+                  <option value="draft">Черновик</option>
+                  <option value="published">Опубликовано</option>
+                  <option value="archived">Архив</option>
+                </select>
+              </label>
+            </div>
+            <label class="admin-pair__solution">
+              Эталонное решение
+              <textarea
+                v-model="form.reference_solution_md"
+                rows="6"
+                placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
+              ></textarea>
+            </label>
+          </div>
           <div class="admin-field answer-spec">
             <span class="answer-spec__title">Правила проверки ответа</span>
             <label>

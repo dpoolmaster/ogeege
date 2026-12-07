@@ -5,6 +5,7 @@
   --pico-form-element-spacing-horizontal: 0.55rem;
   --pico-typography-spacing-vertical: 0.5rem;
   --pico-typography-spacing-top: 0.75rem;
+  --admin-answer-bg: #e7f5e9;
 }
 
 body {
@@ -844,6 +845,44 @@ body {
 
 .task-dialog__body .admin-form .admin-field {
   grid-column: 1 / -1;
+}
+
+.task-dialog__body .admin-form label.admin-topic select {
+  align-self: flex-start;
+  width: auto;
+  max-width: 100%;
+}
+
+.task-dialog__body .admin-form .admin-pair {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.5rem 0.75rem;
+  align-items: start;
+}
+
+.task-dialog__body .admin-form .admin-pair__left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.task-dialog__body .admin-form .admin-pair__answer input:not([type="checkbox"]):not([type="radio"]) {
+  height: auto;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 1.1rem;
+  background-color: var(--admin-answer-bg);
+}
+
+.task-dialog__body .admin-form .admin-pair__solution textarea {
+  min-height: 8rem;
+}
+
+@media (max-width: 900px) {
+  .task-dialog__body .admin-form .admin-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .task-dialog__footer {
