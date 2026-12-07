@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
+import { kimNumberLabel } from '../labels'
 
 const items = ref([])
 const examYears = ref([])
@@ -29,9 +30,7 @@ const examYearLabels = computed(() => {
 const kimNumberLabels = computed(() => {
   const map = {}
   for (const number of kimNumbers.value) {
-    map[number.id] = number.title
-      ? `№${number.number}. ${number.title}`
-      : `№${number.number} (часть ${number.part})`
+    map[number.id] = kimNumberLabel(number)
   }
   return map
 })

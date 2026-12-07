@@ -142,10 +142,9 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		return err
 	}
 
-	for _, kim := range kimNumbers {
-		if _, err := service.SetKimTopics(ctx, kim.ID, []content.KimTopicInput{{TopicID: child.ID, Weight: 1}}); err != nil {
-			return fmt.Errorf("связать тему с номером КИМ %d: %w", kim.Number, err)
-		}
+	topicsByKim, err := kimTopics(ctx, service, kimNumbers)
+	if err != nil {
+		return err
 	}
 
 	for _, topic := range []content.Topic{parent, child} {
@@ -154,18 +153,51 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		}
 	}
 
-	published, err := ensureTasks(ctx, service, spec.code, examYear.ID, kimNumbers, child.ID)
+	published, err := ensureTasks(ctx, service, spec.code, examYear.ID, kimNumbers, topicsByKim)
 	if err != nil {
 		return err
 	}
 
-	if err := ensureVariant(ctx, service, examYear, kimNumbers); err != nil {
-		return err
+	if len(published) > 0 {
+		if err := ensureVariant(ctx, service, examYear, kimNumbers); err != nil {
+			if !errors.Is(err, content.ErrInsufficient) {
+				return err
+			}
+			logger.Info("демонстрационный пробник не создан: не хватает опубликованных заданий", "code", spec.code)
+		}
 	}
 
 	logger.Info("контент трека подготовлен", "code", spec.code, "year", year, "kim_numbers", len(kimNumbers), "tasks", len(published))
 
 	return nil
+}
+
+// kimTopics возвращает по теме для демонстрационного задания каждого номера КИМ.
+// Связи тем с номерами КИМ настраивает методист в админке, seed их только читает:
+// демонстрационное задание получает номер КИМ, у которого связь уже есть.
+func kimTopics(ctx context.Context, service *content.Service, kimNumbers []content.KimNumber) (map[uuid.UUID]uuid.UUID, error) {
+	topics := make(map[uuid.UUID]uuid.UUID, len(kimNumbers))
+	for _, kim := range kimNumbers {
+		links, err := service.ListKimTopics(ctx, kim.ID)
+		if err != nil {
+			return nil, fmt.Errorf("прочитать темы номера КИМ %d: %w", kim.Number, err)
+		}
+		if topicID, ok := demoTaskTopic(links); ok {
+			topics[kim.ID] = topicID
+		}
+	}
+
+	return topics, nil
+}
+
+// demoTaskTopic выбирает тему демонстрационного задания: первую связанную тему.
+// Если связей нет, демонстрационное задание для номера КИМ не создаётся.
+func demoTaskTopic(links []content.KimTopic) (uuid.UUID, bool) {
+	if len(links) == 0 {
+		return uuid.Nil, false
+	}
+
+	return links[0].TopicID, true
 }
 
 func ensureTopic(ctx context.Context, service *content.Service, examID uuid.UUID, parentID *uuid.UUID, code, title string, order int) (content.Topic, error) {
@@ -239,9 +271,13 @@ func ensureTheory(ctx context.Context, service *content.Service, topic content.T
 	return nil
 }
 
-func ensureTasks(ctx context.Context, service *content.Service, code string, examYearID uuid.UUID, kimNumbers []content.KimNumber, topicID uuid.UUID) ([]content.Task, error) {
+func ensureTasks(ctx context.Context, service *content.Service, code string, examYearID uuid.UUID, kimNumbers []content.KimNumber, topicsByKim map[uuid.UUID]uuid.UUID) ([]content.Task, error) {
 	published := make([]content.Task, 0, len(kimNumbers))
 	for _, kim := range kimNumbers {
+		topicID, ok := topicsByKim[kim.ID]
+		if !ok {
+			continue
+		}
 		statement := fmt.Sprintf("Демонстрационное задание трека %s №%d. Вычислите $%d + %d$.", code, kim.Number, kim.Number, kim.Number)
 		hash := content.ContentHash(statement)
 		reference := referenceSolution(kim)
@@ -281,11 +317,13 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 	}
 
 	if len(kimNumbers) > 0 {
-		choice, err := ensureChoiceTask(ctx, service, examYearID, kimNumbers[0], topicID)
-		if err != nil {
-			return nil, err
+		if topicID, ok := topicsByKim[kimNumbers[0].ID]; ok {
+			choice, err := ensureChoiceTask(ctx, service, examYearID, kimNumbers[0], topicID)
+			if err != nil {
+				return nil, err
+			}
+			published = append(published, *choice)
 		}
-		published = append(published, *choice)
 	}
 
 	return published, nil

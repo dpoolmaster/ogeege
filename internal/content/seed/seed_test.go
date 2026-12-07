@@ -3,6 +3,10 @@ package seed
 import (
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"oge-ege/internal/content"
 )
 
 func TestTracksHaveImportPreset(t *testing.T) {
@@ -13,6 +17,42 @@ func TestTracksHaveImportPreset(t *testing.T) {
 			}
 			if track.projectGUID == "" {
 				t.Fatal("не задан проект банка")
+			}
+		})
+	}
+}
+
+func TestDemoTaskTopic(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	other := uuid.Must(uuid.NewV7())
+
+	tests := []struct {
+		name  string
+		links []content.KimTopic
+		want  uuid.UUID
+		ok    bool
+	}{
+		{
+			name:  "связей нет",
+			links: nil,
+			ok:    false,
+		},
+		{
+			name:  "берётся первая связанная тема",
+			links: []content.KimTopic{{TopicID: topicID}, {TopicID: other}},
+			want:  topicID,
+			ok:    true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := demoTaskTopic(test.links)
+			if ok != test.ok {
+				t.Fatalf("признак найденной темы = %v, ожидалось %v", ok, test.ok)
+			}
+			if got != test.want {
+				t.Fatalf("тема демонстрационного задания = %s, ожидалось %s", got, test.want)
 			}
 		})
 	}

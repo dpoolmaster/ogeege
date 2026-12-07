@@ -6,6 +6,12 @@
   --pico-typography-spacing-vertical: 0.5rem;
   --pico-typography-spacing-top: 0.75rem;
   --admin-answer-bg: #e7f5e9;
+  --admin-status-draft-bg: #fbe3e3;
+  --admin-status-draft-border: #e3a3a3;
+  --admin-status-draft-color: #8a1f1f;
+  --admin-status-archived-bg: #e4e4e4;
+  --admin-status-archived-border: #b9b9b9;
+  --admin-status-archived-color: #3f3f3f;
 }
 
 body {
@@ -877,6 +883,67 @@ body {
 
 .task-dialog__body .admin-form .admin-pair__solution textarea {
   min-height: 8rem;
+  background-color: var(--admin-answer-bg);
+}
+
+.admin-status-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.admin-status-field__label {
+  line-height: 1.2;
+}
+
+.admin-status-toggle {
+  width: auto;
+  align-self: flex-start;
+  margin: 0;
+  padding: 0.4rem 1rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: var(--pico-border-radius);
+  cursor: pointer;
+}
+
+/* В таблице кнопка подчиняется размеру остальных кнопок действий. */
+.admin-actions .admin-status-toggle {
+  padding: 0.25rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.admin-status-toggle--draft {
+  background-color: var(--admin-status-draft-bg);
+  border-color: var(--admin-status-draft-border);
+  color: var(--admin-status-draft-color);
+}
+
+.admin-status-toggle--published {
+  background-color: var(--admin-answer-bg);
+  border-color: #a9d3ae;
+  color: #1f5c28;
+}
+
+.admin-status-toggle--archived {
+  background-color: var(--admin-status-archived-bg);
+  border-color: var(--admin-status-archived-border);
+  color: var(--admin-status-archived-color);
+}
+
+.admin-status-toggle:hover {
+  filter: brightness(0.96);
+}
+
+.admin-status-toggle:active {
+  filter: brightness(0.9);
+}
+
+.admin-status-toggle:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
 }
 
 @media (max-width: 900px) {
@@ -1202,6 +1269,10 @@ body {
   color: var(--pico-muted-color);
 }
 
+.admin-hint--warn {
+  color: var(--admin-status-draft-color);
+}
+
 .kim-topic-codes {
   margin: 0.35rem 0 0;
   font-size: 0.8rem;
@@ -1255,4 +1326,20 @@ body {
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
   object-fit: contain;
+}
+
+/* Длинные названия тем не должны растягивать таблицу: ячейка ограничена
+   по ширине, полный текст остаётся в подсказке. */
+.admin-topic-cell {
+  max-width: 14rem;
+  font-size: 0.85rem;
+}
+
+.admin-topic-cell span {
+  display: -webkit-box;
+  overflow: hidden;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }

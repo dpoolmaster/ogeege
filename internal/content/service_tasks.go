@@ -341,7 +341,10 @@ func (s *Service) DraftTask(ctx context.Context, id uuid.UUID) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	blockers = withoutKind(blockers, RelatedVariants)
+	// Вариант и элемент импорта лишь ссылаются на задание, а не используют его:
+	// возврат в черновик ничего не удаляет, поэтому блокировать может только
+	// фактическое использование задания (например, в сессиях учеников).
+	blockers = withoutKinds(blockers, RelatedVariants, RelatedImportItems)
 	if len(blockers) > 0 {
 		return nil, &DeleteConflictError{
 			Message: "Нельзя вернуть задание в черновик: оно используется",
@@ -384,10 +387,15 @@ func (s *Service) DeleteTask(ctx context.Context, id uuid.UUID) error {
 	return s.repo.DeleteTask(ctx, s.db, id)
 }
 
-func withoutKind(items []RelatedObject, kind string) []RelatedObject {
+func withoutKinds(items []RelatedObject, kinds ...string) []RelatedObject {
+	excluded := make(map[string]struct{}, len(kinds))
+	for _, kind := range kinds {
+		excluded[kind] = struct{}{}
+	}
+
 	result := make([]RelatedObject, 0, len(items))
 	for _, item := range items {
-		if item.Kind == kind {
+		if _, skip := excluded[item.Kind]; skip {
 			continue
 		}
 		result = append(result, item)

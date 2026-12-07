@@ -41,6 +41,41 @@ func TestDraftTaskUsage(t *testing.T) {
 			t.Fatal("задание не переведено в черновик")
 		}
 	})
+
+	t.Run("элемент импорта не блокирует снятие", func(t *testing.T) {
+		repo := &taskStatusRepo{
+			task: &Task{ID: taskID, Status: StatusArchived},
+		}
+		repo.blockers = []RelatedObject{{Kind: RelatedImportItems, Filter: "task_id", ID: taskID, Count: 1}}
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+		task, err := service.DraftTask(context.Background(), taskID)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if task.Status != StatusDraft || !repo.updated {
+			t.Fatal("задание не переведено в черновик")
+		}
+	})
+
+	t.Run("использование в сессии блокирует снятие вместе с элементом импорта", func(t *testing.T) {
+		repo := &taskStatusRepo{task: &Task{ID: taskID, Status: StatusPublished}}
+		repo.blockers = []RelatedObject{{Kind: RelatedImportItems, Filter: "task_id", ID: taskID, Count: 1}}
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+		service.SetUsageChecker(&fakeUsage{task: Usage{SessionItems: 2}}, nil)
+
+		_, err := service.DraftTask(context.Background(), taskID)
+		var conflict *DeleteConflictError
+		if !errors.As(err, &conflict) {
+			t.Fatalf("ожидался конфликт, получено %v", err)
+		}
+		if len(conflict.Related) != 1 || conflict.Related[0].Kind != RelatedSessionItems {
+			t.Fatalf("связанные данные = %+v", conflict.Related)
+		}
+		if repo.updated {
+			t.Fatal("статус изменён, хотя задание используется")
+		}
+	})
 }
 
 func TestDraftVariantUsage(t *testing.T) {

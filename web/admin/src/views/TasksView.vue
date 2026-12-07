@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import Editor from '../components/Editor.vue'
 import ErrorToast from '../components/ErrorToast.vue'
+import { kimNumberLabel } from '../labels'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,6 +71,28 @@ const statusLabels = {
   archived: 'Архив'
 }
 
+const statusOrder = ['draft', 'published', 'archived']
+
+const statusEndpoints = {
+  draft: 'draft',
+  published: 'publish',
+  archived: 'archive'
+}
+
+function nextStatus(status) {
+  const index = statusOrder.indexOf(status)
+  if (index === -1) return statusOrder[0]
+  return statusOrder[(index + 1) % statusOrder.length]
+}
+
+function nextStatusLabel() {
+  return statusLabels[nextStatus(form.status)]
+}
+
+function cycleStatus() {
+  form.status = nextStatus(form.status)
+}
+
 const examTitles = computed(() => {
   const map = {}
   for (const exam of exams.value) map[exam.id] = exam.title
@@ -88,9 +111,15 @@ const examYearLabels = computed(() => {
 const kimNumberLabels = computed(() => {
   const map = {}
   for (const number of kimNumbers.value) {
-    map[number.id] = number.title
-      ? `№${number.number}. ${number.title}`
-      : `№${number.number} (часть ${number.part})`
+    map[number.id] = kimNumberLabel(number)
+  }
+  return map
+})
+
+const topicLabels = computed(() => {
+  const map = {}
+  for (const topic of topics.value) {
+    map[topic.id] = `${topic.code}. ${topic.title}`
   }
   return map
 })
@@ -329,6 +358,35 @@ const formTopics = computed(() => {
   return topics.value.filter((topic) => topic.exam_id === year.exam_id)
 })
 
+// Связи тем с номером КИМ подгружаются для выбранного номера, чтобы заранее
+// предупредить о невозможности публикации, а не после неудачного сохранения.
+const kimTopicLinks = reactive({ kimID: '', loaded: false, topicIDs: [] })
+
+const topicNotLinkedToKim = computed(() => {
+  if (!form.topic_id || !form.kim_number_id) return false
+  if (kimTopicLinks.kimID !== form.kim_number_id || !kimTopicLinks.loaded) return false
+  return !kimTopicLinks.topicIDs.includes(form.topic_id)
+})
+
+async function loadKimTopicLinks(kimID) {
+  kimTopicLinks.kimID = kimID || ''
+  kimTopicLinks.loaded = false
+  kimTopicLinks.topicIDs = []
+  if (!kimID) return
+  try {
+    const data = await api(`/admin/kim-numbers/${kimID}/topics`)
+    if (kimTopicLinks.kimID !== kimID) return
+    kimTopicLinks.topicIDs = (data.items || []).map((link) => link.topic_id)
+    kimTopicLinks.loaded = true
+  } catch {
+    // Предупреждение необязательное: при ошибке просто не показываем его,
+    // сохранение всё равно проверит связи на сервере.
+    kimTopicLinks.loaded = false
+  }
+}
+
+watch(() => form.kim_number_id, loadKimTopicLinks)
+
 const imagePattern = /!\[[^\]]*\]\(([^)\s]+)\)/
 
 function statusLabel(status) {
@@ -555,25 +613,20 @@ async function save() {
 
 async function applyStatus(task, desired) {
   if (!desired || desired === task.status) return
-  if (desired === 'published') {
-    await api(`/admin/tasks/${task.id}/publish`, { method: 'POST' })
-  } else if (desired === 'archived') {
-    await api(`/admin/tasks/${task.id}/archive`, { method: 'POST' })
-  } else if (desired === 'draft') {
-    await api(`/admin/tasks/${task.id}/draft`, { method: 'POST' })
+  await api(`/admin/tasks/${task.id}/${statusEndpoints[desired]}`, { method: 'POST' })
+}
+
+// Переключение статуса из списка: та же логика, что у кнопки в диалоге.
+async function cycleItemStatus(item) {
+  const target = nextStatus(item.status)
+  if (!statusEndpoints[target]) return
+  error.value = ''
+  try {
+    await api(`/admin/tasks/${item.id}/${statusEndpoints[target]}`, { method: 'POST' })
+    await load()
+  } catch (err) {
+    error.value = err.message
   }
-}
-
-async function publish(item) {
-  await act(`/admin/tasks/${item.id}/publish`, 'POST')
-}
-
-async function archive(item) {
-  await act(`/admin/tasks/${item.id}/archive`, 'POST')
-}
-
-async function toDraft(item) {
-  await act(`/admin/tasks/${item.id}/draft`, 'POST')
 }
 
 async function remove(item) {
@@ -587,16 +640,6 @@ async function remove(item) {
   } catch (err) {
     actionError.value = err.message
     actionDetails.value = err.details || []
-  }
-}
-
-async function act(path, method) {
-  error.value = ''
-  try {
-    await api(path, { method })
-    await load()
-  } catch (err) {
-    error.value = err.message
   }
 }
 
@@ -727,7 +770,7 @@ onMounted(() => {
     </p>
     <div v-else class="admin-table-scroll">
       <table>
-        <thead><tr><th>Условие</th><th>Год / КИМ</th><th>Код ФИПИ</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
+        <thead><tr><th>Условие</th><th>Год / КИМ</th><th>Тема</th><th>Код ФИПИ</th><th>Статус</th><th>Версия</th><th></th></tr></thead>
         <tbody>
           <tr v-for="item in items" :key="item.id">
             <td>
@@ -737,6 +780,10 @@ onMounted(() => {
             <td>
               <div>{{ examYearLabels[item.exam_year_id] || '—' }}</div>
               <div class="admin-hint">{{ kimNumberLabels[item.kim_number_id] || '—' }}</div>
+            </td>
+            <td class="admin-topic-cell">
+              <span v-if="item.topic_id" :title="topicLabels[item.topic_id]">{{ topicLabels[item.topic_id] || '—' }}</span>
+              <span v-else>—</span>
             </td>
             <td>
               <a v-if="item.external_url" :href="item.external_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.external_url }}</a>
@@ -753,11 +800,18 @@ onMounted(() => {
               <div v-if="incompleteReasons(item).length" class="admin-hint">{{ incompleteReasons(item).join(', ') }}</div>
             </td>
             <td>{{ item.version }}</td>
-            <td class="admin-actions">
+            <td class="admin-actions admin-actions--nowrap">
               <button @click="edit(item)">Изменить</button>
-              <button v-if="item.status !== 'published'" @click="publish(item)">Опубликовать</button>
-              <button v-if="item.status === 'published'" class="secondary" @click="archive(item)">В архив</button>
-              <button v-if="item.status !== 'draft'" class="secondary" @click="toDraft(item)">В черновик</button>
+              <button
+                type="button"
+                class="admin-status-toggle"
+                :class="`admin-status-toggle--${item.status}`"
+                :title="`Следующий статус: ${statusLabel(nextStatus(item.status))}`"
+                :aria-label="`Статус: ${statusLabel(item.status)}. Нажмите, чтобы переключить на «${statusLabel(nextStatus(item.status))}».`"
+                @click="cycleItemStatus(item)"
+              >
+                {{ statusLabel(item.status) }}
+              </button>
               <button class="secondary" @click="remove(item)">Удалить</button>
             </td>
           </tr>
@@ -871,6 +925,10 @@ onMounted(() => {
               <option value="">Без темы</option>
               <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topic.code }}. {{ topic.title }}</option>
             </select>
+            <span v-if="topicNotLinkedToKim" class="admin-hint admin-hint--warn">
+              Тема не связана с выбранным номером КИМ — опубликовать задание не получится.
+              Свяжите тему с номером в разделе «Номера КИМ».
+            </span>
           </label>
           <div class="admin-pair">
             <div class="admin-pair__left">
@@ -878,14 +936,19 @@ onMounted(() => {
                 Отображаемый ответ
                 <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
               </label>
-              <label>
-                Статус
-                <select v-model="form.status">
-                  <option value="draft">Черновик</option>
-                  <option value="published">Опубликовано</option>
-                  <option value="archived">Архив</option>
-                </select>
-              </label>
+              <div class="admin-status-field">
+                <span class="admin-status-field__label">Статус</span>
+                <button
+                  type="button"
+                  class="admin-status-toggle"
+                  :class="`admin-status-toggle--${form.status}`"
+                  :title="`Следующий статус: ${nextStatusLabel()}`"
+                  :aria-label="`Статус: ${statusLabel(form.status)}. Нажмите, чтобы переключить на «${nextStatusLabel()}».`"
+                  @click="cycleStatus"
+                >
+                  {{ statusLabel(form.status) }}
+                </button>
+              </div>
             </div>
             <label class="admin-pair__solution">
               Эталонное решение
