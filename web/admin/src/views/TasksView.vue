@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import Editor from '../components/Editor.vue'
@@ -36,6 +36,7 @@ const formError = ref('')
 const editingId = ref('')
 const editorOpen = ref(false)
 const dialog = ref(null)
+const referenceInput = ref(null)
 const formSnapshot = ref('')
 const importText = ref('')
 const uploadFile = ref(null)
@@ -541,11 +542,23 @@ function isDirty() {
   return snapshotForm() !== formSnapshot.value
 }
 
+// Поле эталона растёт по содержимому: внутренний скролл в нём не нужен,
+// а рядом уже есть предпросмотр, который тоже тянется по высоте.
+function resizeReference() {
+  const element = referenceInput.value
+  if (!element) return
+  element.style.height = 'auto'
+  element.style.height = `${element.scrollHeight}px`
+}
+
+watch(() => form.reference_solution_md, () => nextTick(resizeReference), { flush: 'post' })
+
 function openDialog() {
   formError.value = ''
   dialog.value?.showModal()
   editorOpen.value = true
   formSnapshot.value = snapshotForm()
+  nextTick(resizeReference)
 }
 
 function closeDialog() {
@@ -1000,6 +1013,7 @@ onMounted(() => {
               <label class="admin-pair__solution-input">
                 Эталонное решение
                 <textarea
+                  ref="referenceInput"
                   v-model="form.reference_solution_md"
                   rows="6"
                   placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
