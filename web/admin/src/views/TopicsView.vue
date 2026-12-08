@@ -270,7 +270,7 @@ async function saveSubtopics() {
       method: 'POST',
       body: JSON.stringify({ answer: answerText.value })
     })
-    notice.value = `Подтемы сохранены: создано ${data.created}, освобождено привязок КИМ ${data.released_kim_links}, КЭС ${data.released_kes_links}.`
+    notice.value = `Подтемы сохранены: создано ${data.created}, обновлено ${data.updated}, удалено ${data.deleted}, освобождено привязок КИМ ${data.released_kim_links}, КЭС ${data.released_kes_links}.`
     await load()
     closeDialog()
   } catch (err) {
@@ -517,8 +517,14 @@ onMounted(() => {
 <template>
   <h2>Темы</h2>
   <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
+  <ErrorToast
+    :message="notice"
+    role="status"
+    variant="success"
+    :duration="10000"
+    @close="notice = ''"
+  />
   <p v-if="error" class="admin-error">{{ error }}</p>
-  <p v-if="notice" role="status">{{ notice }}</p>
   <form class="admin-form" @submit.prevent="load">
     <label>
       Трек

@@ -62,6 +62,8 @@ type ContentProvider interface {
 	ListScoreScales(ctx context.Context, examYearID uuid.UUID) ([]content.ScoreScale, error)
 	ListKimNumbers(ctx context.Context, filter content.KimNumberFilter) ([]content.KimNumber, error)
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
+	ListLearningUnits(ctx context.Context, examYearID uuid.UUID, kinds []string) ([]uuid.UUID, error)
+	ListTopicSubtreeIDs(ctx context.Context, topicID uuid.UUID) ([]uuid.UUID, error)
 	ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.UUID) ([]content.KimTopic, error)
 	ListPublicTasks(ctx context.Context, filter content.TaskFilter) ([]content.Task, error)
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
@@ -164,6 +166,7 @@ type examStructure struct {
 	Exam   content.Exam
 	Year   content.ExamYear
 	Topics []content.Topic
+	Units  map[uuid.UUID]bool
 	Kims   []content.KimNumber
 	Links  []content.KimTopic
 }
@@ -223,7 +226,7 @@ func (s *Service) SetupGoal(ctx context.Context, userID uuid.UUID, in GoalInput)
 		return nil, err
 	}
 
-	priorities := BuildPriorities(structure.Topics, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
+	priorities := BuildPriorities(structure.Topics, structure.Units, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
 	blueprints := BuildWeekBlueprints(now, examDate, in.WeeklyMinutes, priorities, diagnosticDone)
 
 	version := 1
@@ -316,7 +319,7 @@ func (s *Service) Today(ctx context.Context, userID uuid.UUID) (TodayData, error
 	if err != nil {
 		return TodayData{}, err
 	}
-	gaps := BuildGapMap(structure.Topics, structure.Kims, structure.Links, topicMastery, kimMastery, s.clock.Now())
+	gaps := BuildGapMap(structure.Topics, structure.Units, structure.Kims, structure.Links, topicMastery, kimMastery, s.clock.Now())
 	data.Gaps = gaps.Recommendations
 
 	plan, err := s.repo.GetActivePlan(ctx, s.db, userID)
@@ -793,7 +796,7 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 		if err != nil {
 			return nil, err
 		}
-		priorities := BuildPriorities(structure.Topics, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
+		priorities := BuildPriorities(structure.Topics, structure.Units, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
 		diagnosticDone := true
 		if session.Kind == SessionKindMock {
 			diagnosticDone, err = s.repo.HasCompletedDiagnostic(ctx, s.db, userID, session.ExamID)
@@ -1033,7 +1036,7 @@ func (s *Service) Gaps(ctx context.Context, userID uuid.UUID) (GapMapView, error
 		return GapMapView{}, err
 	}
 
-	return BuildGapMap(structure.Topics, structure.Kims, structure.Links, topicMastery, kimMastery, s.clock.Now()), nil
+	return BuildGapMap(structure.Topics, structure.Units, structure.Kims, structure.Links, topicMastery, kimMastery, s.clock.Now()), nil
 }
 
 // PlanView собирает экран недельного плана.
@@ -1172,7 +1175,7 @@ func (s *Service) replan(ctx context.Context, userID uuid.UUID, plan *Plan, forc
 		return nil, err
 	}
 
-	priorities := BuildPriorities(structure.Topics, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
+	priorities := BuildPriorities(structure.Topics, structure.Units, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
 	blueprints := BuildWeekBlueprints(now, plan.ExamDate, plan.WeeklyMinutes, priorities, diagnosticDone)
 
 	newPlan, err := clonePlan(*plan, now)
@@ -1322,8 +1325,7 @@ func (s *Service) loadStructure(ctx context.Context, examID uuid.UUID, year *con
 	if err != nil {
 		return nil, ErrExamUnavailable
 	}
-	examIDCopy := examID
-	topics, err := s.content.ListTopics(ctx, content.TopicFilter{ExamID: &examIDCopy, Limit: contentPageLimit})
+	topics, err := s.listAllTopics(ctx, examID)
 	if err != nil {
 		return nil, err
 	}
@@ -1336,8 +1338,36 @@ func (s *Service) loadStructure(ctx context.Context, examID uuid.UUID, year *con
 	if err != nil {
 		return nil, err
 	}
+	unitIDs, err := s.content.ListLearningUnits(ctx, yearID, supportedKinds())
+	if err != nil {
+		return nil, err
+	}
+	units := make(map[uuid.UUID]bool, len(unitIDs))
+	for _, unitID := range unitIDs {
+		units[unitID] = true
+	}
 
-	return &examStructure{Exam: *exam, Year: *year, Topics: topics, Kims: kims, Links: links}, nil
+	return &examStructure{Exam: *exam, Year: *year, Topics: topics, Units: units, Kims: kims, Links: links}, nil
+}
+
+// listAllTopics читает дерево тем трека по курсору, чтобы ограничение одной
+// страницы не обрезало список учебных единиц.
+func (s *Service) listAllTopics(ctx context.Context, examID uuid.UUID) ([]content.Topic, error) {
+	var (
+		result []content.Topic
+		cursor uuid.UUID
+	)
+	for {
+		page, err := s.content.ListTopics(ctx, content.TopicFilter{ExamID: &examID, Cursor: cursor, Limit: contentPageLimit})
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, page...)
+		if len(page) < contentPageLimit {
+			return result, nil
+		}
+		cursor = page[len(page)-1].ID
+	}
 }
 
 func (s *Service) loadMastery(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]TopicMastery, map[uuid.UUID]KimMastery, error) {
@@ -1406,6 +1436,9 @@ func filterExistingPlanItems(items []PlanItem, structure *examStructure) []PlanI
 			if _, ok := topics[*item.TopicID]; !ok {
 				continue
 			}
+			if !structure.Units[*item.TopicID] {
+				continue
+			}
 		}
 		if item.KimNumberID != nil {
 			if _, ok := kims[*item.KimNumberID]; !ok {
@@ -1418,13 +1451,43 @@ func filterExistingPlanItems(items []PlanItem, structure *examStructure) []PlanI
 	return result
 }
 
+// historicalPlanItems возвращает прошедшие выполненные пункты на узлах,
+// которые перестали быть учебными единицами, но продолжают существовать.
+func historicalPlanItems(items []PlanItem, structure *examStructure, startByWeek map[uuid.UUID]time.Time, currentWeek time.Time) []PlanItem {
+	topics := make(map[uuid.UUID]struct{}, len(structure.Topics))
+	for _, topic := range structure.Topics {
+		topics[topic.ID] = struct{}{}
+	}
+
+	var result []PlanItem
+	for _, item := range items {
+		if item.Status != ItemDone || item.TopicID == nil || structure.Units[*item.TopicID] {
+			continue
+		}
+		if _, ok := topics[*item.TopicID]; !ok {
+			continue
+		}
+		start, ok := startByWeek[item.WeekID]
+		if !ok || !start.Before(currentWeek) {
+			continue
+		}
+		result = append(result, item)
+	}
+
+	return result
+}
+
 func (s *Service) materializePlan(plan Plan, oldWeeks []Week, oldItems []PlanItem, blueprints []WeekBlueprint, structure *examStructure) ([]Week, []PlanItem, error) {
-	oldItems = filterExistingPlanItems(oldItems, structure)
 	currentWeek := WeekStart(plan.CreatedAt)
 	startByWeek := make(map[uuid.UUID]time.Time, len(oldWeeks))
 	for _, week := range oldWeeks {
 		startByWeek[week.ID] = week.WeekStart
 	}
+	// Прошедшие выполненные пункты на узле, переставшем быть учебной единицей,
+	// сохраняются в истории: их нельзя терять при пересчёте.
+	historical := historicalPlanItems(oldItems, structure, startByWeek, currentWeek)
+	oldItems = filterExistingPlanItems(oldItems, structure)
+	oldItems = append(oldItems, historical...)
 	doneByStart := make(map[time.Time][]PlanItem)
 	for _, item := range oldItems {
 		start, ok := startByWeek[item.WeekID]

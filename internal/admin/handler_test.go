@@ -418,3 +418,28 @@ func TestAdminDecideReviewPassesCriteria(t *testing.T) {
 		t.Fatalf("применено: points=%v criteria=%+v", learningAdmin.points, learningAdmin.criteria)
 	}
 }
+
+func TestAdminHandlerReassignTasks(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	contentAdmin := &fakeContent{}
+	service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+	router := newAdminRouter(methodist, contentAdmin, service)
+
+	target := uuid.Must(uuid.NewV7())
+	body := `{"target_topic_id":"` + target.String() + `","query":"дроби"}`
+	rec := perform(t, router, http.MethodPost, "/api/admin/tasks/reassign", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("код = %d, тело %s", rec.Code, rec.Body.String())
+	}
+
+	var response reassignTasksResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("разобрать ответ: %v", err)
+	}
+	if response.Updated != 2 || response.Skipped != 1 {
+		t.Fatalf("ответ = %+v", response)
+	}
+	if contentAdmin.reassigned == nil || contentAdmin.reassigned.TargetTopicID != target {
+		t.Fatalf("запрос не передан в контент: %+v", contentAdmin.reassigned)
+	}
+}

@@ -39,7 +39,7 @@ func TestListKimTopicsByExamYearIntegration(t *testing.T) {
 	year := createYear(t, ctx, service, exam.ID)
 	kim1 := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 	kim2 := createKim(t, ctx, service, year.ID, 2, 1, AnswerTypeShort, 2)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "links", "Связи")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "links", "Связи")
 
 	for _, kim := range []*KimNumber{kim1, kim2} {
 		if _, err := service.SetKimTopics(ctx, kim.ID, []KimTopicInput{{TopicID: topic.ID, Weight: 1}}); err != nil {
@@ -58,7 +58,7 @@ func TestListKimTopicsByExamYearIntegration(t *testing.T) {
 	otherExam := createExam(t, ctx, service, "it_links_other_"+uuid.Must(uuid.NewV7()).String())
 	otherYear := createYear(t, ctx, service, otherExam.ID)
 	otherKim := createKim(t, ctx, service, otherYear.ID, 1, 1, AnswerTypeShort, 1)
-	otherTopic := createTopic(t, ctx, service, otherExam.ID, nil, "other", "Другая")
+	otherTopic := createNestedTopic(t, ctx, service, otherExam.ID, "other", "Другая")
 	if _, err := service.SetKimTopics(ctx, otherKim.ID, []KimTopicInput{{TopicID: otherTopic.ID, Weight: 1}}); err != nil {
 		t.Fatalf("связать чужую тему: %v", err)
 	}

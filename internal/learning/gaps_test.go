@@ -48,8 +48,9 @@ func TestBuildPrioritiesOrdering(t *testing.T) {
 		strong.ID: {TopicID: strong.ID, Mastery: 0.9, Attempts: 5, LastPracticedAt: &now},
 	}
 	weights := map[uuid.UUID]float64{noAttempts.ID: 1, weak.ID: 1, strong.ID: 1}
+	units := map[uuid.UUID]bool{noAttempts.ID: true, weak.ID: true, strong.ID: true}
 
-	priorities := BuildPriorities([]content.Topic{strong, noAttempts, weak}, weights, mastery, now)
+	priorities := BuildPriorities([]content.Topic{strong, noAttempts, weak}, units, weights, mastery, now)
 	if len(priorities) != 3 {
 		t.Fatalf("приоритетов = %d", len(priorities))
 	}
@@ -74,8 +75,9 @@ func TestBuildPrioritiesRecency(t *testing.T) {
 		stale.ID: {TopicID: stale.ID, Mastery: 0.5, Attempts: 3, LastPracticedAt: &old},
 	}
 	weights := map[uuid.UUID]float64{fresh.ID: 1, stale.ID: 1}
+	units := map[uuid.UUID]bool{fresh.ID: true, stale.ID: true}
 
-	priorities := BuildPriorities([]content.Topic{fresh, stale}, weights, mastery, now)
+	priorities := BuildPriorities([]content.Topic{fresh, stale}, units, weights, mastery, now)
 	if priorities[0].TopicID != stale.ID {
 		t.Fatal("давняя практика должна повышать приоритет")
 	}
@@ -90,7 +92,8 @@ func TestBuildGapMapNeutralCell(t *testing.T) {
 	topicMastery := map[uuid.UUID]TopicMastery{topic1.ID: {TopicID: topic1.ID, Mastery: 0.9, Attempts: 1}}
 	kimMastery := map[uuid.UUID]KimMastery{kim1.ID: {KimNumberID: kim1.ID, Mastery: 0.9, Attempts: 1}}
 
-	view := BuildGapMap([]content.Topic{topic1, topic2}, []content.KimNumber{kim1, kim2}, links, topicMastery, kimMastery, time.Now())
+	units := map[uuid.UUID]bool{topic1.ID: true, topic2.ID: true}
+	view := BuildGapMap([]content.Topic{topic1, topic2}, units, []content.KimNumber{kim1, kim2}, links, topicMastery, kimMastery, time.Now())
 	if !view.HasData {
 		t.Fatal("ожидались данные карты")
 	}
@@ -105,7 +108,7 @@ func TestBuildGapMapNeutralCell(t *testing.T) {
 func TestBuildGapMapEmpty(t *testing.T) {
 	topic := content.Topic{ID: uuid.New(), Title: "Тема"}
 	kim := content.KimNumber{ID: uuid.New(), Number: 1}
-	view := BuildGapMap([]content.Topic{topic}, []content.KimNumber{kim}, nil, nil, nil, time.Now())
+	view := BuildGapMap([]content.Topic{topic}, map[uuid.UUID]bool{topic.ID: true}, []content.KimNumber{kim}, nil, nil, nil, time.Now())
 	if view.HasData {
 		t.Fatal("без освоения карта должна быть пустой")
 	}

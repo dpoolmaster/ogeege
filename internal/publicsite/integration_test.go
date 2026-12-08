@@ -217,8 +217,14 @@ func TestDemoStepFlowIntegration(t *testing.T) {
 		t.Fatalf("опубликовать учебный год: %v", err)
 	}
 
+	section, err := contentService.CreateTopic(ctx, content.TopicInput{
+		ExamID: exam.ID, Code: "it_section", Title: "Интеграционный раздел",
+	})
+	if err != nil {
+		t.Fatalf("создать раздел: %v", err)
+	}
 	topic, err := contentService.CreateTopic(ctx, content.TopicInput{
-		ExamID: exam.ID, Code: "it_topic", Title: "Интеграционная тема",
+		ExamID: exam.ID, ParentID: &section.ID, Code: "it_topic", Title: "Интеграционная тема",
 	})
 	if err != nil {
 		t.Fatalf("создать тему: %v", err)

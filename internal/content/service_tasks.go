@@ -517,6 +517,9 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 	if topic.ExamID != year.ExamID {
 		return invalid("topic_id", "тема принадлежит другому треку")
 	}
+	if topic.NodeType == NodeSection {
+		return invalid("topic_id", "раздел не может быть темой задания")
+	}
 
 	if forPublish {
 		if _, err := s.repo.GetKimTopic(ctx, s.db, kim.ID, topic.ID); err != nil {

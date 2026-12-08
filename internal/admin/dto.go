@@ -92,9 +92,41 @@ type subtopicGenerationResponse struct {
 
 type subtopicApplyResponse struct {
 	Created          int `json:"created"`
+	Updated          int `json:"updated"`
+	Deleted          int `json:"deleted"`
 	ReleasedKimLinks int `json:"released_kim_links"`
 	ReleasedKesLinks int `json:"released_kes_links"`
 	ReleasedLinks    int `json:"released_links"`
+}
+
+type kimTopicTransferRequest struct {
+	TopicID string               `json:"topic_id"`
+	Weights []kimTopicWeightItem `json:"weights"`
+}
+
+type kimTopicWeightItem struct {
+	TopicID string  `json:"topic_id"`
+	Weight  float64 `json:"weight"`
+}
+
+type reassignTasksRequest struct {
+	ExamYearID    *string `json:"exam_year_id"`
+	KimNumberID   *string `json:"kim_number_id"`
+	TopicID       *string `json:"topic_id"`
+	Status        *string `json:"status"`
+	Query         string  `json:"query"`
+	TargetTopicID string  `json:"target_topic_id"`
+}
+
+type reassignTaskRejectionResponse struct {
+	TaskID uuid.UUID `json:"task_id"`
+	Reason string    `json:"reason"`
+}
+
+type reassignTasksResponse struct {
+	Updated  int                             `json:"updated"`
+	Skipped  int                             `json:"skipped"`
+	Rejected []reassignTaskRejectionResponse `json:"rejected"`
 }
 
 type taskRequest struct {

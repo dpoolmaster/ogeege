@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
 import ErrorToast from '../components/ErrorToast.vue'
+import { loadAllTopics, topicOptionLabel } from '../topics'
 
 const items = ref([])
 const examYears = ref([])
@@ -17,6 +18,9 @@ const selectedTopics = ref({})
 const topicsLoading = ref(false)
 const topicsBusy = ref(false)
 const topicsError = ref('')
+const topicsWeightSum = computed(() =>
+  Object.values(selectedTopics.value).reduce((sum, weight) => sum + (Number(weight) || 0), 0),
+)
 const form = reactive({
   exam_year_id: '',
   number: 1,
@@ -82,7 +86,7 @@ function examIDForYear(yearID) {
 }
 
 function topicLabel(topic) {
-  return topic.code ? `${topic.code} ${topic.title}` : topic.title
+  return topic.code ? topicOptionLabel(topic) : topic.title
 }
 
 function toggleTopic(topic, checked) {
@@ -105,10 +109,10 @@ async function openTopics(item) {
   try {
     const examID = examIDForYear(item.exam_year_id)
     const [topicData, linkData] = await Promise.all([
-      api('/admin/topics?limit=200' + (examID ? `&exam_id=${examID}` : '')),
+      loadAllTopics(examID ? { exam_id: examID } : {}),
       api(`/admin/kim-numbers/${item.id}/topics`)
     ])
-    allTopics.value = topicData.items || []
+    allTopics.value = topicData || []
     const selected = {}
     for (const link of linkData.items || []) {
       selected[link.topic_id] = link.weight
@@ -242,6 +246,9 @@ onMounted(() => {
       <p v-if="topicsLoading" aria-busy="true">Загрузка...</p>
       <template v-else>
         <p v-if="topicsError" class="admin-error">{{ topicsError }}</p>
+        <p v-if="topicsWeightSum > 1" class="admin-hint admin-hint--warn">
+          Сумма весов связей больше 1: приоритеты повторения могут дублироваться между крупной темой и подтемами.
+        </p>
         <p v-if="!allTopics.length" class="admin-empty">В треке учебного года нет тем.</p>
         <form v-else @submit.prevent="saveTopics">
           <table>
@@ -253,6 +260,8 @@ onMounted(() => {
                   <input
                     type="checkbox"
                     :checked="selectedTopics[topic.id] !== undefined"
+                    :disabled="topic.node_type === 'section' && selectedTopics[topic.id] === undefined"
+                    :title="topic.node_type === 'section' ? 'Раздел нельзя связать с номером КИМ' : ''"
                     @change="toggleTopic(topic, $event.target.checked)"
                   />
                 </td>

@@ -36,7 +36,7 @@ func TestIncompleteTasksFilterIntegration(t *testing.T) {
 	service := NewService(NewPgRepository(), tx, txOnly{tx: tx}, clock.New(), nil, discardLogger())
 	exam := createExam(t, ctx, service, "it_incomplete_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "incomplete", "Неполные задания")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "incomplete", "Неполные задания")
 	shortKim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 	noRubricKim := createKim(t, ctx, service, year.ID, 2, 2, AnswerTypeExtended, 2)
 	withRubricKim := createKim(t, ctx, service, year.ID, 3, 2, AnswerTypeExtended, 2)

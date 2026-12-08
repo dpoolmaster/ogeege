@@ -64,6 +64,7 @@ type fakeContentProvider struct {
 	year           content.ExamYear
 	yearByYear     map[int]content.ExamYear
 	topics         []content.Topic
+	units          []uuid.UUID
 	kims           []content.KimNumber
 	links          []content.KimTopic
 	tasks          []content.Task
@@ -163,6 +164,14 @@ func (f *fakeContentProvider) ListTopics(context.Context, content.TopicFilter) (
 	return f.topics, nil
 }
 
+func (f *fakeContentProvider) ListLearningUnits(context.Context, uuid.UUID, []string) ([]uuid.UUID, error) {
+	return f.units, nil
+}
+
+func (f *fakeContentProvider) ListTopicSubtreeIDs(_ context.Context, topicID uuid.UUID) ([]uuid.UUID, error) {
+	return []uuid.UUID{topicID}, nil
+}
+
 func (f *fakeContentProvider) ListKimTopicsByExamYear(_ context.Context, examYearID uuid.UUID) ([]content.KimTopic, error) {
 	f.lastYearID = examYearID
 
@@ -247,6 +256,7 @@ func TestServiceIntegration(t *testing.T) {
 		exam:   content.Exam{ID: examID, Code: "it_math", Title: "Тестовый трек", Subject: "math", Status: content.StatusPublished},
 		year:   content.ExamYear{ID: yearID, ExamID: examID, Year: 2027, DurationMinutes: 180, Status: content.StatusPublished},
 		topics: []content.Topic{topic1, topic2},
+		units:  []uuid.UUID{topic1.ID, topic2.ID},
 		kims:   []content.KimNumber{kim1, kim2},
 		links: []content.KimTopic{
 			{KimNumberID: kim1.ID, TopicID: topic1.ID, Weight: 1},

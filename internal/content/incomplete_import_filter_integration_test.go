@@ -36,7 +36,7 @@ func TestIncompleteImportItemsFilterIntegration(t *testing.T) {
 	service := NewService(NewPgRepository(), tx, txOnly{tx: tx}, clock.New(), nil, discardLogger())
 	exam := createExam(t, ctx, service, "it_import_incomplete_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "import-incomplete", "Импорт неполных")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "import-incomplete", "Импорт неполных")
 	extendedKim := createKim(t, ctx, service, year.ID, 1, 2, AnswerTypeExtended, 2)
 
 	missingReference, err := service.CreateTask(ctx, TaskInput{

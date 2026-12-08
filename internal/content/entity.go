@@ -408,8 +408,37 @@ type SubtopicInput struct {
 // SubtopicReplacement описывает результат массовой замены подтем.
 type SubtopicReplacement struct {
 	Created          int
+	Updated          int
+	Deleted          int
 	ReleasedKimLinks int
 	ReleasedKesLinks int
+}
+
+// KimTopicTransferInput описывает перенос связей номера КИМ с крупной темы
+// на её подтемы.
+type KimTopicTransferInput struct {
+	TopicID     uuid.UUID
+	KimNumberID uuid.UUID
+	Weights     map[uuid.UUID]float64
+}
+
+// ReassignTasksInput описывает массовое переназначение темы заданий.
+type ReassignTasksInput struct {
+	Filter        TaskFilter
+	TargetTopicID uuid.UUID
+}
+
+// ReassignTasksResult — результат массового переназначения заданий.
+type ReassignTasksResult struct {
+	Updated  int
+	Skipped  int
+	Rejected []ReassignTaskRejection
+}
+
+// ReassignTaskRejection — задание, которое не удалось переназначить.
+type ReassignTaskRejection struct {
+	TaskID uuid.UUID
+	Reason string
 }
 
 // ReleasedLinks возвращает общее число освобождённых привязок.
@@ -609,6 +638,7 @@ type TaskFilter struct {
 	ExamYearID           *uuid.UUID
 	KimNumberID          *uuid.UUID
 	TopicID              *uuid.UUID
+	TopicIDs             []uuid.UUID
 	Status               *Status
 	Query                string
 	Kinds                []string

@@ -54,6 +54,9 @@ type Repository interface {
 	TopicSubtreeMaxDepth(ctx context.Context, q db.Querier, id uuid.UUID) (int, error)
 	RecomputeTopicSubtreeTypes(ctx context.Context, q db.Querier, id uuid.UUID, rootDepth int) error
 	IsTopicDescendant(ctx context.Context, q db.Querier, ancestorID, candidateID uuid.UUID) (bool, error)
+	ListTopicSubtreeIDs(ctx context.Context, q db.Querier, topicID uuid.UUID) ([]uuid.UUID, error)
+	TopicHasSubtopicUnits(ctx context.Context, q db.Querier, topicID, examYearID uuid.UUID, kinds []string) (bool, error)
+	ListLearningUnits(ctx context.Context, q db.Querier, examYearID uuid.UUID, kinds []string) ([]uuid.UUID, error)
 	CountTopicReferences(ctx context.Context, q db.Querier, ids []uuid.UUID) (int, int, error)
 	ListDeleteBlockers(ctx context.Context, q db.Querier, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error)
 	ListImageReferences(ctx context.Context, q db.Querier, key string) ([]ImageReference, error)
@@ -559,6 +562,14 @@ func nullableUUIDPtr(id *uuid.UUID) any {
 }
 
 func nullableStrings(values []string) any {
+	if len(values) == 0 {
+		return nil
+	}
+
+	return values
+}
+
+func nullableUUIDs(values []uuid.UUID) any {
 	if len(values) == 0 {
 		return nil
 	}

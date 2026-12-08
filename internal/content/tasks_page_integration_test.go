@@ -36,7 +36,7 @@ func TestListTasksPageIntegration(t *testing.T) {
 	service := NewService(NewPgRepository(), tx, txOnly{tx: tx}, clock.New(), nil, discardLogger())
 	exam := createExam(t, ctx, service, "it_tasks_page_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "page", "Пагинация")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "page", "Пагинация")
 	mainKim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 	otherKim := createKim(t, ctx, service, year.ID, 2, 1, AnswerTypeShort, 1)
 

@@ -36,7 +36,7 @@ func TestConfirmImportItemAnswerCreatesTaskIntegration(t *testing.T) {
 	service := NewService(NewPgRepository(), tx, txOnly{tx: tx}, clock.New(), nil, discardLogger())
 	exam := createExam(t, ctx, service, "it_confirm_answer_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "confirm-answer", "Ручное подтверждение")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "confirm-answer", "Ручное подтверждение")
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 
 	now := clock.New().Now()

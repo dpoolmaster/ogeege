@@ -50,6 +50,7 @@ type ContentAdmin interface {
 	ListKimTopics(ctx context.Context, kimNumberID uuid.UUID) ([]content.KimTopic, error)
 	ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimTopicCode, error)
 	SetKimTopics(ctx context.Context, kimNumberID uuid.UUID, topics []content.KimTopicInput) ([]content.KimTopic, error)
+	TransferKimTopicsToSubtopics(ctx context.Context, in content.KimTopicTransferInput) ([]content.KimTopic, error)
 
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
 	GetTopic(ctx context.Context, id uuid.UUID) (*content.Topic, error)
@@ -72,6 +73,7 @@ type ContentAdmin interface {
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	CreateTask(ctx context.Context, in content.TaskInput) (*content.Task, error)
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
+	ReassignTasksTopic(ctx context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error)
 	PublishTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	ArchiveTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	DraftTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
@@ -619,6 +621,26 @@ func (s *Service) SetKimTopics(ctx context.Context, actor Actor, kimNumberID uui
 	return links, nil
 }
 
+// TransferKimTopicsToSubtopics переносит связи номера КИМ на подтемы и пишет аудит.
+func (s *Service) TransferKimTopicsToSubtopics(ctx context.Context, actor Actor, in content.KimTopicTransferInput) ([]content.KimTopic, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	before, err := s.content.ListKimTopics(ctx, in.KimNumberID)
+	if err != nil {
+		return nil, err
+	}
+	links, err := s.content.TransferKimTopicsToSubtopics(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	topicID := in.TopicID
+	s.recordAudit(ctx, actor, "transfer_kim_topics", "topic", &topicID, before, links)
+
+	return links, nil
+}
+
 // CreateTopic создаёт тему и пишет аудит.
 func (s *Service) CreateTopic(ctx context.Context, actor Actor, in content.TopicInput) (*content.Topic, error) {
 	if err := requireContent(actor); err != nil {
@@ -814,6 +836,22 @@ func (s *Service) UpdateTask(ctx context.Context, actor Actor, id uuid.UUID, in 
 	s.recordAudit(ctx, actor, "update", "task", &id, before, task)
 
 	return task, nil
+}
+
+// ReassignTasksTopic переназначает тему набора заданий и пишет аудит.
+func (s *Service) ReassignTasksTopic(ctx context.Context, actor Actor, in content.ReassignTasksInput) (*content.ReassignTasksResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	result, err := s.content.ReassignTasksTopic(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	target := in.TargetTopicID
+	s.recordAudit(ctx, actor, "reassign_tasks", "topic", &target, in.Filter, result)
+
+	return result, nil
 }
 
 // PublishTask публикует задание и пишет аудит.

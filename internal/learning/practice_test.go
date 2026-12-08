@@ -76,13 +76,29 @@ type practiceContent struct {
 	options    map[uuid.UUID][]content.TaskOption
 	filtered   []content.Task
 	lastFilter content.TaskFilter
+	subtree    map[uuid.UUID][]uuid.UUID
+}
+
+func (f *practiceContent) ListTopicSubtreeIDs(_ context.Context, topicID uuid.UUID) ([]uuid.UUID, error) {
+	if ids, ok := f.subtree[topicID]; ok {
+		return ids, nil
+	}
+
+	return []uuid.UUID{topicID}, nil
 }
 
 func (f *practiceContent) ListPublicTasks(_ context.Context, filter content.TaskFilter) ([]content.Task, error) {
 	f.lastFilter = filter
+	allowedTopics := make(map[uuid.UUID]bool, len(filter.TopicIDs))
+	for _, id := range filter.TopicIDs {
+		allowedTopics[id] = true
+	}
 	result := make([]content.Task, 0, len(f.tasks))
 	for _, task := range f.tasks {
 		if filter.TopicID != nil && (task.TopicID == nil || *task.TopicID != *filter.TopicID) {
+			continue
+		}
+		if len(filter.TopicIDs) > 0 && (task.TopicID == nil || !allowedTopics[*task.TopicID]) {
 			continue
 		}
 		if filter.KimNumberID != nil && task.KimNumberID != *filter.KimNumberID {
@@ -160,6 +176,56 @@ func TestStartPracticeByTopic(t *testing.T) {
 	}
 	if len(repo.items) != defaultPracticeSize {
 		t.Fatalf("заданий = %d, ожидалось %d", len(repo.items), defaultPracticeSize)
+	}
+}
+
+func TestStartPracticeByTopicSubtree(t *testing.T) {
+	service, repo, provider, _, _, largeTopic, kim := practiceFixture(t, 0)
+
+	subtopic := content.Topic{ID: uuid.New(), ExamID: largeTopic.ExamID, ParentID: &largeTopic.ID, Code: "sub", Title: "Подтема"}
+	other := content.Topic{ID: uuid.New(), ExamID: largeTopic.ExamID, Code: "other", Title: "Другая"}
+	provider.topics = []content.Topic{largeTopic, subtopic, other}
+
+	addTask := func(topicID uuid.UUID, count int) {
+		for i := 0; i < count; i++ {
+			task := content.Task{
+				ID: uuid.New(), ExamYearID: provider.year.ID, KimNumberID: kim.ID, TopicID: &topicID,
+				Difficulty: content.DifficultyEasy, StatementMD: "Задание",
+				AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["1"]}`),
+				Status:     content.StatusPublished, IsPublic: true, Version: 1,
+			}
+			provider.tasks = append(provider.tasks, task)
+			provider.byID[task.ID] = task
+		}
+	}
+	addTask(subtopic.ID, 3)
+	addTask(other.ID, 2)
+	provider.subtree = map[uuid.UUID][]uuid.UUID{largeTopic.ID: {largeTopic.ID, subtopic.ID}}
+
+	if _, err := service.StartPractice(context.Background(), uuid.New(), PracticeInput{TopicID: &largeTopic.ID}); err != nil {
+		t.Fatalf("практика по крупной теме: %v", err)
+	}
+	if len(repo.items) != 3 {
+		t.Fatalf("заданий = %d, ожидалось 3 задания подтемы", len(repo.items))
+	}
+
+	repo.items = nil
+	if _, err := service.StartPractice(context.Background(), uuid.New(), PracticeInput{TopicID: &subtopic.ID}); err != nil {
+		t.Fatalf("практика по подтеме: %v", err)
+	}
+	if len(repo.items) != 3 {
+		t.Fatalf("заданий подтемы = %d, ожидалось 3", len(repo.items))
+	}
+}
+
+func TestStartPracticeRejectsSection(t *testing.T) {
+	service, _, provider, _, _, topic, _ := practiceFixture(t, 1)
+	provider.topics = []content.Topic{{ID: topic.ID, ExamID: topic.ExamID, Title: "Раздел", NodeType: content.NodeSection}}
+
+	_, err := service.StartPractice(context.Background(), uuid.New(), PracticeInput{TopicID: &topic.ID})
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Field != "topic_id" {
+		t.Fatalf("ошибка = %v, ожидалась ошибка валидации topic_id", err)
 	}
 }
 

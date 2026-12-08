@@ -26,6 +26,22 @@ type fakeContent struct {
 	tasks       []content.Task
 	taskTotal   int
 	lastFilter  content.TaskFilter
+	reassigned  *content.ReassignTasksInput
+	transferred *content.KimTopicTransferInput
+}
+
+func (f *fakeContent) ReassignTasksTopic(_ context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error) {
+	f.reassigned = &in
+	return &content.ReassignTasksResult{Updated: 2, Skipped: 1}, nil
+}
+
+func (f *fakeContent) ListKimTopics(_ context.Context, _ uuid.UUID) ([]content.KimTopic, error) {
+	return nil, nil
+}
+
+func (f *fakeContent) TransferKimTopicsToSubtopics(_ context.Context, in content.KimTopicTransferInput) ([]content.KimTopic, error) {
+	f.transferred = &in
+	return nil, nil
 }
 
 func (f *fakeContent) ListTasks(_ context.Context, filter content.TaskFilter) ([]content.Task, error) {
@@ -362,5 +378,51 @@ func TestSetUserStatusAnonymizedRunsDeletion(t *testing.T) {
 	}
 	if len(deleter.calls) != 1 || deleter.calls[0] != userID {
 		t.Fatalf("сценарий удаления не вызван: %v", deleter.calls)
+	}
+}
+
+func TestReassignTasksTopicWritesAudit(t *testing.T) {
+	contentAdmin := &fakeContent{}
+	audit := &fakeAuditRepo{}
+	service := newAdminService(contentAdmin, newFakeUsers(), audit)
+
+	target := uuid.Must(uuid.NewV7())
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	result, err := service.ReassignTasksTopic(context.Background(), actor, content.ReassignTasksInput{
+		Filter:        content.TaskFilter{Query: "дроби"},
+		TargetTopicID: target,
+	})
+	if err != nil {
+		t.Fatalf("переназначить задания: %v", err)
+	}
+	if result.Updated != 2 || result.Skipped != 1 {
+		t.Fatalf("результат = %+v", result)
+	}
+	if len(audit.entries) != 1 {
+		t.Fatalf("записей аудита = %d, ожидалась 1", len(audit.entries))
+	}
+	entry := audit.entries[0]
+	if entry.Action != "reassign_tasks" || entry.EntityID == nil || *entry.EntityID != target {
+		t.Fatalf("аудит = %+v", entry)
+	}
+}
+
+func TestTransferKimTopicsWritesAudit(t *testing.T) {
+	contentAdmin := &fakeContent{}
+	audit := &fakeAuditRepo{}
+	service := newAdminService(contentAdmin, newFakeUsers(), audit)
+
+	topicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	if _, err := service.TransferKimTopicsToSubtopics(context.Background(), actor, content.KimTopicTransferInput{
+		TopicID:     topicID,
+		KimNumberID: kimID,
+		Weights:     map[uuid.UUID]float64{uuid.Must(uuid.NewV7()): 1},
+	}); err != nil {
+		t.Fatalf("перенести связи: %v", err)
+	}
+	if len(audit.entries) != 1 || audit.entries[0].Action != "transfer_kim_topics" {
+		t.Fatalf("аудит = %+v", audit.entries)
 	}
 }

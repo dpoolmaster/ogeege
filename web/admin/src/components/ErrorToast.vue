@@ -5,7 +5,9 @@ import { relatedLabel, relatedLink } from '../related'
 const props = defineProps({
   message: { type: String, default: '' },
   details: { type: Array, default: () => [] },
-  duration: { type: Number, default: 6000 }
+  duration: { type: Number, default: 6000 },
+  role: { type: String, default: 'alert' },
+  variant: { type: String, default: 'error' }
 })
 const emit = defineEmits(['close'])
 
@@ -43,7 +45,12 @@ function detailText(item) {
 
 <template>
   <Teleport to="body">
-    <div v-if="message" class="admin-toast" role="alert">
+    <div
+      v-if="message"
+      class="admin-toast"
+      :class="{ 'admin-toast--success': variant === 'success' }"
+      :role="role"
+    >
       <div class="admin-toast__body">
         <span class="admin-toast__text">{{ message }}</span>
         <ul v-if="details.length" class="admin-toast__links">

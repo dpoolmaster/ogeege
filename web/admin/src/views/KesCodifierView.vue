@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
+import { loadAllTopics, topicOptionLabel } from '../topics'
 
 const exams = ref([])
 const examYears = ref([])
@@ -97,8 +98,7 @@ async function loadYears() {
 
 async function loadTopics() {
   try {
-    const data = await api('/admin/topics?limit=200')
-    allTopics.value = data.items || []
+    allTopics.value = await loadAllTopics()
   } catch (err) {
     error.value = err.message
   }
@@ -332,7 +332,7 @@ onMounted(async () => {
               >
                 <option value="">{{ topics.length === 0 ? 'Нет доступных тем' : 'Не сопоставлен' }}</option>
                 <option v-for="topic in topics" :key="topic.id" :value="topic.id">
-                  {{ topic.code }} {{ topic.title }}
+                  {{ topicOptionLabel(topic) }}
                 </option>
               </select>
             </td>

@@ -64,7 +64,11 @@ func TestEnsureVariantIntegration(t *testing.T) {
 	if _, err := service.PublishExamYear(ctx, year.ID); err != nil {
 		t.Fatalf("опубликовать учебный год: %v", err)
 	}
-	topic, err := service.CreateTopic(ctx, content.TopicInput{ExamID: exam.ID, Code: "t", Title: "Тема", OrderIndex: 1})
+	section, err := service.CreateTopic(ctx, content.TopicInput{ExamID: exam.ID, Code: "t-section", Title: "Раздел", OrderIndex: 1})
+	if err != nil {
+		t.Fatalf("создать раздел: %v", err)
+	}
+	topic, err := service.CreateTopic(ctx, content.TopicInput{ExamID: exam.ID, ParentID: &section.ID, Code: "t", Title: "Тема", OrderIndex: 1})
 	if err != nil {
 		t.Fatalf("создать тему: %v", err)
 	}

@@ -361,6 +361,10 @@ body {
   color: var(--pico-del-color);
 }
 
+.admin-toast--success {
+  border-color: var(--pico-ins-color);
+}
+
 .admin-toast__body {
   flex: 1;
   min-width: 0;

@@ -51,7 +51,7 @@ func TestPublicReadingIntegration(t *testing.T) {
 
 	kimOne := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 	kimTwo := createKim(t, ctx, service, year.ID, 2, 1, AnswerTypeShort, 1)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "public", "Публичная тема")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "public", "Публичная тема")
 	for _, kim := range []*KimNumber{kimOne, kimTwo} {
 		if _, err := service.SetKimTopics(ctx, kim.ID, []KimTopicInput{{TopicID: topic.ID, Weight: 1}}); err != nil {
 			t.Fatalf("связать тему с номером КИМ: %v", err)

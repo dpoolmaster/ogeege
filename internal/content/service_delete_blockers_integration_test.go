@@ -45,7 +45,7 @@ func TestDeleteBlockersIntegration(t *testing.T) {
 		t.Fatalf("создать учебный год: %v", err)
 	}
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "blocker", "Тема")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "blocker", "Тема")
 	task := createTask(t, ctx, service, year.ID, kim.ID, topic.ID, "Задание $1+1$")
 
 	assertBlocked := func(name string, err error) {

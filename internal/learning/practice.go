@@ -68,6 +68,9 @@ func (s *Service) PracticeStartData(ctx context.Context, userID uuid.UUID) (Prac
 			if item.Kind != KindPractice && item.Kind != KindTheory {
 				continue
 			}
+			if item.TopicID != nil && !structure.Units[*item.TopicID] {
+				continue
+			}
 			label := fmt.Sprintf("План: %s — %s", weekStart[item.WeekID], planItemTarget(item, topicTitles, kimNumbers))
 			data.Choices = append(data.Choices, PracticeChoice{Value: "plan:" + item.ID.String(), Label: label})
 		}
@@ -76,6 +79,9 @@ func (s *Service) PracticeStartData(ctx context.Context, userID uuid.UUID) (Prac
 	}
 
 	for _, topic := range structure.Topics {
+		if !structure.Units[topic.ID] {
+			continue
+		}
 		data.Choices = append(data.Choices, PracticeChoice{Value: "topic:" + topic.ID.String(), Label: "Тема: " + topic.Title})
 	}
 	for _, kim := range structure.Kims {
@@ -151,6 +157,9 @@ func (s *Service) StartPractice(ctx context.Context, userID uuid.UUID, in Practi
 	if err != nil {
 		return nil, err
 	}
+	if topicID != nil && topicNodeType(structure, *topicID) == content.NodeSection {
+		return nil, invalid("topic_id", "раздел не может быть целью практики")
+	}
 	tasks, err := s.listPracticeTasks(ctx, structure.Year.ID, topicID, kimID)
 	if err != nil {
 		return nil, err
@@ -176,14 +185,37 @@ func (s *Service) StartPractice(ctx context.Context, userID uuid.UUID, in Practi
 }
 
 func (s *Service) listPracticeTasks(ctx context.Context, examYearID uuid.UUID, topicID, kimID *uuid.UUID) ([]content.Task, error) {
+	var topicIDs []uuid.UUID
+	if topicID != nil {
+		subtree, err := s.content.ListTopicSubtreeIDs(ctx, *topicID)
+		if err != nil {
+			return nil, err
+		}
+		if len(subtree) == 0 {
+			return nil, nil
+		}
+		topicIDs = subtree
+	}
+
 	return s.content.ListPublicTasks(ctx, content.TaskFilter{
 		ExamYearID:           &examYearID,
-		TopicID:              topicID,
+		TopicIDs:             topicIDs,
 		KimNumberID:          kimID,
 		Kinds:                supportedKinds(),
 		ExcludePublishedMock: true,
 		Limit:                contentPageLimit,
 	})
+}
+
+// topicNodeType возвращает тип узла темы из загруженной структуры.
+func topicNodeType(structure *examStructure, topicID uuid.UUID) content.NodeType {
+	for _, topic := range structure.Topics {
+		if topic.ID == topicID {
+			return topic.NodeType
+		}
+	}
+
+	return ""
 }
 
 func (s *Service) createSessionFromTasks(

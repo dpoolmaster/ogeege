@@ -131,6 +131,7 @@ type fakeContent struct {
 	demoCalls int
 	taskCalls int
 	kimByID   map[uuid.UUID]content.KimNumber
+	subtree   []uuid.UUID
 }
 
 func (c *fakeContent) GetExamByCode(_ context.Context, _ string) (*content.Exam, error) {
@@ -182,6 +183,14 @@ func (c *fakeContent) GetKimNumberByNumber(_ context.Context, _ uuid.UUID, _ int
 
 func (c *fakeContent) ListTopics(_ context.Context, _ content.TopicFilter) ([]content.Topic, error) {
 	return c.topics, nil
+}
+
+func (c *fakeContent) ListTopicSubtreeIDs(_ context.Context, topicID uuid.UUID) ([]uuid.UUID, error) {
+	if c.subtree != nil {
+		return c.subtree, nil
+	}
+
+	return []uuid.UUID{topicID}, nil
 }
 
 func (c *fakeContent) GetTopic(_ context.Context, _ uuid.UUID) (*content.Topic, error) {
@@ -324,6 +333,85 @@ func TestBankFilters(t *testing.T) {
 	}
 	if page.NextCursor != tasks[0].ID {
 		t.Fatal("курсор следующей страницы не установлен")
+	}
+}
+
+func TestBankFilterTopicsOnlyForSelectedExam(t *testing.T) {
+	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
+	provider := &fakeContent{exam: &exam, tasks: []content.Task{{ID: uuid.Must(uuid.NewV7())}}}
+	service := newTestService(&fakeRepo{}, provider, fakeRecipients{}, &fakeNotifier{})
+
+	page, err := service.Bank(context.Background(), BankFilter{})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(page.FilterTopics) != 0 {
+		t.Fatalf("без выбранного трека фильтр тем должен быть пуст: %+v", page.FilterTopics)
+	}
+
+	section := content.Topic{ID: uuid.Must(uuid.NewV7()), Code: "1", Title: "Раздел", NodeType: content.NodeSection, OrderIndex: 1}
+	topic := content.Topic{ID: uuid.Must(uuid.NewV7()), ParentID: &section.ID, Code: "1.1", Title: "Тема", NodeType: content.NodeTopic, OrderIndex: 2}
+	subtopic := content.Topic{ID: uuid.Must(uuid.NewV7()), ParentID: &topic.ID, Code: "1.1.1", Title: "Подтема", NodeType: content.NodeSubtopic, OrderIndex: 1}
+	provider.topics = []content.Topic{subtopic, section, topic}
+
+	page, err = service.Bank(context.Background(), BankFilter{ExamCode: "oge_math"})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(page.FilterTopics) != 3 {
+		t.Fatalf("тем фильтра = %d, ожидалось 3", len(page.FilterTopics))
+	}
+	want := []uuid.UUID{section.ID, topic.ID, subtopic.ID}
+	for index, id := range want {
+		if page.FilterTopics[index].ID != id {
+			t.Fatalf("порядок дерева = %+v, ожидался раздел → тема → подтема", page.FilterTopics)
+		}
+	}
+}
+
+func TestBankTopicSubtree(t *testing.T) {
+	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
+	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}
+	topicID := uuid.Must(uuid.NewV7())
+	subtopicID := uuid.Must(uuid.NewV7())
+	provider := &fakeContent{
+		exam:    &exam,
+		year:    &year,
+		tasks:   []content.Task{{ID: uuid.Must(uuid.NewV7())}},
+		subtree: []uuid.UUID{topicID, subtopicID},
+	}
+	service := newTestService(&fakeRepo{}, provider, fakeRecipients{}, &fakeNotifier{})
+
+	if _, err := service.Bank(context.Background(), BankFilter{ExamCode: "oge_math", TopicID: &topicID}); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if provider.lastTaskF.TopicID != nil {
+		t.Fatal("фильтр должен использовать поддерево, а не точный идентификатор")
+	}
+	if len(provider.lastTaskF.TopicIDs) != 2 {
+		t.Fatalf("темы фильтра = %v, ожидалось поддерево", provider.lastTaskF.TopicIDs)
+	}
+}
+
+func TestLandingShowsSectionsAndTopics(t *testing.T) {
+	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
+	section := content.Topic{ID: uuid.Must(uuid.NewV7()), Title: "Раздел", NodeType: content.NodeSection}
+	topic := content.Topic{ID: uuid.Must(uuid.NewV7()), Title: "Крупная тема", NodeType: content.NodeTopic}
+	subtopic := content.Topic{ID: uuid.Must(uuid.NewV7()), Title: "Подтема", NodeType: content.NodeSubtopic}
+	provider := &fakeContent{exam: &exam, topics: []content.Topic{section, topic, subtopic}}
+	service := newTestService(&fakeRepo{}, provider, fakeRecipients{}, &fakeNotifier{})
+
+	page, err := service.Landing(context.Background(), "oge_math")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(page.Topics) != 2 {
+		t.Fatalf("тем лендинга = %d, ожидалось 2: %+v", len(page.Topics), page.Topics)
+	}
+	for _, topic := range page.Topics {
+		if topic.NodeType == content.NodeSubtopic {
+			t.Fatal("лендинг не должен перечислять подтемы")
+		}
 	}
 }
 

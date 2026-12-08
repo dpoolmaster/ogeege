@@ -359,6 +359,15 @@ func createTopic(t *testing.T, ctx context.Context, service *Service, examID uui
 	return topic
 }
 
+// createNestedTopic создаёт раздел и крупную тему под ним: целью задания
+// и связи КИМ может быть только узел глубже раздела.
+func createNestedTopic(t *testing.T, ctx context.Context, service *Service, examID uuid.UUID, code, title string) *Topic {
+	t.Helper()
+	section := createTopic(t, ctx, service, examID, nil, code+"-section", title+" (раздел)")
+
+	return createTopic(t, ctx, service, examID, &section.ID, code, title)
+}
+
 func createTheory(t *testing.T, ctx context.Context, service *Service, topicID uuid.UUID) *Theory {
 	t.Helper()
 	theory, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: topicID, ContentMD: "Текст $x^2$"})
@@ -410,7 +419,7 @@ func TestTaskOptionsIntegration(t *testing.T) {
 	exam := createExam(t, ctx, service, "it_options_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "options", "Варианты")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "options", "Варианты")
 	if _, err := service.SetKimTopics(ctx, kim.ID, []KimTopicInput{{TopicID: topic.ID, Weight: 1}}); err != nil {
 		t.Fatalf("связать тему: %v", err)
 	}

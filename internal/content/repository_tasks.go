@@ -197,8 +197,22 @@ WHERE status = 'published' AND is_public = true
         AND v.kind = 'mock'
         AND v.status = 'published'
   ))
+  AND ($9::uuid[] IS NULL OR topic_id = ANY($9::uuid[]))
 ORDER BY id
-LIMIT $9
+LIMIT $10
+`
+
+const listLearningUnitsQuery = `
+SELECT DISTINCT t.topic_id
+FROM content.tasks AS t
+JOIN content.topics AS tp ON tp.id = t.topic_id
+WHERE t.exam_year_id = $1
+  AND t.status = 'published'
+  AND t.is_public
+  AND t.topic_id IS NOT NULL
+  AND tp.node_type <> 'section'
+  AND t.answer_spec ->> 'kind' = ANY($2::text[])
+ORDER BY t.topic_id
 `
 
 const setTaskStatusQuery = `
@@ -368,7 +382,8 @@ func (r *PgRepository) ListPublicTasks(ctx context.Context, q db.Querier, filter
 	rows, err := q.Query(ctx, listPublicTasksQuery,
 		nullableUUID(filter.Cursor), nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
 		nullableUUIDPtr(filter.TopicID), filter.Query, nullableUUIDPtr(filter.ExamID),
-		nullableStrings(filter.Kinds), filter.ExcludePublishedMock, normalizeLimit(filter.Limit),
+		nullableStrings(filter.Kinds), filter.ExcludePublishedMock, nullableUUIDs(filter.TopicIDs),
+		normalizeLimit(filter.Limit),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать публичные задания: %w", err)
@@ -376,6 +391,32 @@ func (r *PgRepository) ListPublicTasks(ctx context.Context, q db.Querier, filter
 	defer rows.Close()
 
 	return collectTasks(rows)
+}
+
+// ListLearningUnits возвращает темы учебного года с опубликованными проверяемыми заданиями.
+func (r *PgRepository) ListLearningUnits(ctx context.Context, q db.Querier, examYearID uuid.UUID, kinds []string) ([]uuid.UUID, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, listLearningUnitsQuery, examYearID, kinds)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать учебные единицы: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("прочитать учебную единицу: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать учебные единицы: %w", err)
+	}
+
+	return ids, nil
 }
 
 // SetTaskStatus меняет статус задания.

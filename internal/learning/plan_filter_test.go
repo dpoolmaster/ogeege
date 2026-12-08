@@ -18,6 +18,7 @@ func TestFilterExistingPlanItems(t *testing.T) {
 
 	structure := &examStructure{
 		Topics: []content.Topic{{ID: topicID, Title: "Тема"}},
+		Units:  map[uuid.UUID]bool{topicID: true},
 		Kims:   []content.KimNumber{{ID: kimID, Number: 1}},
 	}
 
@@ -61,7 +62,7 @@ func TestBuildGapMapIgnoresMissingContent(t *testing.T) {
 		missingKim: {KimNumberID: missingKim, Mastery: 0.9, Attempts: 5},
 	}
 
-	view := BuildGapMap(topics, kims, links, topicMastery, kimMastery, time.Now())
+	view := BuildGapMap(topics, map[uuid.UUID]bool{topicID: true}, kims, links, topicMastery, kimMastery, time.Now())
 	if !view.HasData {
 		t.Fatal("данные по существующему контенту не учтены")
 	}

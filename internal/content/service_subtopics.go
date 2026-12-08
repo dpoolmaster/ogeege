@@ -10,11 +10,12 @@ import (
 	"oge-ege/internal/shared/ids"
 )
 
-// ReplaceSubtopics заменяет все подтемы крупной темы одной транзакцией.
+// ReplaceSubtopics сопоставляет набор подтем с существующими по коду.
 //
-// Перед удалением проверяются зависимости каждой подтемы: задания, теория,
-// освоение и пункты плана. Привязки к номерам КИМ и элементам КЭС
-// освобождаются молча, потому что подтемы предназначены для пересоздания.
+// Совпавшие коды обновляются с сохранением идентификатора, новые коды
+// создаются, а исчезнувшие из набора подтемы удаляются только при отсутствии
+// заданий, теории, освоения и пунктов плана. Привязки удаляемых подтем
+// к номерам КИМ и элементам КЭС освобождаются.
 func (s *Service) ReplaceSubtopics(ctx context.Context, topicID uuid.UUID, items []SubtopicInput) (*SubtopicReplacement, error) {
 	topic, err := s.repo.GetTopic(ctx, s.db, topicID)
 	if err != nil {
@@ -34,15 +35,29 @@ func (s *Service) ReplaceSubtopics(ctx context.Context, topicID uuid.UUID, items
 		return nil, err
 	}
 
-	replaced := make(map[uuid.UUID]struct{}, len(existing))
+	branch := make(map[uuid.UUID]struct{}, len(existing))
+	existingByCode := make(map[string]Topic, len(existing))
 	for _, subtopic := range existing {
-		replaced[subtopic.ID] = struct{}{}
+		branch[subtopic.ID] = struct{}{}
+		existingByCode[subtopic.Code] = subtopic
 	}
-	if err := s.checkSubtopicCodes(ctx, topic.ExamID, input, replaced); err != nil {
+	if err := s.checkSubtopicCodes(ctx, topic.ExamID, input, branch); err != nil {
 		return nil, err
 	}
 
-	blockers, err := s.subtopicDeleteBlockers(ctx, existing)
+	inputCodes := make(map[string]struct{}, len(input))
+	for _, item := range input {
+		inputCodes[item.Code] = struct{}{}
+	}
+	toDelete := make([]Topic, 0, len(existing))
+	for _, subtopic := range existing {
+		if _, ok := inputCodes[subtopic.Code]; ok {
+			continue
+		}
+		toDelete = append(toDelete, subtopic)
+	}
+
+	blockers, err := s.subtopicDeleteBlockers(ctx, toDelete)
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +68,8 @@ func (s *Service) ReplaceSubtopics(ctx context.Context, topicID uuid.UUID, items
 		}
 	}
 
-	idsToDelete := make([]uuid.UUID, 0, len(existing))
-	for _, subtopic := range existing {
+	idsToDelete := make([]uuid.UUID, 0, len(toDelete))
+	for _, subtopic := range toDelete {
 		idsToDelete = append(idsToDelete, subtopic.ID)
 	}
 	kimLinks, kesLinks, err := s.repo.CountTopicReferences(ctx, s.db, idsToDelete)
@@ -63,8 +78,26 @@ func (s *Service) ReplaceSubtopics(ctx context.Context, topicID uuid.UUID, items
 	}
 
 	now := s.clock.Now()
+	updated := make([]Topic, 0, len(input))
 	created := make([]Topic, 0, len(input))
 	for _, item := range input {
+		if current, ok := existingByCode[item.Code]; ok {
+			current.Title = item.Title
+			current.OrderIndex = item.OrderIndex
+			current.Description = item.Description
+			current.TargetGrade = item.TargetGrade
+			current.IntroducedInGrade = item.IntroducedInGrade
+			current.RecommendedGrades = item.RecommendedGrades
+			current.Content = item.Content
+			current.LearningOutcomes = item.LearningOutcomes
+			current.OgeSignificance = item.OgeSignificance
+			current.OgeRelevance = item.OgeRelevance
+			current.MethodologicalRecommendations = item.MethodologicalRecommendations
+			current.UpdatedAt = now
+			updated = append(updated, current)
+			continue
+		}
+
 		id, err := ids.New()
 		if err != nil {
 			return nil, err
@@ -92,17 +125,29 @@ func (s *Service) ReplaceSubtopics(ctx context.Context, topicID uuid.UUID, items
 	}
 
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
-		if err := s.repo.DeleteSubtopics(ctx, q, topicID); err != nil {
+		for index := range updated {
+			if err := s.repo.UpdateTopic(ctx, q, &updated[index]); err != nil {
+				return err
+			}
+		}
+		if err := s.repo.CreateTopics(ctx, q, created); err != nil {
 			return err
 		}
+		for _, subtopic := range toDelete {
+			if err := s.repo.DeleteTopic(ctx, q, subtopic.ID); err != nil {
+				return err
+			}
+		}
 
-		return s.repo.CreateTopics(ctx, q, created)
+		return nil
 	}); err != nil {
 		return nil, err
 	}
 
 	return &SubtopicReplacement{
 		Created:          len(created),
+		Updated:          len(updated),
+		Deleted:          len(toDelete),
 		ReleasedKimLinks: kimLinks,
 		ReleasedKesLinks: kesLinks,
 	}, nil

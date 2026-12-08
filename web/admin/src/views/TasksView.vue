@@ -6,6 +6,7 @@ import Editor from '../components/Editor.vue'
 import ErrorToast from '../components/ErrorToast.vue'
 import MarkdownView from '../components/MarkdownView.vue'
 import { kimNumberLabel } from '../labels'
+import { loadAllTopics, topicOptionLabel } from '../topics'
 
 const route = useRoute()
 const router = useRouter()
@@ -73,6 +74,18 @@ const form = reactive({
   status: 'draft',
   options: []
 })
+const reassignDialog = ref(null)
+const reassign = reactive({
+  exam_year_id: '',
+  kim_number_id: '',
+  topic_id: '',
+  status: '',
+  query: '',
+  target_topic_id: ''
+})
+const reassignBusy = ref(false)
+const reassignError = ref('')
+const reassignResult = ref(null)
 
 const statusLabels = {
   draft: 'Черновик',
@@ -394,8 +407,21 @@ watch(formAnswerTypeCode, (type) => {
 const formTopics = computed(() => {
   const year = examYears.value.find((item) => item.id === form.exam_year_id)
   if (!year) return []
+  return topics.value.filter((topic) => topic.exam_id === year.exam_id && topic.node_type !== 'section')
+})
+
+const reassignKimNumbers = computed(() => {
+  if (!reassign.exam_year_id) return kimNumbers.value
+  return kimNumbers.value.filter((number) => number.exam_year_id === reassign.exam_year_id)
+})
+
+const reassignTopics = computed(() => {
+  const year = examYears.value.find((item) => item.id === reassign.exam_year_id)
+  if (!year) return []
   return topics.value.filter((topic) => topic.exam_id === year.exam_id)
 })
+
+const reassignTargetTopics = computed(() => reassignTopics.value.filter((topic) => topic.node_type !== 'section'))
 
 // Связи тем с номером КИМ подгружаются для выбранного номера, чтобы заранее
 // предупредить о невозможности публикации, а не после неудачного сохранения.
@@ -484,6 +510,54 @@ function onFormYearChange() {
   form.topic_id = ''
 }
 
+function openReassign() {
+  reassignError.value = ''
+  reassignResult.value = null
+  reassign.exam_year_id = filter.exam_year_id
+  reassign.kim_number_id = filter.kim_number_id
+  reassign.topic_id = filter.topic_id
+  reassign.status = filter.status
+  reassign.query = filter.query
+  reassign.target_topic_id = ''
+  reassignDialog.value?.showModal()
+}
+
+function closeReassign() {
+  reassignDialog.value?.close()
+}
+
+function onReassignYearChange() {
+  reassign.kim_number_id = ''
+  reassign.topic_id = ''
+  reassign.target_topic_id = ''
+}
+
+async function submitReassign() {
+  reassignError.value = ''
+  reassignResult.value = null
+  if (!reassign.target_topic_id) {
+    reassignError.value = 'Выберите тему назначения'
+    return
+  }
+  reassignBusy.value = true
+  try {
+    const payload = { target_topic_id: reassign.target_topic_id, query: reassign.query }
+    if (reassign.exam_year_id) payload.exam_year_id = reassign.exam_year_id
+    if (reassign.kim_number_id) payload.kim_number_id = reassign.kim_number_id
+    if (reassign.topic_id) payload.topic_id = reassign.topic_id
+    if (reassign.status) payload.status = reassign.status
+    reassignResult.value = await api('/admin/tasks/reassign', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    await load()
+  } catch (err) {
+    reassignError.value = err.message
+  } finally {
+    reassignBusy.value = false
+  }
+}
+
 function buildQuery(state = filter) {
   const query = {}
   for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
@@ -533,12 +607,12 @@ async function loadRefs() {
     const [years, numbers, topicList, examList] = await Promise.all([
       api('/admin/exam-years?limit=200'),
       api('/admin/kim-numbers?limit=200'),
-      api('/admin/topics?limit=200'),
+      loadAllTopics(),
       api('/admin/exams?limit=200')
     ])
     examYears.value = years.items || []
     kimNumbers.value = numbers.items || []
-    topics.value = topicList.items || []
+    topics.value = topicList || []
     exams.value = examList.items || []
   } catch (err) {
     error.value = err.message
@@ -959,7 +1033,7 @@ onMounted(() => {
         Тема
         <select v-model="filter.topic_id" :disabled="!filter.exam_year_id">
           <option value="">{{ filter.exam_year_id ? 'Все темы' : 'Сначала выберите год' }}</option>
-          <option v-for="topic in filterTopics" :key="topic.id" :value="topic.id">{{ topic.code }}. {{ topic.title }}</option>
+          <option v-for="topic in filterTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
         </select>
       </label>
       <label>
@@ -986,7 +1060,10 @@ onMounted(() => {
   <section class="admin-panel">
     <div class="admin-panel__head">
       <h3>Список заданий</h3>
-      <button type="button" @click="openCreate">Создать</button>
+      <div class="admin-actions">
+        <button type="button" class="secondary" @click="openReassign">Переназначить тему</button>
+        <button type="button" @click="openCreate">Создать</button>
+      </div>
     </div>
 
     <nav v-if="totalPages > 1" class="admin-pagination admin-pagination--top" aria-label="Страницы заданий сверху">
@@ -1105,6 +1182,77 @@ onMounted(() => {
     </form>
   </details>
 
+  <dialog ref="reassignDialog" class="admin-help-dialog" aria-labelledby="reassign-dialog-title" @click.self="closeReassign">
+    <article>
+      <header>
+        <strong id="reassign-dialog-title">Массовое переназначение темы</strong>
+        <button type="button" class="admin-help-close" aria-label="Закрыть" @click="closeReassign">×</button>
+      </header>
+      <p class="admin-hint">
+        Тема назначения должна быть крупной темой или подтемой того же трека. Для опубликованных
+        заданий сохраняется предыдущая версия. Задания другого трека будут отклонены с причиной.
+      </p>
+      <p v-if="reassignError" class="admin-error" role="alert">{{ reassignError }}</p>
+      <form class="admin-form" @submit.prevent="submitReassign">
+        <label>
+          Учебный год
+          <select v-model="reassign.exam_year_id" @change="onReassignYearChange">
+            <option value="">Все годы</option>
+            <option v-for="year in examYears" :key="year.id" :value="year.id">{{ examYearLabels[year.id] }}</option>
+          </select>
+        </label>
+        <label>
+          Номер КИМ
+          <select v-model="reassign.kim_number_id">
+            <option value="">Все номера</option>
+            <option v-for="number in reassignKimNumbers" :key="number.id" :value="number.id">{{ kimNumberLabels[number.id] }}</option>
+          </select>
+        </label>
+        <label>
+          Текущая тема
+          <select v-model="reassign.topic_id">
+            <option value="">Все темы</option>
+            <option v-for="topic in reassignTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
+          </select>
+        </label>
+        <label>
+          Статус
+          <select v-model="reassign.status">
+            <option value="">Любой статус</option>
+            <option value="draft">Черновик</option>
+            <option value="published">Опубликовано</option>
+            <option value="archived">Архив</option>
+          </select>
+        </label>
+        <label>
+          Поиск
+          <input v-model="reassign.query" placeholder="Условие или код ФИПИ" />
+        </label>
+        <label class="admin-wide">
+          Тема назначения
+          <select v-model="reassign.target_topic_id" required>
+            <option value="" disabled>Выберите тему</option>
+            <option v-for="topic in reassignTargetTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
+          </select>
+        </label>
+        <button type="submit" :disabled="reassignBusy">{{ reassignBusy ? 'Применение...' : 'Переназначить' }}</button>
+      </form>
+      <template v-if="reassignResult">
+        <p class="admin-success">
+          Обновлено: {{ reassignResult.updated }}, пропущено: {{ reassignResult.skipped }}.
+        </p>
+        <div v-if="reassignResult.rejected.length" class="admin-field">
+          <span>Отклонённые задания</span>
+          <ul>
+            <li v-for="item in reassignResult.rejected" :key="item.task_id">
+              {{ item.task_id }} — {{ item.reason }}
+            </li>
+          </ul>
+        </div>
+      </template>
+    </article>
+  </dialog>
+
   <dialog
     ref="dialog"
     class="task-dialog"
@@ -1166,7 +1314,7 @@ onMounted(() => {
             Тема
             <select v-model="form.topic_id">
               <option value="">Без темы</option>
-              <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topic.code }}. {{ topic.title }}</option>
+              <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
             </select>
             <span v-if="topicNotLinkedToKim" class="admin-hint admin-hint--warn">
               Тема не связана с выбранным номером КИМ — опубликовать задание не получится.

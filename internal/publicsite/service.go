@@ -32,6 +32,7 @@ type ContentProvider interface {
 	GetKimNumber(ctx context.Context, id uuid.UUID) (*content.KimNumber, error)
 	GetKimNumberByNumber(ctx context.Context, examYearID uuid.UUID, number int) (*content.KimNumber, error)
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
+	ListTopicSubtreeIDs(ctx context.Context, topicID uuid.UUID) ([]uuid.UUID, error)
 	GetTopic(ctx context.Context, id uuid.UUID) (*content.Topic, error)
 	ListPublicTasks(ctx context.Context, filter content.TaskFilter) ([]content.Task, error)
 	ListDemoTasks(ctx context.Context, examYearID uuid.UUID, limit int) ([]content.Task, error)
@@ -153,10 +154,12 @@ type BankPage struct {
 	Tasks      []content.Task
 	KimNumbers []content.KimNumber
 	Topics     []content.Topic
-	NextCursor uuid.UUID
-	HasNext    bool
-	Filter     BankFilter
-	SEO        SEOMetadata
+	// FilterTopics — дерево трека для фильтра «Тема»; пусто, пока трек не выбран.
+	FilterTopics []content.Topic
+	NextCursor   uuid.UUID
+	HasNext      bool
+	Filter       BankFilter
+	SEO          SEOMetadata
 }
 
 // TaskPage — данные карточки задания.
@@ -266,13 +269,11 @@ func (s *Service) Landing(ctx context.Context, code string) (*LandingPage, error
 		}
 	}
 
-	page.Topics, err = s.content.ListTopics(ctx, content.TopicFilter{
-		ExamID: &exam.ID,
-		Limit:  200,
-	})
+	topics, err := s.listAllTopics(ctx, exam.ID)
 	if err != nil {
 		return nil, err
 	}
+	page.Topics = landingTopics(topics)
 
 	task, err := s.landingTask(ctx, exam.ID, page.KimNumbers)
 	if err != nil {
@@ -289,6 +290,105 @@ func (s *Service) Landing(ctx context.Context, code string) (*LandingPage, error
 	page.SEO = s.seoFor(ctx, "/tracks/"+exam.Code, exam.Title, "Подготовка к экзамену: структура, темы и демо-диагностика.")
 
 	return page, nil
+}
+
+const topicPageLimit = 200
+
+// listAllTopics читает дерево тем трека по курсору, чтобы список не обрывался
+// на одной странице API.
+func (s *Service) listAllTopics(ctx context.Context, examID uuid.UUID) ([]content.Topic, error) {
+	var (
+		result []content.Topic
+		cursor uuid.UUID
+	)
+	for {
+		page, err := s.content.ListTopics(ctx, content.TopicFilter{
+			ExamID: &examID,
+			Cursor: cursor,
+			Limit:  topicPageLimit,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, page...)
+		if len(page) < topicPageLimit {
+			return result, nil
+		}
+		cursor = page[len(page)-1].ID
+	}
+}
+
+// landingTopics оставляет разделы и крупные темы, не перечисляя подтемы.
+func landingTopics(topics []content.Topic) []content.Topic {
+	result := make([]content.Topic, 0, len(topics))
+	for _, topic := range topics {
+		if topic.NodeType == content.NodeSubtopic {
+			continue
+		}
+		result = append(result, topic)
+	}
+
+	return orderTopicTree(result)
+}
+
+// orderTopicTree выстраивает темы в порядке дерева: раздел, его крупные темы
+// и подтемы, внутри уровня — по order_index и коду.
+func orderTopicTree(topics []content.Topic) []content.Topic {
+	byID := make(map[uuid.UUID]content.Topic, len(topics))
+	for _, topic := range topics {
+		byID[topic.ID] = topic
+	}
+	children := make(map[uuid.UUID][]content.Topic, len(topics))
+	roots := make([]content.Topic, 0, len(topics))
+	for _, topic := range topics {
+		if topic.ParentID != nil {
+			if _, ok := byID[*topic.ParentID]; ok {
+				children[*topic.ParentID] = append(children[*topic.ParentID], topic)
+				continue
+			}
+		}
+		roots = append(roots, topic)
+	}
+
+	sortTopics := func(list []content.Topic) {
+		sort.SliceStable(list, func(i, j int) bool {
+			if list[i].OrderIndex != list[j].OrderIndex {
+				return list[i].OrderIndex < list[j].OrderIndex
+			}
+
+			return list[i].Code < list[j].Code
+		})
+	}
+
+	result := make([]content.Topic, 0, len(topics))
+	var visit func(topic content.Topic)
+	visit = func(topic content.Topic) {
+		result = append(result, topic)
+		nested := children[topic.ID]
+		sortTopics(nested)
+		for _, child := range nested {
+			visit(child)
+		}
+	}
+	sortTopics(roots)
+	for _, root := range roots {
+		visit(root)
+	}
+
+	return result
+}
+
+// topicOptionLabel добавляет отступ по уровню дерева.
+func topicOptionLabel(topic content.Topic) string {
+	prefix := ""
+	switch topic.NodeType {
+	case content.NodeTopic:
+		prefix = "— "
+	case content.NodeSubtopic:
+		prefix = "—— "
+	}
+
+	return prefix + topic.Code + ". " + topic.Title
 }
 
 // landingTask выбирает первое опубликованное задание трека с автоматической проверкой.
@@ -388,13 +488,11 @@ func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error
 			}
 		}
 
-		page.Topics, err = s.content.ListTopics(ctx, content.TopicFilter{
-			ExamID: &exam.ID,
-			Limit:  200,
-		})
+		page.Topics, err = s.listAllTopics(ctx, exam.ID)
 		if err != nil {
 			return nil, err
 		}
+		page.FilterTopics = orderTopicTree(page.Topics)
 
 		if filter.KimNumber > 0 {
 			if page.Year == nil {
@@ -411,7 +509,16 @@ func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error
 		}
 	}
 
-	taskFilter.TopicID = filter.TopicID
+	if filter.TopicID != nil {
+		subtree, err := s.content.ListTopicSubtreeIDs(ctx, *filter.TopicID)
+		if err != nil {
+			return nil, err
+		}
+		if len(subtree) == 0 {
+			return nil, ErrNotFound
+		}
+		taskFilter.TopicIDs = subtree
+	}
 
 	tasks, err := s.content.ListPublicTasks(ctx, taskFilter)
 	if err != nil {

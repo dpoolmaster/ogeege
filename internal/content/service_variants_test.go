@@ -159,7 +159,7 @@ func TestVariantKindFilterIntegration(t *testing.T) {
 	exam := createExam(t, ctx, service, "it_kind_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
-	topic := createTopic(t, ctx, service, exam.ID, nil, "kind", "Назначение")
+	topic := createNestedTopic(t, ctx, service, exam.ID, "kind", "Назначение")
 	if _, err := service.SetKimTopics(ctx, kim.ID, []KimTopicInput{{TopicID: topic.ID, Weight: 1}}); err != nil {
 		t.Fatalf("связать тему: %v", err)
 	}

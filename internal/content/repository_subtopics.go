@@ -78,6 +78,50 @@ SELECT
     (SELECT count(*) FROM content.kes_elements WHERE topic_id = ANY($1::uuid[]))::int
 `
 
+const listTopicSubtreeIDsQuery = `
+WITH RECURSIVE tree AS (
+    SELECT id
+    FROM content.topics
+    WHERE id = $1
+
+    UNION ALL
+
+    SELECT child.id
+    FROM content.topics AS child
+    JOIN tree ON child.parent_id = tree.id
+)
+SELECT id FROM tree
+ORDER BY id
+`
+
+// topicHasSubtopicUnitsQuery проверяет, есть ли у крупной темы подтемы,
+// которые уже являются учебными единицами или связаны с номером КИМ года.
+const topicHasSubtopicUnitsQuery = `
+SELECT EXISTS (
+    SELECT 1
+    FROM content.topics AS child
+    WHERE child.parent_id = $1
+      AND (
+          EXISTS (
+              SELECT 1
+              FROM content.tasks AS t
+              WHERE t.topic_id = child.id
+                AND t.exam_year_id = $2
+                AND t.status = 'published'
+                AND t.is_public
+                AND t.answer_spec ->> 'kind' = ANY($3::text[])
+          )
+          OR EXISTS (
+              SELECT 1
+              FROM content.kim_topics AS kt
+              JOIN content.kim_numbers AS kn ON kn.id = kt.kim_number_id
+              WHERE kt.topic_id = child.id
+                AND kn.exam_year_id = $2
+          )
+      )
+)
+`
+
 // ListSubtopics возвращает прямых потомков темы в порядке отображения.
 func (r *PgRepository) ListSubtopics(ctx context.Context, q db.Querier, parentID uuid.UUID) ([]Topic, error) {
 	rows, err := q.Query(ctx, listSubtopicsQuery, parentID)
@@ -145,6 +189,39 @@ func (r *PgRepository) IsTopicDescendant(ctx context.Context, q db.Querier, ance
 	var result bool
 	if err := q.QueryRow(ctx, isTopicDescendantQuery, ancestorID, candidateID).Scan(&result); err != nil {
 		return false, fmt.Errorf("проверить вложенность темы: %w", err)
+	}
+
+	return result, nil
+}
+
+// ListTopicSubtreeIDs возвращает идентификаторы темы и всех её потомков.
+func (r *PgRepository) ListTopicSubtreeIDs(ctx context.Context, q db.Querier, topicID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.Query(ctx, listTopicSubtreeIDsQuery, topicID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать поддерево темы: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("прочитать поддерево темы: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать поддерево темы: %w", err)
+	}
+
+	return ids, nil
+}
+
+// TopicHasSubtopicUnits сообщает, есть ли у темы подтемы с заданиями года или связями КИМ.
+func (r *PgRepository) TopicHasSubtopicUnits(ctx context.Context, q db.Querier, topicID, examYearID uuid.UUID, kinds []string) (bool, error) {
+	var result bool
+	if err := q.QueryRow(ctx, topicHasSubtopicUnitsQuery, topicID, examYearID, nullableStrings(kinds)).Scan(&result); err != nil {
+		return false, fmt.Errorf("проверить подтемы учебной единицы: %w", err)
 	}
 
 	return result, nil

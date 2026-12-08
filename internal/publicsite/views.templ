@@ -230,7 +230,9 @@ templ LandingView(page *LandingPage) {
 				<h2>Темы</h2>
 				<div class="v-tag-list">
 					for _, topic := range page.Topics {
-						@ui.Badge(ui.ToneNeutral, topic.Title)
+						<a class="v-tag-link" href={ "/bank?exam=" + page.Exam.Code + "&topic=" + topic.ID.String() }>
+							@ui.Badge(ui.ToneNeutral, topic.Title)
+						</a>
 					}
 				</div>
 			</section>
@@ -301,12 +303,18 @@ templ BankView(page *BankPage) {
 				@ui.Field(ui.FieldProps{Label: "Номер КИМ", Name: "kim", Type: "number", Value: intString(page.Filter.KimNumber)})
 				<div class="v-field">
 					<label for="field-topic">Тема</label>
-					<select id="field-topic" name="topic">
-						<option value="">Все темы</option>
-						for _, topic := range page.Topics {
-							<option value={ topic.ID.String() } selected?={ page.Filter.TopicID != nil && *page.Filter.TopicID == topic.ID }>{ topic.Title }</option>
-						}
-					</select>
+					if page.Exam == nil {
+						<select id="field-topic" name="topic" disabled>
+							<option value="">Сначала выберите трек</option>
+						</select>
+					} else {
+						<select id="field-topic" name="topic">
+							<option value="">Все темы</option>
+							for _, topic := range page.FilterTopics {
+								<option value={ topic.ID.String() } selected?={ page.Filter.TopicID != nil && *page.Filter.TopicID == topic.ID }>{ topicOptionLabel(topic) }</option>
+							}
+						</select>
+					}
 				</div>
 			</div>
 			@ui.Button(ui.ButtonProps{Label: "Показать задания", Type: "submit", Variant: ui.ButtonPrimary})

@@ -58,6 +58,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.DELETE("/kim-numbers/:id", h.deleteKimNumber)
 	group.GET("/kim-numbers/:id/topics", h.listKimTopics)
 	group.PUT("/kim-numbers/:id/topics", h.setKimTopics)
+	group.POST("/kim-numbers/:id/topics/transfer", h.transferKimTopics)
 
 	group.GET("/topics", h.listTopics)
 	group.POST("/topics", h.createTopic)
@@ -77,6 +78,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/tasks", h.listTasks)
 	group.POST("/tasks", h.createTask)
 	group.POST("/tasks/import", h.importTasks)
+	group.POST("/tasks/reassign", h.reassignTasks)
 	group.POST("/tasks/images", h.uploadTaskImage)
 	group.DELETE("/tasks/images", h.deleteTaskImage)
 	group.GET("/tasks/:id", h.getTask)
@@ -510,6 +512,43 @@ func (h *Handler) setKimTopics(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": toKimTopicResponses(links)})
 }
 
+func (h *Handler) transferKimTopics(c *gin.Context) {
+	kimNumberID, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req kimTopicTransferRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	topicID, ok := h.parseUUIDField(c, "topic_id", req.TopicID)
+	if !ok {
+		return
+	}
+	weights := make(map[uuid.UUID]float64, len(req.Weights))
+	for _, item := range req.Weights {
+		targetID, ok := h.parseUUIDField(c, "weights", item.TopicID)
+		if !ok {
+			return
+		}
+		weights[targetID] = item.Weight
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	links, err := h.service.TransferKimTopicsToSubtopics(c.Request.Context(), actor, content.KimTopicTransferInput{
+		TopicID:     topicID,
+		KimNumberID: kimNumberID,
+		Weights:     weights,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toKimTopicResponses(links)})
+}
+
 func (h *Handler) listTopics(c *gin.Context) {
 	filter := content.TopicFilter{Cursor: parseCursor(c), Limit: parseLimit(c)}
 	if examID, ok := optionalUUID(c.Query("exam_id")); ok {
@@ -661,6 +700,8 @@ func (h *Handler) applySubtopics(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, subtopicApplyResponse{
 		Created:          replacement.Created,
+		Updated:          replacement.Updated,
+		Deleted:          replacement.Deleted,
 		ReleasedKimLinks: replacement.ReleasedKimLinks,
 		ReleasedKesLinks: replacement.ReleasedKesLinks,
 		ReleasedLinks:    replacement.ReleasedLinks(),
@@ -794,6 +835,71 @@ func (h *Handler) listTasks(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": toTaskResponses(items), "next_cursor": nextCursor(len(items), filter.Limit, taskIDs(items))})
+}
+
+func (h *Handler) reassignTasks(c *gin.Context) {
+	var req reassignTasksRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	targetID, ok := h.parseUUIDField(c, "target_topic_id", req.TargetTopicID)
+	if !ok {
+		return
+	}
+
+	filter := content.TaskFilter{Query: req.Query}
+	if req.ExamYearID != nil {
+		value, ok := h.parseUUIDField(c, "exam_year_id", *req.ExamYearID)
+		if !ok {
+			return
+		}
+		filter.ExamYearID = &value
+	}
+	if req.KimNumberID != nil {
+		value, ok := h.parseUUIDField(c, "kim_number_id", *req.KimNumberID)
+		if !ok {
+			return
+		}
+		filter.KimNumberID = &value
+	}
+	if req.TopicID != nil {
+		value, ok := h.parseUUIDField(c, "topic_id", *req.TopicID)
+		if !ok {
+			return
+		}
+		filter.TopicID = &value
+	}
+	if req.Status != nil {
+		status := parseStatus(*req.Status)
+		if status == nil {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"status": "неизвестный статус"})
+			return
+		}
+		filter.Status = status
+	}
+
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.ReassignTasksTopic(c.Request.Context(), actor, content.ReassignTasksInput{
+		Filter:        filter,
+		TargetTopicID: targetID,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	rejected := make([]reassignTaskRejectionResponse, 0, len(result.Rejected))
+	for _, item := range result.Rejected {
+		rejected = append(rejected, reassignTaskRejectionResponse{TaskID: item.TaskID, Reason: item.Reason})
+	}
+	c.JSON(http.StatusOK, reassignTasksResponse{
+		Updated:  result.Updated,
+		Skipped:  result.Skipped,
+		Rejected: rejected,
+	})
 }
 
 func (h *Handler) getTask(c *gin.Context) {

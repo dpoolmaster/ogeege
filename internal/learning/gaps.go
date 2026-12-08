@@ -52,10 +52,13 @@ func ComputeTopicWeights(topics []content.Topic, kims []content.KimNumber, links
 	return weights
 }
 
-// BuildPriorities рассчитывает приоритеты повторения тем.
-func BuildPriorities(topics []content.Topic, weights map[uuid.UUID]float64, mastery map[uuid.UUID]TopicMastery, now time.Time) []TopicPriority {
+// BuildPriorities рассчитывает приоритеты повторения учебных единиц.
+func BuildPriorities(topics []content.Topic, units map[uuid.UUID]bool, weights map[uuid.UUID]float64, mastery map[uuid.UUID]TopicMastery, now time.Time) []TopicPriority {
 	priorities := make([]TopicPriority, 0, len(topics))
 	for _, topic := range topics {
+		if !units[topic.ID] {
+			continue
+		}
 		record := mastery[topic.ID]
 		confidence := 1.0
 		if LowConfidence(record.Attempts) {
@@ -98,14 +101,20 @@ func BuildPriorities(topics []content.Topic, weights map[uuid.UUID]float64, mast
 // BuildGapMap собирает карту «тема × номер КИМ».
 func BuildGapMap(
 	topics []content.Topic,
+	units map[uuid.UUID]bool,
 	kims []content.KimNumber,
 	links []content.KimTopic,
 	topicMastery map[uuid.UUID]TopicMastery,
 	kimMastery map[uuid.UUID]KimMastery,
 	now time.Time,
 ) GapMapView {
-	orderedTopics := make([]content.Topic, len(topics))
-	copy(orderedTopics, topics)
+	orderedTopics := make([]content.Topic, 0, len(topics))
+	for _, topic := range topics {
+		if !units[topic.ID] {
+			continue
+		}
+		orderedTopics = append(orderedTopics, topic)
+	}
 	sort.Slice(orderedTopics, func(i, j int) bool {
 		if orderedTopics[i].OrderIndex != orderedTopics[j].OrderIndex {
 			return orderedTopics[i].OrderIndex < orderedTopics[j].OrderIndex
@@ -158,7 +167,7 @@ func BuildGapMap(
 	view.HasData = hasData
 
 	weights := ComputeTopicWeights(orderedTopics, orderedKims, links)
-	priorities := BuildPriorities(orderedTopics, weights, topicMastery, now)
+	priorities := BuildPriorities(orderedTopics, units, weights, topicMastery, now)
 	view.Recommendations = buildRecommendations(priorities, orderedTopics, links, topicMastery, kimMastery)
 
 	return view

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/content"
+	"oge-ege/internal/grading"
 )
 
 // Catalog описывает справочники трека, нужные для сопоставления.
@@ -19,6 +20,7 @@ type Catalog interface {
 	ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.UUID) ([]content.KimTopic, error)
 	GetKimNumber(ctx context.Context, id uuid.UUID) (*content.KimNumber, error)
 	GetKimNumberByNumber(ctx context.Context, examYearID uuid.UUID, number int) (*content.KimNumber, error)
+	TopicHasSubtopicUnits(ctx context.Context, topicID, examYearID uuid.UUID, kinds []string) (bool, error)
 }
 
 // MatchResult — результат сопоставления задания с треком.
@@ -66,6 +68,13 @@ func (m *Matcher) Match(ctx context.Context, examYearID uuid.UUID, kesCodes []st
 	topicID, reason := singleKesTopic(elements)
 	if topicID == nil {
 		return MatchResult{Reason: reason}, nil
+	}
+	ambiguous, err := m.ambiguousSubtopics(ctx, examYearID, *topicID)
+	if err != nil {
+		return MatchResult{}, err
+	}
+	if ambiguous {
+		return MatchResult{Reason: "тема элемента КЭС содержит подтемы с заданиями или связями КИМ — выберите подтему вручную"}, nil
 	}
 
 	links, err := m.catalog.ListKimTopicsByExamYear(ctx, examYearID)
@@ -134,6 +143,13 @@ func (m *Matcher) MatchWithNumber(ctx context.Context, examYearID uuid.UUID, kes
 	if topicID == nil {
 		return MatchResult{Reason: reason}, nil
 	}
+	ambiguous, err := m.ambiguousSubtopics(ctx, examYearID, *topicID)
+	if err != nil {
+		return MatchResult{}, err
+	}
+	if ambiguous {
+		return MatchResult{Reason: "тема элемента КЭС содержит подтемы с заданиями или связями КИМ — выберите подтему вручную"}, nil
+	}
 
 	kim, err := m.catalog.GetKimNumberByNumber(ctx, examYearID, number)
 	if err != nil {
@@ -153,6 +169,17 @@ func (m *Matcher) MatchWithNumber(ctx context.Context, examYearID uuid.UUID, kes
 		Difficulty:      defaultDifficulty(difficultyHint),
 		MaxPrimaryScore: float64(kim.MaxPrimaryScore),
 	}, nil
+}
+
+// ambiguousSubtopics сообщает, есть ли у темы подтемы с заданиями года или
+// связями КИМ. В этом случае выбирать подтему угадыванием нельзя.
+func (m *Matcher) ambiguousSubtopics(ctx context.Context, examYearID, topicID uuid.UUID) (bool, error) {
+	result, err := m.catalog.TopicHasSubtopicUnits(ctx, topicID, examYearID, grading.CheckableKinds())
+	if err != nil {
+		return false, fmt.Errorf("проверить подтемы темы: %w", err)
+	}
+
+	return result, nil
 }
 
 func defaultDifficulty(hint content.Difficulty) content.Difficulty {

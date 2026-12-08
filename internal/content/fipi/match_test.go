@@ -12,10 +12,15 @@ import (
 )
 
 type fakeCatalog struct {
-	year     *content.ExamYear
-	elements map[string]*content.KesElement
-	links    []content.KimTopic
-	kims     map[uuid.UUID]*content.KimNumber
+	year           *content.ExamYear
+	elements       map[string]*content.KesElement
+	links          []content.KimTopic
+	kims           map[uuid.UUID]*content.KimNumber
+	ambiguousTopic map[uuid.UUID]bool
+}
+
+func (c *fakeCatalog) TopicHasSubtopicUnits(_ context.Context, topicID, _ uuid.UUID, _ []string) (bool, error) {
+	return c.ambiguousTopic[topicID], nil
 }
 
 func (c *fakeCatalog) GetExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
@@ -194,6 +199,53 @@ func TestMatcherMatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMatcherSubtopicAndAmbiguity(t *testing.T) {
+	examID := uuid.Must(uuid.NewV7())
+	yearID := uuid.Must(uuid.NewV7())
+	largeTopicID := uuid.Must(uuid.NewV7())
+	subtopicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
+
+	newCatalog := func(topicID uuid.UUID, ambiguous bool) *fakeCatalog {
+		catalog := &fakeCatalog{
+			year: &content.ExamYear{ID: yearID, ExamID: examID},
+			elements: map[string]*content.KesElement{
+				"1.1": {ID: uuid.Must(uuid.NewV7()), Code: "1.1", Title: "Элемент", TopicID: &topicID},
+			},
+			links: []content.KimTopic{{KimNumberID: kimID, TopicID: topicID}},
+			kims:  map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, MaxPrimaryScore: 1}},
+		}
+		if ambiguous {
+			catalog.ambiguousTopic = map[uuid.UUID]bool{topicID: true}
+		}
+
+		return catalog
+	}
+
+	t.Run("элемент КЭС на подтеме", func(t *testing.T) {
+		result, err := NewMatcher(newCatalog(subtopicID, false)).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
+		if err != nil {
+			t.Fatalf("сопоставить: %v", err)
+		}
+		if !result.Matched() || result.TopicID == nil || *result.TopicID != subtopicID {
+			t.Fatalf("результат = %+v, ожидалось сопоставление с подтемой", result)
+		}
+	})
+
+	t.Run("неоднозначная крупная тема", func(t *testing.T) {
+		result, err := NewMatcher(newCatalog(largeTopicID, true)).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
+		if err != nil {
+			t.Fatalf("сопоставить: %v", err)
+		}
+		if result.Matched() {
+			t.Fatalf("ожидалась неоднозначность, получено %+v", result)
+		}
+		if !strings.Contains(result.Reason, "подтемы") {
+			t.Fatalf("причина = %q, ожидалось упоминание подтем", result.Reason)
+		}
+	})
 }
 
 func TestMatcherMissingExamYear(t *testing.T) {
