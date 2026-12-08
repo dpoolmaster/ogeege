@@ -27,7 +27,7 @@ func TestValidateTaskRejectsSection(t *testing.T) {
 	repo := sectionTargetRepo()
 	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	err := service.validateTask(context.Background(), TaskInput{
+	err := service.validateTask(context.Background(), service.db, TaskInput{
 		ExamYearID:  repo.year.ID,
 		KimNumberID: repo.kim.ID,
 		TopicID:     &repo.topic.ID,

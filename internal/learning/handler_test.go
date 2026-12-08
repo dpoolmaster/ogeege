@@ -290,6 +290,38 @@ func TestAPIStartDiagnosticRejectsUnsupportedKind(t *testing.T) {
 	}
 }
 
+func TestAPIAnswerPendingDoesNotReturnNegativeVerdict(t *testing.T) {
+	handler := newTestHandler(&fakeService{
+		sessionKind: SessionKindPractice,
+		answerResult: AnswerResult{
+			Status: AnswerPending,
+			Reason: "ожидает проверки",
+		},
+	})
+	context, recorder := testContext(http.MethodPost, "/api/sessions/x/items/y", strings.NewReader(`{"answer":"решение"}`))
+	context.Request.Header.Set("Content-Type", "application/json")
+	context.Params = gin.Params{{Key: "id", Value: uuid.New().String()}, {Key: "itemId", Value: uuid.New().String()}}
+	withUser(context)
+
+	handler.APIAnswer(context)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", recorder.Code, recorder.Body.String())
+	}
+	var envelope struct {
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("разобрать ответ: %v", err)
+	}
+	if envelope.Result["status"] != string(AnswerPending) {
+		t.Fatalf("статус ответа = %v", envelope.Result["status"])
+	}
+	if _, ok := envelope.Result["correct"]; ok {
+		t.Fatalf("ожидающий ответ не должен выдавать вердикт: %s", recorder.Body.String())
+	}
+}
+
 func TestAPIPlanNoGoalEnvelope(t *testing.T) {
 	handler := newTestHandler(&fakeService{planErr: ErrNoGoal})
 	context, recorder := testContext(http.MethodGet, "/api/plan", nil)

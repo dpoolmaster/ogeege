@@ -18,6 +18,7 @@ import (
 	"oge-ege/internal/content"
 	"oge-ege/internal/learning"
 	"oge-ege/internal/review"
+	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/storage"
 )
 
@@ -387,6 +388,10 @@ func (c *capturingLearning) ApplyDecision(_ context.Context, _ uuid.UUID, points
 	return nil
 }
 
+func (c *capturingLearning) ApplyDecisionTx(ctx context.Context, _ db.Querier, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error {
+	return c.ApplyDecision(ctx, answerID, points, comment, criteria)
+}
+
 type decidingReviews struct {
 	ReviewAdmin
 	item *review.QueueItem
@@ -396,8 +401,16 @@ func (d *decidingReviews) Get(context.Context, uuid.UUID) (*review.QueueItem, er
 	return d.item, nil
 }
 
+func (d *decidingReviews) GetTx(context.Context, db.Querier, uuid.UUID) (*review.QueueItem, error) {
+	return d.item, nil
+}
+
 func (d *decidingReviews) Decide(_ context.Context, in review.DecideInput) (*review.Decision, error) {
 	return &review.Decision{ID: uuid.Must(uuid.NewV7()), QueueID: in.QueueID, AwardedPoints: in.AwardedPoints, Comment: in.Comment}, nil
+}
+
+func (d *decidingReviews) DecideTx(ctx context.Context, _ db.Querier, in review.DecideInput) (*review.Decision, error) {
+	return d.Decide(ctx, in)
 }
 
 func TestAdminDecideReviewPassesCriteria(t *testing.T) {

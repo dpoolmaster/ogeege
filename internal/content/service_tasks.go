@@ -15,10 +15,6 @@ import (
 
 // CreateTask создаёт черновик задания.
 func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
-	if err := s.validateTask(ctx, in, false); err != nil {
-		return nil, err
-	}
-
 	id, err := ids.New()
 	if err != nil {
 		return nil, err
@@ -54,6 +50,12 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 	task.Options = options
 
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.LockKimNumber(ctx, q, in.KimNumberID); err != nil {
+			return err
+		}
+		if err := s.validateTask(ctx, q, in, false); err != nil {
+			return err
+		}
 		if err := s.repo.CreateTask(ctx, q, task); err != nil {
 			return err
 		}
@@ -70,9 +72,6 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*Task, error) {
 	task, err := s.repo.GetTask(ctx, s.db, id)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.validateTask(ctx, in, task.Status == StatusPublished); err != nil {
 		return nil, err
 	}
 
@@ -97,14 +96,23 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 	}
 	updated.Options = options
 
+	var versionID uuid.UUID
 	if task.Status == StatusPublished {
-		versionID, err := ids.New()
+		versionID, err = ids.New()
 		if err != nil {
 			return nil, err
 		}
 		updated.Version = task.Version + 1
+	}
 
-		err = s.tx.WithTx(ctx, func(q db.Querier) error {
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.LockKimNumber(ctx, q, in.KimNumberID); err != nil {
+			return err
+		}
+		if err := s.validateTask(ctx, q, in, task.Status == StatusPublished); err != nil {
+			return err
+		}
+		if task.Status == StatusPublished {
 			if err := s.repo.CreateTaskVersion(ctx, q, &TaskVersion{
 				ID:                  versionID,
 				TaskID:              task.ID,
@@ -124,21 +132,7 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 			}); err != nil {
 				return err
 			}
-
-			if err := s.repo.UpdateTask(ctx, q, &updated); err != nil {
-				return err
-			}
-
-			return s.repo.ReplaceTaskOptions(ctx, q, task.ID, options)
-		})
-		if err != nil {
-			return nil, err
 		}
-
-		return &updated, nil
-	}
-
-	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
 		if err := s.repo.UpdateTask(ctx, q, &updated); err != nil {
 			return err
 		}
@@ -294,12 +288,17 @@ func (s *Service) PublishTask(ctx context.Context, id uuid.UUID) (*Task, error) 
 		CreatedBy:           task.CreatedBy,
 		Options:             taskOptionsInput(task.Options),
 	}
-	if err := s.validateTask(ctx, in, true); err != nil {
-		return nil, err
-	}
-
 	now := s.clock.Now()
-	if err := s.repo.SetTaskStatus(ctx, s.db, id, StatusPublished, true, now); err != nil {
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.LockKimNumber(ctx, q, task.KimNumberID); err != nil {
+			return err
+		}
+		if err := s.validateTask(ctx, q, in, true); err != nil {
+			return err
+		}
+
+		return s.repo.SetTaskStatus(ctx, q, id, StatusPublished, true, now)
+	}); err != nil {
 		return nil, err
 	}
 	task.Status = StatusPublished
@@ -458,13 +457,13 @@ func (s *Service) ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]
 	return s.repo.ListTaskAttachments(ctx, s.db, taskID)
 }
 
-func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish bool) error {
-	year, err := s.repo.GetExamYear(ctx, s.db, in.ExamYearID)
+func (s *Service) validateTask(ctx context.Context, q db.Querier, in TaskInput, forPublish bool) error {
+	year, err := s.repo.GetExamYear(ctx, q, in.ExamYearID)
 	if err != nil {
 		return invalid("exam_year_id", "учебный год не найден")
 	}
 
-	kim, err := s.repo.GetKimNumber(ctx, s.db, in.KimNumberID)
+	kim, err := s.repo.GetKimNumber(ctx, q, in.KimNumberID)
 	if err != nil {
 		return invalid("kim_number_id", "номер КИМ не найден")
 	}
@@ -473,7 +472,7 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 	}
 
 	if in.KesElementID != nil {
-		if _, err := s.repo.GetKesElementForYear(ctx, s.db, *in.KesElementID, in.ExamYearID); err != nil {
+		if _, err := s.repo.GetKesElementForYear(ctx, q, *in.KesElementID, in.ExamYearID); err != nil {
 			if errors.Is(err, ErrNotFound) {
 				return invalid("kes_element_id", "элемент кодификатора принадлежит другому учебному году")
 			}
@@ -517,7 +516,7 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 		return nil
 	}
 
-	topic, err := s.repo.GetTopic(ctx, s.db, *in.TopicID)
+	topic, err := s.repo.GetTopic(ctx, q, *in.TopicID)
 	if err != nil {
 		return invalid("topic_id", "тема не найдена")
 	}
@@ -529,7 +528,7 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 	}
 
 	if forPublish {
-		if _, err := s.repo.GetKimTopic(ctx, s.db, kim.ID, topic.ID); err != nil {
+		if _, err := s.repo.GetKimTopic(ctx, q, kim.ID, topic.ID); err != nil {
 			if errors.Is(err, ErrNotFound) {
 				return invalid("topic_id", "тема не связана с номером КИМ")
 			}

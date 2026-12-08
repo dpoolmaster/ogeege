@@ -413,10 +413,16 @@ func (s *Service) PrepareDiagnostic(ctx context.Context, userID uuid.UUID, examC
 	}
 
 	sample, duration, err := s.buildSample(ctx, exam.ID, year)
+	if errors.Is(err, ErrNoShortNumbers) {
+		return DiagnosticStartData{
+			Available: false,
+			Reason:    "В выбранном учебном году нет номеров КИМ с коротким ответом. Диагностика недоступна.",
+		}, nil
+	}
 	if errors.Is(err, ErrInsufficientContent) {
 		return DiagnosticStartData{
 			Available: false,
-			Reason:    "Недостаточно опубликованных заданий, чтобы покрыть все номера КИМ. Попробуйте позже.",
+			Reason:    "Недостаточно опубликованных заданий, чтобы покрыть все короткие номера КИМ. Попробуйте позже.",
 		}, nil
 	}
 	if err != nil {
@@ -692,6 +698,9 @@ func (s *Service) SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid
 	}
 
 	kind := snapshotDifficultyKind(snapshot.AnswerSpec)
+	if grading.RequiresReview(kind) && strings.TrimSpace(raw) == "" {
+		return AnswerResult{}, invalid("answer", "Введите ответ: развёрнутый ответ не может быть пустым")
+	}
 	now := s.clock.Now()
 	answer := &Answer{
 		SessionItemID: item.ID,
@@ -702,9 +711,10 @@ func (s *Service) SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid
 	}
 	result := AnswerResult{
 		Reason:   "ожидает проверки",
+		Status:   AnswerPending,
 		NextHref: s.nextItemHref(ctx, sessionID, session.Kind, item.Position),
 	}
-	if kind != string(content.AnswerTypeExtended) {
+	if !grading.RequiresReview(kind) {
 		checked, awarded, err := evaluateAnswer(snapshot, raw)
 		if err != nil {
 			return AnswerResult{}, err
@@ -716,6 +726,7 @@ func (s *Service) SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid
 		answer.AwardedPoints = awarded
 		answer.CheckedAt = &now
 		result.Correct = checked.Correct
+		result.Status = AnswerChecked
 		result.Reason = reasonLabel(checked.Correct)
 		result.Normalized = checked.NormalizedAnswer
 		result.Expected = checked.Expected
@@ -786,17 +797,15 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 			return nil, err
 		}
 	}
-	if session.Kind == SessionKindPractice && hasPendingExtendedAnswers(items, answerByItem) {
+	if (session.Kind == SessionKindPractice || session.Kind == SessionKindReview) && hasPendingExtendedAnswers(items, answerByItem) {
 		result.Status = ResultPendingReview
 	}
 
-	topicMastery, kimMastery, err := s.loadMastery(ctx, s.db, userID)
+	// Снимок освоения нужен для приоритетов плана до транзакции.
+	// Запись освоения и интервалов выполняется в транзакции под блокировкой ученика.
+	topicMastery, _, err := s.loadMastery(ctx, s.db, userID)
 	if err != nil {
 		return nil, err
-	}
-	touchedTopics, touchedKims := applyMastery(userID, topicMastery, kimMastery, items, answerByItem, nil, now)
-	if session.Kind == SessionKindPractice || session.Kind == SessionKindReview {
-		applyIntervals(userID, topicMastery, items, answerByItem, now)
 	}
 
 	var (
@@ -856,6 +865,20 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 			return nil
 		}
 		completed = true
+
+		if err := s.repo.LockUserProgress(ctx, q, userID); err != nil {
+			return err
+		}
+		topicMastery, kimMastery, err := s.loadMastery(ctx, q, userID)
+		if err != nil {
+			return err
+		}
+		touchedTopics, touchedKims := applyMastery(userID, topicMastery, kimMastery, items, answerByItem, nil, now)
+		if session.Kind == SessionKindPractice || session.Kind == SessionKindReview {
+			intervalTopics := applyCompletionIntervals(userID, topicMastery, items, answerByItem, now)
+			touchedTopics = append(touchedTopics, intervalTopics...)
+		}
+
 		if session.Kind == SessionKindMock {
 			for _, answer := range answerByItem {
 				copied := answer
@@ -867,13 +890,13 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 		if err := s.repo.UpsertSessionResult(ctx, q, result); err != nil {
 			return err
 		}
-		for _, topicID := range touchedTopics {
+		for _, topicID := range uniqueIDs(touchedTopics) {
 			record := topicMastery[topicID]
 			if err := s.repo.UpsertTopicMastery(ctx, q, &record); err != nil {
 				return err
 			}
 		}
-		for _, kimID := range touchedKims {
+		for _, kimID := range uniqueIDs(touchedKims) {
 			record := kimMastery[kimID]
 			if err := s.repo.UpsertKimMastery(ctx, q, &record); err != nil {
 				return err
@@ -979,7 +1002,7 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 			SessionItemID:   entry.SessionItemID,
 			KimNumber:       kimNumbers[entry.KimNumberID],
 			TopicTitle:      title,
-			Correct:         entry.Correct,
+			Correct:         entry.Correct != nil && *entry.Correct,
 			Awarded:         entry.Awarded,
 			MaxPoints:       entry.MaxPoints,
 			Status:          entry.Status,
@@ -997,7 +1020,8 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 				view.ReviewStatus = "pending"
 			}
 		}
-		if s.review != nil && entry.AnswerID != uuid.Nil && (entry.Status == AnswerAIChecked || entry.Status == AnswerReviewed) {
+		if s.review != nil && entry.AnswerID != uuid.Nil && (entry.Status == AnswerAIChecked || entry.Status == AnswerReviewed) &&
+			(session.Kind == SessionKindMock || session.Kind == SessionKindPractice) {
 			queueItems, err := s.review.ListByRef(ctx, entry.AnswerID)
 			if err != nil {
 				return nil, err
@@ -1308,6 +1332,9 @@ func (s *Service) buildSample(ctx context.Context, examID uuid.UUID, year *conte
 		if kim.AnswerType == content.AnswerTypeShort {
 			shortNumbers = append(shortNumbers, kim)
 		}
+	}
+	if len(shortNumbers) == 0 {
+		return nil, 0, ErrNoShortNumbers
 	}
 	tasks, err := s.listAllPublicTasks(ctx, yearID)
 	if err != nil {
@@ -1637,13 +1664,10 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 		var snapshot TaskSnapshot
 		_ = json.Unmarshal(item.TaskSnapshot, &snapshot)
 		answer, answered := answers[item.ID]
-		correct := answered && answerCorrect(answer)
+		var correct *bool
 		awarded := 0.0
 		raw := ""
 		status := AnswerSubmitted
-		if snapshotDifficultyKind(snapshot.AnswerSpec) == string(content.AnswerTypeExtended) {
-			status = AnswerPending
-		}
 		reason := "нет ответа"
 		if answered {
 			status = answer.Status
@@ -1655,7 +1679,9 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 				reason = "проверяется методистом"
 			case AnswerChecked, AnswerAIChecked, AnswerReviewed:
 				awarded = answer.AwardedPoints
-				reason = reasonLabel(correct)
+				value := answerCorrect(answer)
+				correct = &value
+				reason = reasonLabel(value)
 			default:
 				reason = "не проверено"
 			}
@@ -1692,7 +1718,7 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 			kimTotals[snapshot.KimNumberID] = kimTotal
 		}
 		kimTotal.Total++
-		if correct {
+		if correct != nil && *correct {
 			kimTotal.Correct++
 		}
 
@@ -1703,7 +1729,7 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 				topicTotals[*snapshot.TopicID] = topicTotal
 			}
 			topicTotal.Total++
-			if correct {
+			if correct != nil && *correct {
 				topicTotal.Correct++
 			}
 		}
@@ -1740,7 +1766,7 @@ func hasPendingExtendedAnswers(items []SessionItem, answers map[uuid.UUID]Answer
 		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
 			continue
 		}
-		if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
+		if !grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
 			continue
 		}
 		answer, ok := answers[item.ID]
@@ -1814,33 +1840,6 @@ func applyMastery(
 	}
 
 	return keys(touchedTopics), keys(touchedKims)
-}
-
-// applyAnswerMastery пересчитывает освоение по одному ответу и сохраняет
-// затронутые записи. Используется при асинхронной проверке и решении методиста.
-func (s *Service) applyAnswerMastery(ctx context.Context, q db.Querier, userID uuid.UUID, item SessionItem, answer Answer, previous AnswerStatus) error {
-	topicMastery, kimMastery, err := s.loadMastery(ctx, q, userID)
-	if err != nil {
-		return err
-	}
-	now := s.clock.Now()
-	answers := map[uuid.UUID]Answer{item.ID: answer}
-	previousStatuses := map[uuid.UUID]AnswerStatus{item.ID: previous}
-	touchedTopics, touchedKims := applyMastery(userID, topicMastery, kimMastery, []SessionItem{item}, answers, previousStatuses, now)
-	for _, topicID := range touchedTopics {
-		record := topicMastery[topicID]
-		if err := s.repo.UpsertTopicMastery(ctx, q, &record); err != nil {
-			return err
-		}
-	}
-	for _, kimID := range touchedKims {
-		record := kimMastery[kimID]
-		if err := s.repo.UpsertKimMastery(ctx, q, &record); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 func clonePlan(plan Plan, now time.Time) (*Plan, error) {

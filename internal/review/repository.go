@@ -18,6 +18,7 @@ import (
 type Repository interface {
 	InsertQueue(ctx context.Context, q db.Querier, item *QueueItem) (bool, error)
 	GetQueue(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error)
+	GetQueueForUpdate(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error)
 	ListQueue(ctx context.Context, q db.Querier, filter ListFilter) ([]QueueItem, error)
 	ListByRef(ctx context.Context, q db.Querier, refID uuid.UUID) ([]QueueItem, error)
 	Assign(ctx context.Context, q db.Querier, id, reviewerID uuid.UUID, now time.Time) (*QueueItem, error)
@@ -88,9 +89,21 @@ FROM review.queue
 WHERE id = $1
 `
 
+const getQueueForUpdateQuery = `
+SELECT ` + queueColumns + `
+FROM review.queue
+WHERE id = $1
+FOR UPDATE
+`
+
 // GetQueue возвращает работу по идентификатору.
 func (r *PgRepository) GetQueue(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error) {
 	return scanQueue(q.QueryRow(ctx, getQueueQuery, id))
+}
+
+// GetQueueForUpdate возвращает работу и блокирует её до конца транзакции.
+func (r *PgRepository) GetQueueForUpdate(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error) {
+	return scanQueue(q.QueryRow(ctx, getQueueForUpdateQuery, id))
 }
 
 const listQueueQuery = `

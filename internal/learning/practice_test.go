@@ -291,7 +291,7 @@ func TestCollectReviewTasks(t *testing.T) {
 	repo.incorrect = []uuid.UUID{incorrectTask.ID, dueTask.ID}
 	provider.byID[incorrectTask.ID] = incorrectTask
 
-	tasks, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
+	tasks, _, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -310,12 +310,73 @@ func TestCollectReviewTasksExcludesUnsupported(t *testing.T) {
 	provider.byID[extended.ID] = extended
 	repo.incorrect = []uuid.UUID{extended.ID}
 
-	tasks, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
+	tasks, _, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
 	if len(tasks) != 0 {
 		t.Fatal("задание без автопроверки не должно попадать в повторение")
+	}
+}
+
+func TestCollectReviewTasksMarksDeferredOnlyTopic(t *testing.T) {
+	service, repo, provider, exam, year, topic, _ := practiceFixture(t, 1)
+	task := provider.tasks[0]
+	task.AnswerSpec = json.RawMessage(`{"kind":"extended"}`)
+	provider.tasks[0] = task
+	provider.byID[task.ID] = task
+	repo.dueTopics = []uuid.UUID{topic.ID}
+
+	tasks, deferredOnly, err := service.collectReviewTasks(context.Background(), uuid.New(), exam.ID, &year)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(tasks) != 0 {
+		t.Fatalf("задания с отложенной проверкой не должны попадать в повторение: %+v", tasks)
+	}
+	if !deferredOnly {
+		t.Fatal("тема только с отложенной проверкой должна направлять в практику")
+	}
+}
+
+func TestSaveAnswerRejectsEmptyExtended(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	sessionID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	snapshot, err := json.Marshal(TaskSnapshot{
+		TaskID: uuid.Must(uuid.NewV7()), KimNumberID: uuid.Must(uuid.NewV7()), MaxPoints: 2,
+		AnswerSpec: json.RawMessage(`{"kind":"extended"}`),
+	})
+	if err != nil {
+		t.Fatalf("снимок: %v", err)
+	}
+	repo := &trialRepo{
+		session: &Session{ID: sessionID, Kind: SessionKindPractice, Status: SessionInProgress},
+		items: []SessionItem{{
+			ID: itemID, SessionID: sessionID, Position: 1, MaxPoints: 2, TaskSnapshot: snapshot,
+		}},
+	}
+	service := NewService(repo, nil, fakeTx{}, trialClock{now: now}, nil, &fakeContentProvider{}, nil, testLogger())
+
+	if _, err := service.SaveAnswer(context.Background(), uuid.New(), sessionID, itemID, "   "); !isValidationError(err) {
+		t.Fatalf("пустой ответ должен отклоняться, получено %v", err)
+	}
+	if len(repo.upserted) != 0 {
+		t.Fatalf("пустой ответ не должен сохраняться: %+v", repo.upserted)
+	}
+
+	if _, err := service.SaveAnswer(context.Background(), uuid.New(), sessionID, itemID, "решение"); err != nil {
+		t.Fatalf("сохранить ответ: %v", err)
+	}
+	if len(repo.upserted) != 1 || repo.upserted[0].Status != AnswerPending {
+		t.Fatalf("сохранённый ответ = %+v", repo.upserted)
+	}
+
+	if _, err := service.SaveAnswer(context.Background(), uuid.New(), sessionID, itemID, ""); !isValidationError(err) {
+		t.Fatalf("пустой ответ должен отклоняться повторно, получено %v", err)
+	}
+	if len(repo.upserted) != 1 {
+		t.Fatalf("ранее сохранённый ответ не должен заменяться: %+v", repo.upserted)
 	}
 }
 
@@ -374,6 +435,10 @@ type completionRepo struct {
 
 func (r *completionRepo) GetSessionByUser(context.Context, db.Querier, uuid.UUID, uuid.UUID) (*Session, error) {
 	return r.session, nil
+}
+
+func (r *completionRepo) LockUserProgress(context.Context, db.Querier, uuid.UUID) error {
+	return nil
 }
 
 func (r *completionRepo) ListSessionItems(context.Context, db.Querier, uuid.UUID) ([]SessionItem, error) {

@@ -190,10 +190,10 @@ func TestKinds(t *testing.T) {
 		got  []string
 		want []string
 	}{
-		{name: "все", got: Kinds(), want: []string{"number", "text", "digits", "interval", "choice", "extended"}},
-		{name: "проверяемые", got: ReviewableKinds(), want: []string{"number", "text", "digits", "interval", "choice", "extended"}},
-		{name: "автопроверяемые", got: CheckableKinds(), want: []string{"number", "text", "digits", "interval", "choice"}},
-		{name: "публичные", got: PublicKinds(), want: []string{"number", "text", "digits", "interval"}},
+		{name: "все", got: Kinds(), want: []string{"choice", "digits", "extended", "interval", "number", "text"}},
+		{name: "проверяемые", got: ReviewableKinds(), want: []string{"choice", "digits", "extended", "interval", "number", "text"}},
+		{name: "автопроверяемые", got: CheckableKinds(), want: []string{"choice", "digits", "interval", "number", "text"}},
+		{name: "публичные", got: PublicKinds(), want: []string{"digits", "interval", "number", "text"}},
 	}
 
 	for _, tt := range tests {
@@ -208,6 +208,49 @@ func TestKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKindsDerivedFromRegistry(t *testing.T) {
+	const kind = "zz_test_deferred"
+	registry[kind] = strategy{reviewable: true}
+	t.Cleanup(func() { delete(registry, kind) })
+
+	if !contains(Kinds(), kind) || !contains(ReviewableKinds(), kind) {
+		t.Fatal("новый проверяемый тип должен попадать в наборы из реестра")
+	}
+	if contains(CheckableKinds(), kind) {
+		t.Fatal("тип без мгновенной проверки не должен попадать в автопроверяемые")
+	}
+	if contains(PublicKinds(), kind) {
+		t.Fatal("новый тип не должен менять публичный набор")
+	}
+	if !RequiresReview(kind) {
+		t.Fatal("тип без мгновенной проверки должен требовать отложенной проверки")
+	}
+}
+
+func TestRequiresReview(t *testing.T) {
+	for _, kind := range []string{"number", "text", "digits", "interval", "choice"} {
+		if RequiresReview(kind) {
+			t.Fatalf("kind %q проверяется мгновенно", kind)
+		}
+	}
+	if !RequiresReview("extended") {
+		t.Fatal("extended должен требовать отложенной проверки")
+	}
+	if RequiresReview("magic") {
+		t.Fatal("неизвестный тип не должен требовать отложенной проверки")
+	}
+}
+
+func contains(items []string, value string) bool {
+	for _, item := range items {
+		if item == value {
+			return true
+		}
+	}
+
+	return false
 }
 
 func TestValidate(t *testing.T) {

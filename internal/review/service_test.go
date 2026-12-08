@@ -41,6 +41,9 @@ func (f *fakeRepo) GetQueue(_ context.Context, _ db.Querier, id uuid.UUID) (*Que
 	}
 	return nil, ErrNotFound
 }
+func (f *fakeRepo) GetQueueForUpdate(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error) {
+	return f.GetQueue(ctx, q, id)
+}
 func (f *fakeRepo) ListQueue(_ context.Context, _ db.Querier, filter ListFilter) ([]QueueItem, error) {
 	var result []QueueItem
 	for _, item := range f.items {

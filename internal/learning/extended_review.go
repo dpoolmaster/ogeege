@@ -14,6 +14,7 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
+	"oge-ege/internal/grading"
 	"oge-ege/internal/review"
 	"oge-ege/internal/shared/db"
 )
@@ -56,7 +57,7 @@ func (s *Service) processPendingAnswer(ctx context.Context, q db.Querier, pendin
 	if err := json.Unmarshal(pending.Item.TaskSnapshot, &snapshot); err != nil {
 		return fmt.Errorf("разобрать снимок задания части 2: %w", err)
 	}
-	if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
+	if !grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
 		return nil
 	}
 
@@ -106,7 +107,7 @@ func (s *Service) processPendingAnswer(ctx context.Context, q db.Querier, pendin
 	if err := s.repo.UpsertAnswer(ctx, q, &pending.Answer); err != nil {
 		return err
 	}
-	if err := s.applyAnswerMastery(ctx, q, pending.Session.UserID, pending.Item, pending.Answer, previousStatus); err != nil {
+	if err := s.applyAnswerProgress(ctx, q, pending.Session.UserID, &pending.Session, pending.Item, pending.Answer, previousStatus, now); err != nil {
 		return err
 	}
 	auditShare := s.auditShare
@@ -158,6 +159,8 @@ func (s *Service) enqueueReview(ctx context.Context, q db.Querier, pending *Pend
 		if err := s.repo.UpsertAnswer(ctx, q, &pending.Answer); err != nil {
 			return err
 		}
+
+		return s.recalculateTrialResult(ctx, q, pending.Session.ID)
 	}
 
 	return nil
@@ -166,48 +169,56 @@ func (s *Service) enqueueReview(ctx context.Context, q db.Querier, pending *Pend
 // ApplyDecision применяет решение методиста к ответу и результату сессии.
 func (s *Service) ApplyDecision(ctx context.Context, answerID uuid.UUID, points float64, comment string, criteria []CriterionAward) error {
 	return s.tx.WithTx(ctx, func(q db.Querier) error {
-		answer, err := s.repo.GetAnswer(ctx, q, answerID)
-		if err != nil {
-			return err
-		}
-		item, err := s.repo.GetSessionItemByID(ctx, q, answer.SessionItemID)
-		if err != nil {
-			return err
-		}
-		session, err := s.repo.GetSession(ctx, q, item.SessionID)
-		if err != nil {
-			return err
-		}
-		if points < 0 || points > item.MaxPoints {
-			return fmt.Errorf("балл должен быть от 0 до %g", item.MaxPoints)
-		}
-		var snapshot TaskSnapshot
-		_ = json.Unmarshal(item.TaskSnapshot, &snapshot)
-		criteria, err = validateDecisionCriteria(criteria, points, snapshot.Rubric)
-		if err != nil {
-			return err
-		}
-		now := s.clock.Now()
-		previousStatus := answer.Status
-		correct := points >= item.MaxPoints
-		answer.AwardedPoints = points
-		answer.IsCorrect = &correct
-		answer.Status = AnswerReviewed
-		answer.ReviewComment = comment
-		answer.ReviewedAt = &now
-		answer.Criteria = criteria
-		if answer.CheckedAt == nil {
-			answer.CheckedAt = &now
-		}
-		if err := s.repo.UpsertAnswer(ctx, q, answer); err != nil {
-			return err
-		}
-		if err := s.applyAnswerMastery(ctx, q, session.UserID, *item, *answer, previousStatus); err != nil {
-			return err
-		}
-
-		return s.recalculateTrialResult(ctx, q, item.SessionID)
+		return s.ApplyDecisionTx(ctx, q, answerID, points, comment, criteria)
 	})
+}
+
+// ApplyDecisionTx применяет решение методиста в переданной транзакции.
+func (s *Service) ApplyDecisionTx(ctx context.Context, q db.Querier, answerID uuid.UUID, points float64, comment string, criteria []CriterionAward) error {
+	if err := s.repo.LockAnswer(ctx, q, answerID); err != nil {
+		return err
+	}
+	answer, err := s.repo.GetAnswer(ctx, q, answerID)
+	if err != nil {
+		return err
+	}
+	item, err := s.repo.GetSessionItemByID(ctx, q, answer.SessionItemID)
+	if err != nil {
+		return err
+	}
+	session, err := s.repo.GetSession(ctx, q, item.SessionID)
+	if err != nil {
+		return err
+	}
+	if points < 0 || points > item.MaxPoints {
+		return fmt.Errorf("балл должен быть от 0 до %g", item.MaxPoints)
+	}
+	var snapshot TaskSnapshot
+	_ = json.Unmarshal(item.TaskSnapshot, &snapshot)
+	criteria, err = validateDecisionCriteria(criteria, points, snapshot.Rubric)
+	if err != nil {
+		return err
+	}
+	now := s.clock.Now()
+	previousStatus := answer.Status
+	correct := points >= item.MaxPoints
+	answer.AwardedPoints = points
+	answer.IsCorrect = &correct
+	answer.Status = AnswerReviewed
+	answer.ReviewComment = comment
+	answer.ReviewedAt = &now
+	answer.Criteria = criteria
+	if answer.CheckedAt == nil {
+		answer.CheckedAt = &now
+	}
+	if err := s.repo.UpsertAnswer(ctx, q, answer); err != nil {
+		return err
+	}
+	if err := s.applyAnswerProgress(ctx, q, session.UserID, session, *item, *answer, previousStatus, now); err != nil {
+		return err
+	}
+
+	return s.recalculateTrialResult(ctx, q, item.SessionID)
 }
 
 // validateDecisionCriteria проверяет разбивку по критериям решения методиста.
@@ -251,7 +262,7 @@ func (s *Service) SubmitAppeal(ctx context.Context, userID, sessionID, itemID uu
 	if err != nil {
 		return nil, err
 	}
-	if session.Kind != SessionKindMock || session.Status != SessionCompleted {
+	if (session.Kind != SessionKindMock && session.Kind != SessionKindPractice) || session.Status != SessionCompleted {
 		return nil, ErrNotFound
 	}
 	item, err := s.repo.GetSessionItem(ctx, s.db, sessionID, itemID)
@@ -344,26 +355,29 @@ func (s *Service) recalculateTrialResult(ctx context.Context, q db.Querier, sess
 	for _, answer := range answers {
 		answerByItem[answer.SessionItemID] = answer
 	}
-	for _, item := range items {
-		var snapshot TaskSnapshot
-		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
-			continue
-		}
-		if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
-			continue
-		}
-		answer, ok := answerByItem[item.ID]
-		if ok && (answer.Status == AnswerPending || answer.Status == AnswerInReview) {
-			return nil
-		}
-	}
 
+	pending := hasPendingExtendedAnswers(items, answerByItem)
 	result, payload := buildResult(sessionID, items, answerByItem)
+	if pending {
+		result.Status = ResultPendingReview
+	}
 	if session.Kind == SessionKindMock {
-		if err := s.applyScale(ctx, session, items, result); err != nil {
-			return err
+		if pending {
+			result.Status = ResultPendingReview
+		} else {
+			applied := false
+			if existing, err := s.repo.GetSessionResult(ctx, q, sessionID); err == nil {
+				applied = applySavedScale(result, existing.ScaleSnapshot)
+			} else if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			if !applied {
+				if err := s.applyScale(ctx, session, items, result); err != nil {
+					return err
+				}
+			}
+			result.Status = ResultFinal
 		}
-		result.Status = ResultFinal
 	}
 	result.Breakdown = payload
 	if err := s.repo.UpdateSessionScore(ctx, q, sessionID, result.PrimaryScore); err != nil {

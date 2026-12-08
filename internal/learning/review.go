@@ -28,14 +28,19 @@ func (s *Service) ReviewStartData(ctx context.Context, userID uuid.UUID) (Review
 	if err != nil {
 		return ReviewStartData{}, err
 	}
-	tasks, err := s.collectReviewTasks(ctx, userID, exam.ID, year)
+	tasks, deferredOnly, err := s.collectReviewTasks(ctx, userID, exam.ID, year)
 	if err != nil {
 		return ReviewStartData{}, err
 	}
 	if len(tasks) == 0 {
+		reason := "Пока нет неверно решённых заданий и тем с наступившим сроком повторения. Перейдите к практике или диагностике."
+		if deferredOnly {
+			reason = "Для тем с наступившим сроком повторения доступны только задания с отложенной проверкой. Перейдите к практике."
+		}
+
 		return ReviewStartData{
 			Available: false,
-			Reason:    "Пока нет неверно решённых заданий и тем с наступившим сроком повторения. Перейдите к практике или диагностике.",
+			Reason:    reason,
 		}, nil
 	}
 
@@ -61,7 +66,7 @@ func (s *Service) StartReview(ctx context.Context, userID uuid.UUID) (*Session, 
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := s.collectReviewTasks(ctx, userID, exam.ID, year)
+	tasks, _, err := s.collectReviewTasks(ctx, userID, exam.ID, year)
 	if err != nil {
 		return nil, err
 	}
@@ -80,25 +85,30 @@ func (s *Service) StartReview(ctx context.Context, userID uuid.UUID) (*Session, 
 	return s.createSessionFromTasks(ctx, userID, exam.ID, SessionKindReview, tasks, structure, nil)
 }
 
-func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UUID, year *content.ExamYear) ([]content.Task, error) {
+func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UUID, year *content.ExamYear) ([]content.Task, bool, error) {
 	structure, err := s.loadStructure(ctx, examID, year)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	dueTopics, err := s.repo.ListDueTopicIDs(ctx, s.db, userID, s.clock.Now())
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	var dueTasks []content.Task
+	deferredOnly := false
 	for _, topicID := range dueTopics {
 		topicIDCopy := topicID
 		tasks, err := s.listPracticeTasks(ctx, structure.Year.ID, &topicIDCopy, nil)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		dueTasks = append(dueTasks, tasks...)
+		checkable := filterCheckableTasks(tasks)
+		if len(checkable) == 0 && len(tasks) > 0 {
+			deferredOnly = true
+		}
+		dueTasks = append(dueTasks, checkable...)
 	}
 	s.shuffler.Shuffle(len(dueTasks), func(i, j int) {
 		dueTasks[i], dueTasks[j] = dueTasks[j], dueTasks[i]
@@ -106,7 +116,7 @@ func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UU
 
 	incorrectIDs, err := s.repo.ListIncorrectTaskIDs(ctx, s.db, userID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var incorrectTasks []content.Task
 	for _, taskID := range incorrectIDs {
@@ -115,7 +125,7 @@ func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UU
 			if errors.Is(err, content.ErrNotFound) {
 				continue
 			}
-			return nil, err
+			return nil, false, err
 		}
 		if task.Status != content.StatusPublished || !task.IsPublic || task.ExamYearID != structure.Year.ID {
 			continue
@@ -139,5 +149,18 @@ func (s *Service) collectReviewTasks(ctx context.Context, userID, examID uuid.UU
 		result = append(result, task)
 	}
 
-	return result, nil
+	return result, deferredOnly, nil
+}
+
+// filterCheckableTasks оставляет только задания с мгновенной проверкой:
+// работа над ошибками не подбирает задания с отложенной проверкой.
+func filterCheckableTasks(tasks []content.Task) []content.Task {
+	result := make([]content.Task, 0, len(tasks))
+	for _, task := range tasks {
+		if answerSpecSupports(task.AnswerSpec) {
+			result = append(result, task)
+		}
+	}
+
+	return result
 }

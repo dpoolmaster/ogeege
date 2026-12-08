@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,16 @@ func (r *cloneTestRepo) ListKimNumbers(_ context.Context, _ db.Querier, filter K
 	}
 
 	return result, nil
+}
+
+func (r *cloneTestRepo) GetKimNumber(_ context.Context, _ db.Querier, id uuid.UUID) (*KimNumber, error) {
+	for i := range r.kims {
+		if r.kims[i].ID == id {
+			return &r.kims[i], nil
+		}
+	}
+
+	return nil, ErrNotFound
 }
 
 func (r *cloneTestRepo) ListRubrics(_ context.Context, _ db.Querier, filter RubricFilter) ([]Rubric, error) {
@@ -140,6 +151,50 @@ func (r *cloneTestRepo) CreateRubric(_ context.Context, _ db.Querier, rubric *Ru
 	r.createdRubrics = append(r.createdRubrics, rubric)
 
 	return nil
+}
+
+func TestCloneExamYearSkipsIncompatibleAnswerType(t *testing.T) {
+	now := time.Date(2027, time.September, 1, 10, 0, 0, 0, time.UTC)
+	repo := newCloneTestRepo()
+	examID := uuid.Must(uuid.NewV7())
+	sourceID := uuid.Must(uuid.NewV7())
+	targetID := uuid.Must(uuid.NewV7())
+	repo.years[sourceID] = &ExamYear{ID: sourceID, ExamID: examID, Year: 2026}
+	repo.years[targetID] = &ExamYear{ID: targetID, ExamID: examID, Year: 2027}
+
+	sourceExtended := KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: sourceID, Number: 1, AnswerType: AnswerTypeExtended, MaxPrimaryScore: 2}
+	targetShort := KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: targetID, Number: 1, AnswerType: AnswerTypeShort, MaxPrimaryScore: 1}
+	sourceShort := KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: sourceID, Number: 2, AnswerType: AnswerTypeShort, MaxPrimaryScore: 1}
+	targetShortTwo := KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: targetID, Number: 2, AnswerType: AnswerTypeShort, MaxPrimaryScore: 1}
+	repo.kims = []KimNumber{sourceExtended, sourceShort, targetShort, targetShortTwo}
+
+	repo.tasks = []Task{
+		{
+			ID: uuid.Must(uuid.NewV7()), ExamYearID: sourceID, KimNumberID: sourceExtended.ID, Difficulty: DifficultyMedium,
+			StatementMD: "Развёрнутое", AnswerSpec: json.RawMessage(`{"kind":"extended"}`), Source: "fipi",
+			Status: StatusPublished, IsPublic: true, ContentHash: ContentHash("Развёрнутое"), Version: 1,
+		},
+		{
+			ID: uuid.Must(uuid.NewV7()), ExamYearID: sourceID, KimNumberID: sourceShort.ID, Difficulty: DifficultyEasy,
+			StatementMD: "Короткое", AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["1"]}`), Source: "fipi",
+			Status: StatusPublished, IsPublic: true, ContentHash: ContentHash("Короткое"), Version: 1,
+		},
+	}
+
+	service := newCloneTestService(repo, now)
+	report, err := service.CloneExamYear(context.Background(), sourceID, targetID, nil)
+	if err != nil {
+		t.Fatalf("перенести год: %v", err)
+	}
+	if report.TasksCopied != 1 || report.TasksSkipped != 1 {
+		t.Fatalf("задания: скопировано %d, пропущено %d", report.TasksCopied, report.TasksSkipped)
+	}
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "номер КИМ 1") {
+		t.Fatalf("отчёт о пропуске = %+v", report.Warnings)
+	}
+	if len(repo.createdTasks) != 1 || repo.createdTasks[0].KimNumberID != targetShortTwo.ID {
+		t.Fatalf("скопированные задания = %+v", repo.createdTasks)
+	}
 }
 
 func newCloneTestService(repo *cloneTestRepo, now time.Time) *Service {

@@ -45,6 +45,7 @@ type Repository interface {
 	GetAnswerByItem(ctx context.Context, q db.Querier, itemID uuid.UUID) (*Answer, error)
 	GetSessionItemByID(ctx context.Context, q db.Querier, id uuid.UUID) (*SessionItem, error)
 	UpsertAnswer(ctx context.Context, q db.Querier, answer *Answer) error
+	LockAnswer(ctx context.Context, q db.Querier, answerID uuid.UUID) error
 	MarkSessionItemAnswered(ctx context.Context, q db.Querier, itemID uuid.UUID) error
 	CompleteSession(ctx context.Context, q db.Querier, sessionID uuid.UUID, now time.Time, score float64) (bool, error)
 	UpdateSessionScore(ctx context.Context, q db.Querier, sessionID uuid.UUID, score float64) error
@@ -55,6 +56,7 @@ type Repository interface {
 	ListTopicMastery(ctx context.Context, q db.Querier, userID uuid.UUID) ([]TopicMastery, error)
 	UpsertKimMastery(ctx context.Context, q db.Querier, mastery *KimMastery) error
 	ListKimMastery(ctx context.Context, q db.Querier, userID uuid.UUID) ([]KimMastery, error)
+	LockUserProgress(ctx context.Context, q db.Querier, userID uuid.UUID) error
 
 	UpsertSessionResult(ctx context.Context, q db.Querier, result *SessionResult) error
 	GetSessionResult(ctx context.Context, q db.Querier, sessionID uuid.UUID) (*SessionResult, error)
@@ -333,6 +335,10 @@ SET status = 'answered'
 WHERE id = $1
 `
 
+const lockAnswerQuery = `
+SELECT id FROM learning.answers WHERE id = $1 FOR UPDATE
+`
+
 const completeSessionQuery = `
 UPDATE learning.sessions
 SET status = 'completed', finished_at = $2, score_primary = $3
@@ -357,7 +363,7 @@ FROM learning.answers a
 JOIN learning.session_items si ON si.id = a.session_item_id
 JOIN learning.sessions s ON s.id = si.session_id
 WHERE a.status = 'pending'
-  AND s.kind IN ('mock', 'practice')
+  AND s.kind IN ('mock', 'practice', 'review')
   AND s.status = 'completed'
 ORDER BY a.created_at
 LIMIT $1
@@ -411,6 +417,12 @@ SELECT user_id, kim_number_id, mastery::float8, attempts, correct, last_practice
 FROM learning.kim_mastery
 WHERE user_id = $1
 ORDER BY kim_number_id
+`
+
+// lockUserProgressQuery сериализует обновление освоения и интервалов ученика
+// между параллельными проверками и завершением разных сессий.
+const lockUserProgressQuery = `
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
 
 const upsertSessionResultQuery = `
@@ -928,6 +940,16 @@ func (r *PgRepository) UpsertAnswer(ctx context.Context, q db.Querier, answer *A
 	return nil
 }
 
+// LockAnswer блокирует ответ до конца транзакции, чтобы параллельные
+// решения по одному ответу применялись последовательно.
+func (r *PgRepository) LockAnswer(ctx context.Context, q db.Querier, answerID uuid.UUID) error {
+	if _, err := q.Exec(ctx, lockAnswerQuery, answerID); err != nil {
+		return fmt.Errorf("заблокировать ответ: %w", err)
+	}
+
+	return nil
+}
+
 // MarkSessionItemAnswered отмечает задание отвеченным.
 func (r *PgRepository) MarkSessionItemAnswered(ctx context.Context, q db.Querier, itemID uuid.UUID) error {
 	if _, err := q.Exec(ctx, markSessionItemAnsweredQuery, itemID); err != nil {
@@ -1094,6 +1116,15 @@ func (r *PgRepository) ListKimMastery(ctx context.Context, q db.Querier, userID 
 	}
 
 	return items, nil
+}
+
+// LockUserProgress сериализует обновление освоения и интервалов ученика.
+func (r *PgRepository) LockUserProgress(ctx context.Context, q db.Querier, userID uuid.UUID) error {
+	if _, err := q.Exec(ctx, lockUserProgressQuery, userID); err != nil {
+		return fmt.Errorf("заблокировать прогресс ученика: %w", err)
+	}
+
+	return nil
 }
 
 // UpsertSessionResult сохраняет результат сессии.

@@ -134,6 +134,11 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (*QueueItem, error) {
 	return s.repo.GetQueue(ctx, s.db, id)
 }
 
+// GetTx возвращает работу по идентификатору в переданной транзакции.
+func (s *Service) GetTx(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error) {
+	return s.repo.GetQueue(ctx, q, id)
+}
+
 // ListByRef возвращает работы по ответу.
 func (s *Service) ListByRef(ctx context.Context, refID uuid.UUID) ([]QueueItem, error) {
 	return s.repo.ListByRef(ctx, s.db, refID)
@@ -173,7 +178,27 @@ func (s *Service) Return(ctx context.Context, id, reviewerID uuid.UUID) (*QueueI
 
 // Decide сохраняет решение методиста и закрывает работу.
 func (s *Service) Decide(ctx context.Context, in DecideInput) (*Decision, error) {
-	item, err := s.repo.GetQueue(ctx, s.db, in.QueueID)
+	var decision *Decision
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		created, err := s.DecideTx(ctx, q, in)
+		if err != nil {
+			return err
+		}
+		decision = created
+
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return decision, nil
+}
+
+// DecideTx сохраняет решение методиста в переданной транзакции.
+// Работа блокируется до конца транзакции, чтобы параллельные решения
+// по одной работе применялись не более одного раза.
+func (s *Service) DecideTx(ctx context.Context, q db.Querier, in DecideInput) (*Decision, error) {
+	item, err := s.repo.GetQueueForUpdate(ctx, q, in.QueueID)
 	if err != nil {
 		return nil, err
 	}
@@ -202,30 +227,25 @@ func (s *Service) Decide(ctx context.Context, in DecideInput) (*Decision, error)
 	}
 	decision.ID = id
 
-	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
-		created, err := s.repo.InsertDecision(ctx, q, decision)
-		if err != nil {
-			return err
-		}
-		if !created {
-			return ErrConflict
-		}
-		if err := s.repo.MarkDecided(ctx, q, in.QueueID, now); err != nil {
-			return err
-		}
-		if item.Kind == KindAppeal {
-			appeal, err := s.repo.GetActiveAppeal(ctx, q, item.RefID)
-			if err == nil {
-				return s.repo.MarkAppealDecided(ctx, q, appeal.ID, now)
-			}
-			if !errors.Is(err, ErrNotFound) {
-				return err
-			}
-		}
-
-		return nil
-	}); err != nil {
+	created, err := s.repo.InsertDecision(ctx, q, decision)
+	if err != nil {
 		return nil, err
+	}
+	if !created {
+		return nil, ErrConflict
+	}
+	if err := s.repo.MarkDecided(ctx, q, in.QueueID, now); err != nil {
+		return nil, err
+	}
+	if item.Kind == KindAppeal {
+		appeal, err := s.repo.GetActiveAppeal(ctx, q, item.RefID)
+		if err == nil {
+			if err := s.repo.MarkAppealDecided(ctx, q, appeal.ID, now); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
 	}
 
 	return decision, nil

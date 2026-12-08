@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/content"
+	"oge-ege/internal/grading"
 	"oge-ege/internal/shared/db"
 )
 
@@ -177,7 +178,7 @@ func (s *Service) StartTrial(ctx context.Context, userID uuid.UUID, examCode str
 			return nil, err
 		}
 		var rubric *content.Rubric
-		if kim.AnswerType == content.AnswerTypeExtended {
+		if grading.RequiresReview(snapshotDifficultyKind(task.AnswerSpec)) {
 			rubric, err = s.content.GetActiveRubric(ctx, task.KimNumberID, year.ID)
 			if err != nil && !errors.Is(err, content.ErrNotFound) {
 				return nil, err
@@ -248,7 +249,7 @@ func (s *Service) SaveTrialAnswer(ctx context.Context, userID, sessionID, itemID
 	}
 
 	status := AnswerSubmitted
-	if snapshotDifficultyKind(snapshot.AnswerSpec) == string(content.AnswerTypeExtended) {
+	if grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
 		status = AnswerPending
 	}
 	now := s.clock.Now()
@@ -433,6 +434,12 @@ func (s *Service) applyScale(ctx context.Context, session *Session, items []Sess
 		TestScore:    applied.TestScore,
 		Grade:        applied.Grade,
 		MinThreshold: applied.MinThreshold,
+		Rows:         make([]ScaleRow, 0, len(scales)),
+	}
+	for _, scale := range scales {
+		snapshot.Rows = append(snapshot.Rows, ScaleRow{
+			PrimaryScore: scale.PrimaryScore, TestScore: scale.TestScore, Grade: scale.Grade,
+		})
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
@@ -457,13 +464,55 @@ func (s *Service) applyScale(ctx context.Context, session *Session, items []Sess
 	return nil
 }
 
+// applySavedScale переводит первичный балл по сохранённому снимку шкалы.
+// Возвращает false, если снимок не содержит полной шкалы.
+func applySavedScale(result *SessionResult, raw json.RawMessage) bool {
+	var snapshot ScaleSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil || len(snapshot.Rows) == 0 {
+		return false
+	}
+	if result.PrimaryScore != math.Trunc(result.PrimaryScore) {
+		return false
+	}
+	primary := int(result.PrimaryScore)
+	var applied *ScaleRow
+	for i := range snapshot.Rows {
+		if snapshot.Rows[i].PrimaryScore == primary {
+			applied = &snapshot.Rows[i]
+			break
+		}
+	}
+	if applied == nil {
+		return false
+	}
+
+	testScore := applied.TestScore
+	result.TestScore = &testScore
+	if applied.Grade != nil {
+		grade := *applied.Grade
+		result.Grade = &grade
+	} else {
+		result.Grade = nil
+	}
+	snapshot.PrimaryScore = primary
+	snapshot.TestScore = applied.TestScore
+	snapshot.Grade = applied.Grade
+	updated, err := json.Marshal(snapshot)
+	if err != nil {
+		return false
+	}
+	result.ScaleSnapshot = updated
+
+	return true
+}
+
 func hasExtendedItems(items []SessionItem) bool {
 	for _, item := range items {
 		var snapshot TaskSnapshot
 		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
 			continue
 		}
-		if snapshotDifficultyKind(snapshot.AnswerSpec) == string(content.AnswerTypeExtended) {
+		if grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
 			return true
 		}
 	}
@@ -480,7 +529,7 @@ func ensureExtendedAnswers(items []SessionItem, answers map[uuid.UUID]Answer, no
 		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
 			continue
 		}
-		if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
+		if !grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
 			continue
 		}
 		id, err := newID()

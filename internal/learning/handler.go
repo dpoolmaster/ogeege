@@ -75,6 +75,7 @@ func (h *Handler) RegisterHTML(router gin.IRoutes) {
 	router.GET("/app/practice/:id", h.ShowPracticeSession)
 	router.POST("/app/practice/:id/items/:itemId", h.SubmitPracticeAnswer)
 	router.POST("/app/practice/:id/submit", h.SubmitPracticeSession)
+	router.POST("/app/practice/:id/items/:itemId/appeal", h.SubmitPracticeAppeal)
 	router.GET("/app/practice/:id/result", h.ShowPracticeResult)
 	router.GET("/app/review", h.ShowReview)
 	router.POST("/app/review", h.SubmitStartReview)
@@ -300,7 +301,7 @@ func (h *Handler) ShowResult(c *gin.Context) {
 		h.renderPageError(c, err)
 		return
 	}
-	h.render(c, http.StatusOK, ResultPage(h.brand, *view))
+	h.render(c, http.StatusOK, ResultPage(h.brand, *view, h.csrfToken(c)))
 }
 
 // ShowTrial обрабатывает GET /app/trial.
@@ -464,6 +465,15 @@ func (h *Handler) ShowTrialResult(c *gin.Context) {
 
 // SubmitTrialAppeal обрабатывает POST /app/trial/:id/items/:itemId/appeal.
 func (h *Handler) SubmitTrialAppeal(c *gin.Context) {
+	h.submitAppeal(c, SessionKindMock, "/app/trial")
+}
+
+// SubmitPracticeAppeal обрабатывает POST /app/practice/:id/items/:itemId/appeal.
+func (h *Handler) SubmitPracticeAppeal(c *gin.Context) {
+	h.submitAppeal(c, SessionKindPractice, "/app/practice")
+}
+
+func (h *Handler) submitAppeal(c *gin.Context, kind, base string) {
 	user, ok := auth.CurrentUser(c)
 	if !ok {
 		c.Redirect(http.StatusSeeOther, "/login")
@@ -471,7 +481,7 @@ func (h *Handler) SubmitTrialAppeal(c *gin.Context) {
 	}
 	sessionID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+		h.renderError(c, http.StatusNotFound, "Сессия не найдена")
 		return
 	}
 	itemID, err := uuid.Parse(c.Param("itemId"))
@@ -485,8 +495,8 @@ func (h *Handler) SubmitTrialAppeal(c *gin.Context) {
 		h.renderPageError(c, err)
 		return
 	}
-	if view.Session.Kind != SessionKindMock {
-		h.renderError(c, http.StatusNotFound, "Пробник не найден")
+	if view.Session.Kind != kind {
+		h.renderError(c, http.StatusNotFound, "Сессия не найдена")
 		return
 	}
 	status := http.StatusOK
@@ -506,7 +516,11 @@ func (h *Handler) SubmitTrialAppeal(c *gin.Context) {
 		h.renderPageError(c, appealErr)
 		return
 	}
-	h.render(c, status, TrialResultPage(h.brand, *view, h.csrfToken(c)))
+	if kind == SessionKindMock {
+		h.render(c, status, TrialResultPage(h.brand, *view, h.csrfToken(c)))
+		return
+	}
+	h.render(c, status, ResultPage(h.brand, *view, h.csrfToken(c)))
 }
 
 // SubmitStartTrialReview обрабатывает POST /app/trial/:id/review.
@@ -769,12 +783,16 @@ func (h *Handler) APIAnswer(c *gin.Context) {
 		h.apiError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"result": gin.H{
-		"correct":    result.Correct,
-		"reason":     result.Reason,
-		"normalized": result.Normalized,
-		"expected":   result.Expected,
-	}})
+	payload := gin.H{
+		"status": string(result.Status),
+		"reason": result.Reason,
+	}
+	if result.Status == AnswerChecked {
+		payload["correct"] = result.Correct
+		payload["normalized"] = result.Normalized
+		payload["expected"] = result.Expected
+	}
+	c.JSON(http.StatusOK, gin.H{"result": payload})
 }
 
 // APISubmit обрабатывает POST /api/sessions/:id/submit.
@@ -1119,7 +1137,7 @@ func (h *Handler) showResult(c *gin.Context, kind, base string) {
 		h.renderError(c, http.StatusNotFound, "Сессия не найдена")
 		return
 	}
-	h.render(c, http.StatusOK, ResultPage(h.brand, *view))
+	h.render(c, http.StatusOK, ResultPage(h.brand, *view, h.csrfToken(c)))
 }
 
 func (h *Handler) requireKind(c *gin.Context, userID, sessionID uuid.UUID, kind string) bool {
@@ -1292,10 +1310,15 @@ func (h *Handler) renderPageError(c *gin.Context, err error) {
 		h.renderError(c, http.StatusNotFound, "Данные не найдены")
 	case errors.Is(err, ErrNoGoal):
 		h.render(c, http.StatusOK, GoalPage(h.brand, GoalPageData{FormError: "Сначала задайте учебную цель."}, h.csrfToken(c)))
+	case errors.Is(err, ErrNoShortNumbers):
+		h.render(c, http.StatusUnprocessableEntity, DiagnosticsPage(h.brand, DiagnosticStartData{
+			Available: false,
+			Reason:    "В выбранном учебном году нет номеров КИМ с коротким ответом. Диагностика недоступна.",
+		}, h.csrfToken(c)))
 	case errors.Is(err, ErrInsufficientContent):
 		h.render(c, http.StatusUnprocessableEntity, DiagnosticsPage(h.brand, DiagnosticStartData{
 			Available: false,
-			Reason:    "Недостаточно опубликованных заданий, чтобы покрыть все номера КИМ.",
+			Reason:    "Недостаточно опубликованных заданий, чтобы покрыть все короткие номера КИМ.",
 		}, h.csrfToken(c)))
 	case errors.Is(err, ErrContentUnavailable):
 		h.render(c, http.StatusUnprocessableEntity, PracticePage(h.brand, PracticeStartData{
@@ -1309,6 +1332,8 @@ func (h *Handler) renderPageError(c *gin.Context, err error) {
 		}, h.csrfToken(c)))
 	case errors.Is(err, ErrExamUnavailable):
 		h.renderError(c, http.StatusUnprocessableEntity, "Трек не найден или не опубликован")
+	case isValidationError(err):
+		h.renderError(c, http.StatusUnprocessableEntity, err.Error())
 	default:
 		h.logger.Error("ошибка страницы кабинета", "path", c.Request.URL.Path, "error", err)
 		h.renderError(c, http.StatusInternalServerError, "Внутренняя ошибка")
@@ -1422,6 +1447,7 @@ func sessionResponse(view SessionView) SessionResponse {
 		if item.Answer != nil {
 			answer := item.Answer.RawAnswer
 			entry.Answer = &answer
+			entry.AnswerStatus = string(item.Answer.Status)
 			entry.IsCorrect = item.Answer.IsCorrect
 		}
 		response.Items = append(response.Items, entry)

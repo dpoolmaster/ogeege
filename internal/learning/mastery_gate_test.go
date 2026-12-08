@@ -116,7 +116,7 @@ func TestApplyIntervalsSkipsPending(t *testing.T) {
 	topicMastery := map[uuid.UUID]TopicMastery{topicID: {UserID: userID, TopicID: topicID, IntervalDays: 5, Ease: 2.2}}
 	answers := map[uuid.UUID]Answer{item.ID: {SessionItemID: item.ID, Status: AnswerPending}}
 
-	applyIntervals(userID, topicMastery, []SessionItem{item}, answers, now)
+	applyCompletionIntervals(userID, topicMastery, []SessionItem{item}, answers, now)
 
 	record := topicMastery[topicID]
 	if record.IntervalDays != 5 || record.Ease != 2.2 {

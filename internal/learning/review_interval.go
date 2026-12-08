@@ -3,6 +3,7 @@ package learning
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,40 +41,118 @@ func NextReview(intervalDays int, ease float64, success bool, now time.Time) (in
 	return intervalDays, ease, now.AddDate(0, 0, intervalDays)
 }
 
-func applyIntervals(
-	userID uuid.UUID,
-	topicMastery map[uuid.UUID]TopicMastery,
-	items []SessionItem,
-	answers map[uuid.UUID]Answer,
-	now time.Time,
-) {
-	answered := make(map[uuid.UUID]bool)
-	wrong := make(map[uuid.UUID]bool)
+// topicIntervalState собирает сохранённые непустые ответы сессии по теме.
+type topicIntervalState struct {
+	answers []Answer
+	blocked bool
+}
+
+func collectTopicIntervalStates(items []SessionItem, answers map[uuid.UUID]Answer) map[uuid.UUID]*topicIntervalState {
+	states := make(map[uuid.UUID]*topicIntervalState)
 	for _, item := range items {
 		answer, ok := answers[item.ID]
-		if !ok || !isFinalAnswerStatus(answer.Status) {
+		if !ok || strings.TrimSpace(answer.RawAnswer) == "" {
 			continue
 		}
 		var snapshot TaskSnapshot
 		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil || snapshot.TopicID == nil {
 			continue
 		}
-		topicID := *snapshot.TopicID
-		answered[topicID] = true
-		if !answerCorrect(answer) {
-			wrong[topicID] = true
+		state := states[*snapshot.TopicID]
+		if state == nil {
+			state = &topicIntervalState{}
+			states[*snapshot.TopicID] = state
+		}
+		state.answers = append(state.answers, answer)
+		if !isFinalAnswerStatus(answer.Status) {
+			state.blocked = true
 		}
 	}
 
-	for topicID := range answered {
+	return states
+}
+
+func transitionedToFinal(state *topicIntervalState, previous map[uuid.UUID]AnswerStatus) bool {
+	for _, answer := range state.answers {
+		prev, tracked := previous[answer.SessionItemID]
+		if !tracked {
+			continue
+		}
+		if isFinalAnswerStatus(answer.Status) && !isFinalAnswerStatus(prev) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// applyCompletionIntervals обновляет интервалы тем, у которых на момент
+// завершения сессии все сохранённые ответы уже получили итоговый вердикт.
+func applyCompletionIntervals(
+	userID uuid.UUID,
+	topicMastery map[uuid.UUID]TopicMastery,
+	items []SessionItem,
+	answers map[uuid.UUID]Answer,
+	finishedAt time.Time,
+) []uuid.UUID {
+	states := collectTopicIntervalStates(items, answers)
+
+	return applyTopicIntervals(userID, topicMastery, states, nil, finishedAt, false)
+}
+
+// applyTransitionIntervals обновляет интервалы тем, по которым в результате
+// перехода ответа в итоговый статус впервые получены все итоговые вердикты.
+func applyTransitionIntervals(
+	userID uuid.UUID,
+	topicMastery map[uuid.UUID]TopicMastery,
+	items []SessionItem,
+	answers map[uuid.UUID]Answer,
+	previous map[uuid.UUID]AnswerStatus,
+	finishedAt time.Time,
+) []uuid.UUID {
+	states := collectTopicIntervalStates(items, answers)
+
+	return applyTopicIntervals(userID, topicMastery, states, previous, finishedAt, true)
+}
+
+func applyTopicIntervals(
+	userID uuid.UUID,
+	topicMastery map[uuid.UUID]TopicMastery,
+	states map[uuid.UUID]*topicIntervalState,
+	previous map[uuid.UUID]AnswerStatus,
+	finishedAt time.Time,
+	requireTransition bool,
+) []uuid.UUID {
+	touched := make([]uuid.UUID, 0, len(states))
+	for topicID, state := range states {
+		if state.blocked {
+			continue
+		}
+		if requireTransition && !transitionedToFinal(state, previous) {
+			continue
+		}
+		success := true
+		for _, answer := range state.answers {
+			if answer.IsCorrect != nil && !*answer.IsCorrect {
+				success = false
+				break
+			}
+		}
+
 		record := topicMastery[topicID]
 		record.UserID = userID
 		record.TopicID = topicID
-		intervalDays, ease, nextReviewAt := NextReview(record.IntervalDays, record.Ease, !wrong[topicID], now)
+		intervalDays, ease, nextReviewAt := NextReview(record.IntervalDays, record.Ease, success, finishedAt)
 		record.IntervalDays = intervalDays
 		record.Ease = ease
 		record.NextReviewAt = &nextReviewAt
-		record.LastPracticedAt = &now
+		if record.LastPracticedAt == nil || record.LastPracticedAt.Before(finishedAt) {
+			practiced := finishedAt
+			record.LastPracticedAt = &practiced
+		}
 		topicMastery[topicID] = record
+		touched = append(touched, topicID)
 	}
+
+	return touched
 }

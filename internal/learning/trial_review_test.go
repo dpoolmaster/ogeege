@@ -87,7 +87,7 @@ func TestPlanTrialReview(t *testing.T) {
 		fixture.content.tasks[1].Status = content.StatusDraft
 
 		plan := planForTest(t, fixture, session)
-		if plan.data.ErrorCount != 2 || plan.data.UnavailableCount != 1 || plan.data.PendingCount != 1 {
+		if plan.data.ErrorCount != 2 || plan.data.UnavailableCount != 1 || plan.data.PendingCount != 0 {
 			t.Fatalf("план = %+v", plan.data)
 		}
 		if len(plan.tasks) != 1 || plan.tasks[0].ID != fixture.tasks[0].ID {

@@ -264,7 +264,7 @@ func (s *Service) createSessionFromTasks(
 			return nil, err
 		}
 		var rubric *content.Rubric
-		if kim.AnswerType == content.AnswerTypeExtended {
+		if grading.RequiresReview(snapshotDifficultyKind(task.AnswerSpec)) {
 			rubric, err = s.content.GetActiveRubric(ctx, task.KimNumberID, structure.Year.ID)
 			if err != nil && !errors.Is(err, content.ErrNotFound) {
 				return nil, err

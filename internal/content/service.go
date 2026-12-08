@@ -404,18 +404,65 @@ func (s *Service) UpdateKimNumber(ctx context.Context, id uuid.UUID, in KimNumbe
 	if err != nil {
 		return nil, err
 	}
-	number.Number = in.Number
-	number.Part = in.Part
-	number.AnswerType = in.AnswerType
-	number.MaxPrimaryScore = in.MaxPrimaryScore
-	number.Title = strings.TrimSpace(in.Title)
-	number.UpdatedAt = s.clock.Now()
 
-	if err := s.repo.UpdateKimNumber(ctx, s.db, number); err != nil {
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.LockKimNumber(ctx, q, id); err != nil {
+			return err
+		}
+		current, err := s.repo.GetKimNumber(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if in.AnswerType != current.AnswerType {
+			if err := s.checkKimAnswerTypeChange(ctx, q, id, in.AnswerType); err != nil {
+				return err
+			}
+		}
+
+		current.Number = in.Number
+		current.Part = in.Part
+		current.AnswerType = in.AnswerType
+		current.MaxPrimaryScore = in.MaxPrimaryScore
+		current.Title = strings.TrimSpace(in.Title)
+		current.UpdatedAt = s.clock.Now()
+		if err := s.repo.UpdateKimNumber(ctx, q, current); err != nil {
+			return err
+		}
+		*number = *current
+
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 
 	return number, nil
+}
+
+// checkKimAnswerTypeChange отклоняет смену типа ответа, если связанное
+// задание, включая черновик, станет несовместимым с новым типом.
+func (s *Service) checkKimAnswerTypeChange(ctx context.Context, q db.Querier, kimID uuid.UUID, next AnswerType) error {
+	cursor := uuid.Nil
+	for {
+		page, err := s.repo.ListTasks(ctx, q, TaskFilter{Cursor: cursor, KimNumberID: &kimID, Limit: 200})
+		if err != nil {
+			return fmt.Errorf("прочитать задания номера КИМ: %w", err)
+		}
+		for _, task := range page {
+			kind, err := answerSpecKind(task.AnswerSpec)
+			if err != nil {
+				return fmt.Errorf("прочитать тип проверки задания %s: %w", task.ID, err)
+			}
+			if (kind == string(AnswerTypeExtended)) != (next == AnswerTypeExtended) {
+				return invalid("answer_type", fmt.Sprintf(
+					"нельзя изменить тип ответа номера КИМ: задание %s несовместимо с новым типом", task.ID,
+				))
+			}
+		}
+		if len(page) < 200 {
+			return nil
+		}
+		cursor = page[len(page)-1].ID
+	}
 }
 
 // GetKimNumber возвращает номер КИМ.

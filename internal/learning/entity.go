@@ -248,11 +248,19 @@ type SessionResult struct {
 
 // ScaleSnapshot — снимок применённой записи шкалы перевода.
 type ScaleSnapshot struct {
-	ExamYearID   uuid.UUID `json:"exam_year_id"`
-	PrimaryScore int       `json:"primary_score"`
-	TestScore    int       `json:"test_score"`
-	Grade        *int      `json:"grade,omitempty"`
-	MinThreshold *int      `json:"min_threshold,omitempty"`
+	ExamYearID   uuid.UUID  `json:"exam_year_id"`
+	PrimaryScore int        `json:"primary_score"`
+	TestScore    int        `json:"test_score"`
+	Grade        *int       `json:"grade,omitempty"`
+	MinThreshold *int       `json:"min_threshold,omitempty"`
+	Rows         []ScaleRow `json:"rows,omitempty"`
+}
+
+// ScaleRow — строка шкалы перевода, сохранённая на момент завершения сессии.
+type ScaleRow struct {
+	PrimaryScore int  `json:"primary_score"`
+	TestScore    int  `json:"test_score"`
+	Grade        *int `json:"grade,omitempty"`
 }
 
 // TaskSnapshot — неизменяемый снимок задания на момент старта сессии.
@@ -307,6 +315,7 @@ var (
 	ErrInvalidWeeklyMinutes = errors.New("недельное время должно быть от 1 до 10080 минут")
 	ErrInvalidExamCode      = errors.New("выберите учебный трек")
 	ErrInsufficientContent  = errors.New("недостаточно опубликованных заданий для диагностики")
+	ErrNoShortNumbers       = errors.New("в учебном году нет номеров с коротким ответом")
 	ErrSessionCompleted     = errors.New("сессия уже завершена")
 	ErrUnsupportedKind      = errors.New("вид сессии пока не поддерживается")
 	ErrContentUnavailable   = errors.New("нет доступных заданий для сессии")

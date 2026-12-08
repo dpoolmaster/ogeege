@@ -35,7 +35,7 @@ func TestValidateTaskPublishSubtopic(t *testing.T) {
 		repo := base
 		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: subtopicID}
 		service := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
-		if err := service.validateTask(context.Background(), input, true); err != nil {
+		if err := service.validateTask(context.Background(), service.db, input, true); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 	})
@@ -43,7 +43,7 @@ func TestValidateTaskPublishSubtopic(t *testing.T) {
 	t.Run("подтема без связи", func(t *testing.T) {
 		repo := base
 		service := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
-		err := service.validateTask(context.Background(), input, true)
+		err := service.validateTask(context.Background(), service.db, input, true)
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) || validationErr.Field != "topic_id" {
 			t.Fatalf("ошибка = %v, ожидалась ошибка валидации topic_id", err)

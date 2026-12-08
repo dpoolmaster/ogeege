@@ -97,6 +97,26 @@ func TestBuildSampleSkipsExtendedNumbers(t *testing.T) {
 	}
 }
 
+func TestBuildSampleRejectsYearWithoutShortNumbers(t *testing.T) {
+	fixture := newExamYearFixture()
+	extendedKim := content.KimNumber{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: fixture.year2027.ID, Number: 1, Part: 2,
+		AnswerType: content.AnswerTypeExtended, MaxPrimaryScore: 2,
+	}
+	extendedTask := content.Task{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: fixture.year2027.ID, KimNumberID: extendedKim.ID,
+		TopicID: &fixture.topic.ID, Difficulty: content.DifficultyMedium, StatementMD: "Часть 2",
+		AnswerSpec: json.RawMessage(`{"kind":"extended"}`), Status: content.StatusPublished, IsPublic: true, Version: 1,
+	}
+	fixture.provider.kims = []content.KimNumber{extendedKim}
+	fixture.provider.tasks = []content.Task{extendedTask}
+	service := fixture.newService(nil)
+
+	if _, _, err := service.buildSample(context.Background(), fixture.exam.ID, &fixture.year2027); !errors.Is(err, ErrNoShortNumbers) {
+		t.Fatalf("ожидалась ошибка отсутствия коротких номеров, получено %v", err)
+	}
+}
+
 func TestPrepareDiagnosticUnavailableWithoutShortTasks(t *testing.T) {
 	fixture := newExamYearFixture()
 	fixture.provider.tasks = nil

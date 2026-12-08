@@ -54,6 +54,10 @@ FROM content.kim_numbers
 WHERE exam_year_id = $1 AND number = $2
 `
 
+const lockKimNumberQuery = `
+SELECT id FROM content.kim_numbers WHERE id = $1 FOR UPDATE
+`
+
 const listKimNumbersQuery = `
 SELECT ` + kimNumberColumns + `
 FROM content.kim_numbers
@@ -103,6 +107,16 @@ func (r *PgRepository) GetKimNumber(ctx context.Context, q db.Querier, id uuid.U
 // GetKimNumberByNumber возвращает номер КИМ учебного года.
 func (r *PgRepository) GetKimNumberByNumber(ctx context.Context, q db.Querier, examYearID uuid.UUID, number int) (*KimNumber, error) {
 	return scanKimNumber(q.QueryRow(ctx, getKimNumberByNumberQuery, examYearID, number))
+}
+
+// LockKimNumber блокирует номер КИМ до конца транзакции, чтобы изменение
+// типа ответа и сохранение задания не создали рассогласованную пару.
+func (r *PgRepository) LockKimNumber(ctx context.Context, q db.Querier, id uuid.UUID) error {
+	if _, err := q.Exec(ctx, lockKimNumberQuery, id); err != nil {
+		return fmt.Errorf("заблокировать номер КИМ: %w", err)
+	}
+
+	return nil
 }
 
 // ListKimNumbers возвращает страницу номеров КИМ.

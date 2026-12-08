@@ -38,6 +38,10 @@ func (r *importMismatchRepo) GetKimNumber(_ context.Context, _ db.Querier, id uu
 	return r.kim, nil
 }
 
+func (r *importMismatchRepo) LockKimNumber(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func (r *importMismatchRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) (*Topic, error) {
 	if r.topic == nil || r.topic.ID != id {
 		return nil, ErrNotFound

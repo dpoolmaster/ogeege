@@ -142,6 +142,7 @@ type SessionInspection struct {
 // AnswerResult описывает результат проверки ответа.
 type AnswerResult struct {
 	Correct    bool
+	Status     AnswerStatus
 	Reason     string
 	Normalized string
 	Expected   []string
@@ -248,7 +249,7 @@ type breakdownEntry struct {
 	SessionItemID   uuid.UUID        `json:"session_item_id,omitempty"`
 	KimNumberID     uuid.UUID        `json:"kim_number_id"`
 	TopicID         *uuid.UUID       `json:"topic_id,omitempty"`
-	Correct         bool             `json:"correct"`
+	Correct         *bool            `json:"correct,omitempty"`
 	Awarded         float64          `json:"awarded"`
 	MaxPoints       float64          `json:"max_points"`
 	Status          AnswerStatus     `json:"status"`
@@ -314,13 +315,14 @@ type SessionResponse struct {
 
 // SessionItemResponse — элемент сессии в JSON-ответе.
 type SessionItemResponse struct {
-	ID        uuid.UUID               `json:"id"`
-	Position  int                     `json:"position"`
-	Status    string                  `json:"status"`
-	Statement string                  `json:"statement_md"`
-	Answer    *string                 `json:"answer,omitempty"`
-	IsCorrect *bool                   `json:"is_correct,omitempty"`
-	Options   []SessionOptionResponse `json:"options,omitempty"`
+	ID           uuid.UUID               `json:"id"`
+	Position     int                     `json:"position"`
+	Status       string                  `json:"status"`
+	Statement    string                  `json:"statement_md"`
+	Answer       *string                 `json:"answer,omitempty"`
+	AnswerStatus string                  `json:"answer_status,omitempty"`
+	IsCorrect    *bool                   `json:"is_correct,omitempty"`
+	Options      []SessionOptionResponse `json:"options,omitempty"`
 }
 
 // SessionOptionResponse — вариант ответа в JSON-сессии без признака правильности.

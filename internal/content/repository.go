@@ -37,6 +37,7 @@ type Repository interface {
 	CreateKimNumber(ctx context.Context, q db.Querier, number *KimNumber) error
 	UpdateKimNumber(ctx context.Context, q db.Querier, number *KimNumber) error
 	GetKimNumber(ctx context.Context, q db.Querier, id uuid.UUID) (*KimNumber, error)
+	LockKimNumber(ctx context.Context, q db.Querier, id uuid.UUID) error
 	GetKimNumberByNumber(ctx context.Context, q db.Querier, examYearID uuid.UUID, number int) (*KimNumber, error)
 	ListKimNumbers(ctx context.Context, q db.Querier, filter KimNumberFilter) ([]KimNumber, error)
 	DeleteKimNumber(ctx context.Context, q db.Querier, id uuid.UUID) error

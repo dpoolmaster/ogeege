@@ -163,7 +163,7 @@ func TestValidateTask(t *testing.T) {
 		repo := base
 		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: topicID}
 		svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
-		if err := svc.validateTask(context.Background(), valid, true); err != nil {
+		if err := svc.validateTask(context.Background(), svc.db, valid, true); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 	})
@@ -173,7 +173,7 @@ func TestValidateTask(t *testing.T) {
 		repo.kim = extendedKim
 		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: topicID}
 		svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
-		if err := svc.validateTask(context.Background(), extendedInput, true); err != nil {
+		if err := svc.validateTask(context.Background(), svc.db, extendedInput, true); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 	})
@@ -203,7 +203,7 @@ func TestValidateTask(t *testing.T) {
 			repo := tt.repo
 			svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 			forPublish := tt.name == "публикация без темы" || tt.name == "тема не связана"
-			err := svc.validateTask(context.Background(), tt.input, forPublish)
+			err := svc.validateTask(context.Background(), svc.db, tt.input, forPublish)
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) {
 				t.Fatalf("ожидалась ошибка валидации, получено %v", err)

@@ -56,6 +56,14 @@ func (r *trialRepo) GetSession(_ context.Context, _ db.Querier, id uuid.UUID) (*
 	return r.session, nil
 }
 
+func (r *trialRepo) LockUserProgress(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
+func (r *trialRepo) LockAnswer(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func (r *trialRepo) GetInProgressSession(context.Context, db.Querier, uuid.UUID, uuid.UUID, string) (*Session, error) {
 	if r.inProgress == nil {
 		return nil, ErrNotFound

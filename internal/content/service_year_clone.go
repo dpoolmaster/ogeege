@@ -241,6 +241,21 @@ func (s *Service) cloneTask(ctx context.Context, q db.Querier, task Task, target
 		report.Warnings = append(report.Warnings, fmt.Sprintf("задание %s не перенесено: номер КИМ отсутствует в целевом году", task.ID))
 		return nil
 	}
+	targetKim, err := s.repo.GetKimNumber(ctx, q, kimID)
+	if err != nil {
+		return fmt.Errorf("прочитать номер КИМ целевого года: %w", err)
+	}
+	kind, err := answerSpecKind(task.AnswerSpec)
+	if err != nil {
+		return fmt.Errorf("прочитать тип проверки задания %s: %w", task.ID, err)
+	}
+	if (kind == string(AnswerTypeExtended)) != (targetKim.AnswerType == AnswerTypeExtended) {
+		report.TasksSkipped++
+		report.Warnings = append(report.Warnings, fmt.Sprintf(
+			"задание %s не перенесено: номер КИМ %d требует другого способа проверки", task.ID, targetKim.Number,
+		))
+		return nil
+	}
 	if _, err := s.repo.GetTaskByHashInYear(ctx, q, targetYearID, task.ContentHash); err == nil {
 		report.TasksSkipped++
 		return nil

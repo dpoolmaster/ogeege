@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 )
 
 // Reason — причина результата проверки.
@@ -134,6 +135,14 @@ func Supports(kind string) bool {
 	return ok && entry.checkable
 }
 
+// RequiresReview сообщает, что для типа зарегистрирована отложенная проверка:
+// ответ нельзя оценить мгновенно, его проверяет AI и методист.
+func RequiresReview(kind string) bool {
+	entry, ok := registry[kind]
+
+	return ok && entry.reviewable && !entry.checkable
+}
+
 // SupportsPublic сообщает, доступен ли тип публичному контуру.
 func SupportsPublic(kind string) bool {
 	entry, ok := registry[kind]
@@ -155,11 +164,13 @@ func parse(raw json.RawMessage) (spec, error) {
 
 func collectKinds(include func(strategy) bool) []string {
 	kinds := make([]string, 0, len(registry))
-	for _, kind := range []string{"number", "text", "digits", "interval", "choice", "extended"} {
-		if entry, ok := registry[kind]; ok && include(entry) {
+	for kind, entry := range registry {
+		if include(entry) {
 			kinds = append(kinds, kind)
 		}
 	}
+	// Порядок не важен для фильтров, но должен быть стабильным в тестах и логах.
+	sort.Strings(kinds)
 
 	return kinds
 }

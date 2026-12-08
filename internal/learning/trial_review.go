@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/content"
+	"oge-ege/internal/grading"
 )
 
 // trialHistory собирает историю завершённых пробников ученика.
@@ -69,17 +70,27 @@ func (s *Service) planTrialReview(ctx context.Context, userID uuid.UUID, session
 	if err != nil {
 		return trialReviewPlan{}, err
 	}
-	extended := make(map[uuid.UUID]struct{}, len(items))
+	answers, err := s.repo.ListAnswers(ctx, s.db, session.ID)
+	if err != nil {
+		return trialReviewPlan{}, err
+	}
+	answerByItem := make(map[uuid.UUID]Answer, len(answers))
+	for _, answer := range answers {
+		answerByItem[answer.SessionItemID] = answer
+	}
+	deferred := make(map[uuid.UUID]struct{}, len(items))
 	for _, item := range items {
 		var snapshot TaskSnapshot
 		if err := json.Unmarshal(item.TaskSnapshot, &snapshot); err != nil {
 			continue
 		}
-		if snapshotDifficultyKind(snapshot.AnswerSpec) != string(content.AnswerTypeExtended) {
+		if !grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
 			continue
 		}
-		extended[item.TaskID] = struct{}{}
-		plan.pending[item.Position] = struct{}{}
+		deferred[item.TaskID] = struct{}{}
+		if answer, ok := answerByItem[item.ID]; ok && (answer.Status == AnswerPending || answer.Status == AnswerInReview) {
+			plan.pending[item.Position] = struct{}{}
+		}
 	}
 	plan.data.PendingCount = len(plan.pending)
 
@@ -89,7 +100,7 @@ func (s *Service) planTrialReview(ctx context.Context, userID uuid.UUID, session
 	}
 
 	for _, taskID := range taskIDs {
-		if _, ok := extended[taskID]; ok {
+		if _, ok := deferred[taskID]; ok {
 			continue
 		}
 		plan.data.ErrorCount++

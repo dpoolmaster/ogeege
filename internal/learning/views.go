@@ -10,6 +10,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
+	"oge-ege/internal/grading"
 	"oge-ege/internal/shared/markdown"
 	"oge-ege/internal/shared/render/ui"
 )
@@ -136,16 +137,36 @@ func resultRows(view ResultView) [][]string {
 	rows := make([][]string, 0, len(view.Items))
 	for _, item := range view.Items {
 		result := "неверно"
-		if item.Correct {
-			result = "верно"
+		awarded := scoreText(item.Awarded) + " из " + scoreText(item.MaxPoints)
+		reason := item.Reason
+		switch {
+		case item.Status == AnswerPending:
+			result = "ожидает проверки"
+			awarded = "— из " + scoreText(item.MaxPoints)
+			reason = "итоговый балл будет обновлён после проверки"
+		case item.Status == AnswerInReview:
+			result = "проверяется методистом"
+			awarded = "— из " + scoreText(item.MaxPoints)
+			reason = "итоговый балл будет обновлён после проверки"
+		case item.Status == AnswerSubmitted:
+			if strings.TrimSpace(item.RawAnswer) == "" {
+				result = "пропущено"
+				awarded = "— из " + scoreText(item.MaxPoints)
+			} else {
+				result = "сохранён"
+			}
+		default:
+			if item.Correct {
+				result = "верно"
+			}
 		}
 		rows = append(rows, []string{
 			strconv.Itoa(item.Position),
 			strconv.Itoa(item.KimNumber),
 			item.TopicTitle,
 			result,
-			scoreText(item.Awarded) + " из " + scoreText(item.MaxPoints),
-			item.Reason,
+			awarded,
+			reason,
 		})
 	}
 
@@ -218,10 +239,10 @@ func answerHint(spec json.RawMessage) string {
 	if err := json.Unmarshal(spec, &payload); err != nil {
 		return ""
 	}
-	switch payload.Kind {
-	case "digits":
+	switch {
+	case payload.Kind == "digits":
 		return "Введите цифры по порядку"
-	case "extended":
+	case grading.RequiresReview(payload.Kind):
 		return "Развёрнутый ответ проверит методист; итоговый балл появится после проверки"
 	default:
 		return ""
@@ -233,7 +254,7 @@ func isExtendedSpec(spec json.RawMessage) bool {
 		Kind string `json:"kind"`
 	}
 
-	return json.Unmarshal(spec, &payload) == nil && payload.Kind == "extended"
+	return json.Unmarshal(spec, &payload) == nil && grading.RequiresReview(payload.Kind)
 }
 
 func answerHasOption(answer *Answer, optionID uuid.UUID) bool {
@@ -336,7 +357,11 @@ func trialResultRows(view ResultView) [][]string {
 				result = "неверно"
 			}
 		case item.Status == AnswerSubmitted:
-			result = item.Reason
+			if strings.TrimSpace(item.RawAnswer) == "" {
+				result = "пропущено"
+			} else {
+				result = item.Reason
+			}
 		}
 		rows = append(rows, []string{
 			strconv.Itoa(item.Position),

@@ -158,14 +158,17 @@ type PromptAdmin interface {
 type ReviewAdmin interface {
 	List(ctx context.Context, filter review.ListFilter) ([]review.QueueItem, error)
 	Get(ctx context.Context, id uuid.UUID) (*review.QueueItem, error)
+	GetTx(ctx context.Context, q db.Querier, id uuid.UUID) (*review.QueueItem, error)
 	Assign(ctx context.Context, id, reviewerID uuid.UUID) (*review.QueueItem, error)
 	Return(ctx context.Context, id, reviewerID uuid.UUID) (*review.QueueItem, error)
 	Decide(ctx context.Context, in review.DecideInput) (*review.Decision, error)
+	DecideTx(ctx context.Context, q db.Querier, in review.DecideInput) (*review.Decision, error)
 }
 
 // LearningAdmin описывает применение решения методиста к учебному циклу.
 type LearningAdmin interface {
 	ApplyDecision(ctx context.Context, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error
+	ApplyDecisionTx(ctx context.Context, q db.Querier, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error
 }
 
 // TextGenerator описывает генерацию свободного текста по готовому промпту.
@@ -1295,17 +1298,32 @@ func (s *Service) DecideReview(ctx context.Context, actor Actor, id uuid.UUID, p
 	if s.reviews == nil || s.learning == nil {
 		return nil, errors.New("очередь проверки не подключена")
 	}
-	item, err := s.reviews.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.learning.ApplyDecision(ctx, item.RefID, points, comment, criteria); err != nil {
-		return nil, err
-	}
-	decision, err := s.reviews.Decide(ctx, review.DecideInput{
-		QueueID: id, ReviewerID: actor.ID, AwardedPoints: points, Comment: comment,
-	})
-	if err != nil {
+
+	var (
+		item     *review.QueueItem
+		decision *review.Decision
+	)
+	// Решение, закрытие очереди, апелляции и учебные результаты применяются
+	// в одной транзакции: отклонённая операция не меняет ни балл, ни освоение.
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		found, err := s.reviews.GetTx(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		item = found
+		if err := s.learning.ApplyDecisionTx(ctx, q, item.RefID, points, comment, criteria); err != nil {
+			return err
+		}
+		applied, err := s.reviews.DecideTx(ctx, q, review.DecideInput{
+			QueueID: id, ReviewerID: actor.ID, AwardedPoints: points, Comment: comment,
+		})
+		if err != nil {
+			return err
+		}
+		decision = applied
+
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "decide", "review", &id, item, decision)
