@@ -1,0 +1,235 @@
+package parent
+
+import (
+	"oge-ege/internal/shared/render"
+	"oge-ege/internal/shared/render/ui"
+)
+
+templ parentLayout(brand, title string) {
+	<!DOCTYPE html>
+	<html lang="ru">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ render.DocumentTitle(title, brand) }</title>
+			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
+			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
+			<link rel="stylesheet" href={ render.StylesPath() }/>
+		</head>
+		<body>
+			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
+			{ children... }
+		</body>
+	</html>
+}
+
+templ ParentPage(data CabinetPageData) {
+	@parentLayout(data.Brand, "Кабинет родителя") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Кабинет родителя",
+			Nav:       parentNav("children"),
+		}) {
+			if data.Error != "" {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.Error})
+			}
+			if data.Message != "" {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: data.Message})
+			}
+
+			<section class="v-section" aria-labelledby="parent-children-title">
+				<div class="v-section__head">
+					<h2 id="parent-children-title">Дети</h2>
+				</div>
+				if len(data.Children) == 0 {
+					@ui.EmptyState(ui.EmptyStateProps{
+						Title: "Нет привязанных детей",
+						Text:  "Попросите ученика отправить приглашение на ваш email.",
+					})
+				} else {
+					<ul class="v-actions">
+						for _, child := range data.Children {
+							<li>
+								<a class="v-btn v-btn--secondary v-btn--md" href={ "/parent/children/" + child.StudentUserID.String() }>{ child.StudentName }</a>
+								<form method="post" action={ "/parent/links/" + child.LinkID.String() + "/revoke" }>
+									@ui.Button(ui.ButtonProps{Label: "Отозвать", Type: "submit", Variant: ui.ButtonDanger})
+								</form>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+		}
+	}
+}
+
+templ ChildPage(data ChildPageData) {
+	@parentLayout(data.Brand, "Прогресс ребёнка") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Прогресс ребёнка",
+			Nav:       parentNav("children"),
+		}) {
+			if data.State == "error" {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title: "Нет доступа", Text: data.Message, Error: true,
+					ActionLabel: "К списку детей", ActionHref: "/parent",
+				})
+			} else if data.State == "loading" {
+				@ui.Skeleton(ui.SkeletonProps{Lines: 6})
+			} else if data.Child != nil {
+				<p class="v-card__meta">{ data.Child.StudentName }</p>
+				if data.State == "empty" {
+					@ui.EmptyState(ui.EmptyStateProps{
+						Title: "Данных пока нет",
+						Text:  "У ребёнка ещё нет проверенных занятий. Прогресс появится после диагностики или практики.",
+					})
+				} else {
+					@childStats(data.Child)
+					@childForecast(data.Child)
+					@childTopics(data.Child)
+					@childMocks(data.Child)
+					@childSettings(data.Child, data.Settings)
+				}
+			}
+		}
+	}
+}
+
+templ childStats(child *ChildProgress) {
+	<section class="v-section" aria-labelledby="child-stats-title">
+		<div class="v-section__head">
+			<h2 id="child-stats-title">Статистика</h2>
+		</div>
+		<div class="v-card-grid">
+			@ui.Card(ui.CardProps{Title: "Сегодня"}) {
+				<p class="v-nums">Заданий: { child.Today.Tasks }, правильных: { child.Today.Correct }</p>
+				<p class="v-nums">Время: { formatMinutes(child.Today.Seconds) }, сессий: { child.Today.Sessions }</p>
+			}
+			@ui.Card(ui.CardProps{Title: "За неделю"}) {
+				<p class="v-nums">Заданий: { child.Week.Tasks }, правильных: { child.Week.Correct }</p>
+				<p class="v-nums">Время: { formatMinutes(child.Week.Seconds) }, сессий: { child.Week.Sessions }</p>
+			}
+		</div>
+		if child.Plan != nil {
+			@ui.Card(ui.CardProps{Title: "План"}) {
+				<p class="v-nums">Целевой балл: { child.Plan.TargetScore }</p>
+				<p class="v-nums">Выполнено пунктов: { child.Plan.DoneItems } из { child.Plan.TotalItems }</p>
+				<p class="v-nums">Недель в плане: { child.Plan.Weeks }</p>
+			}
+		}
+	</section>
+}
+
+templ childForecast(child *ChildProgress) {
+	<section class="v-section" aria-labelledby="child-forecast-title">
+		<div class="v-section__head">
+			<h2 id="child-forecast-title">Прогноз балла</h2>
+		</div>
+		if !child.Forecast.HasData {
+			@ui.EmptyState(ui.EmptyStateProps{
+				Title: "Нет данных для прогноза",
+				Text:  "Прогноз появится после проверки ответов ребёнка.",
+			})
+		} else {
+			@ui.Card(ui.CardProps{Title: "Ожидаемый результат"}) {
+				<p>
+					@ui.Badge(ui.ToneWarn, forecastConfidence(child.Forecast.LowConfidence))
+				</p>
+				<p class="v-nums">Первичный балл: { formatScore(child.Forecast.ExpectedPrimary) } из { formatScore(child.Forecast.MaxPrimary) }</p>
+				<p class="v-nums">Интервал: { forecastIntervalText(child.Forecast.IntervalLow, child.Forecast.IntervalHigh) }</p>
+				if child.Forecast.TestScore != nil {
+					<p class="v-nums">Тестовый балл: { *child.Forecast.TestScore }</p>
+				}
+				if child.Forecast.Grade != nil {
+					<p class="v-nums">Оценка: { *child.Forecast.Grade }</p>
+				}
+				if child.Forecast.Comment != "" {
+					<p>{ child.Forecast.Comment }</p>
+				}
+			}
+		}
+	</section>
+}
+
+templ childTopics(child *ChildProgress) {
+	<section class="v-section" aria-labelledby="child-topics-title">
+		<div class="v-section__head">
+			<h2 id="child-topics-title">Освоение тем</h2>
+		</div>
+		@ui.Table(ui.TableProps{
+			Head:    []string{"Тема", "Освоение", "Попытки", "Динамика"},
+			Rows:    topicRows(child.Topics),
+			Caption: "Освоение тем ребёнка",
+		})
+	</section>
+}
+
+templ childMocks(child *ChildProgress) {
+	<section class="v-section" aria-labelledby="child-mocks-title">
+		<div class="v-section__head">
+			<h2 id="child-mocks-title">Пробники</h2>
+		</div>
+		@ui.Table(ui.TableProps{
+			Head:    []string{"Дата", "Первичный балл", "Тестовый балл"},
+			Rows:    mockRows(child.Mocks),
+			Caption: "Результаты пробников",
+		})
+	</section>
+}
+
+templ childSettings(child *ChildProgress, settings *ReportSettings) {
+	<section class="v-section" aria-labelledby="child-settings-title">
+		<div class="v-section__head">
+			<h2 id="child-settings-title">Отчёты</h2>
+		</div>
+		<form method="post" action="/parent/reports" class="v-form">
+			<input type="hidden" name="link_id" value={ child.LinkID.String() }/>
+			<label>
+				<input type="checkbox" name="weekly_email" checked?={ settings != nil && settings.WeeklyEmail }/>
+				Присылать недельный отчёт на email
+			</label>
+			@ui.Button(ui.ButtonProps{Label: "Сохранить", Type: "submit", Variant: ui.ButtonSecondary})
+		</form>
+	</section>
+}
+
+templ InvitePage(data InvitePageData) {
+	@parentLayout(data.Brand, "Приглашение родителя") {
+		<main id="main-content" class="container auth-page">
+			<h1>Приглашение родителя</h1>
+			if data.State == string(InviteActive) {
+				<p>Подтвердите привязку, чтобы видеть прогресс подготовки ребёнка.</p>
+				if data.CanAccept {
+					<form method="post" action={ "/parent/invites/" + data.Token + "/accept" } class="v-form">
+						@ui.Button(ui.ButtonProps{Label: "Подтвердить привязку", Type: "submit", Variant: ui.ButtonPrimary})
+					</form>
+				} else if data.Authenticated {
+					<p>Приглашение принимает только аккаунт с ролью родителя.</p>
+					@ui.Button(ui.ButtonProps{Label: "Выйти", Href: "/logout", Variant: ui.ButtonSecondary})
+				} else {
+					<p>Войдите или зарегистрируйтесь как родитель, чтобы принять приглашение.</p>
+					@ui.Button(ui.ButtonProps{Label: "Войти", Href: "/login?next=" + inviteNext(data.Token), Variant: ui.ButtonPrimary})
+					@ui.Button(ui.ButtonProps{Label: "Зарегистрироваться", Href: "/register?next=" + inviteNext(data.Token), Variant: ui.ButtonSecondary})
+				}
+			} else if data.State == string(InviteConsumed) {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Приглашение уже использовано."})
+			} else {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: "Приглашение недействительно. Попросите ученика отправить новое."})
+			}
+		</main>
+	}
+}
+
+func forecastConfidence(low bool) string {
+	if low {
+		return "недостоверный прогноз"
+	}
+
+	return "прогноз устойчив"
+}
+
+func inviteNext(token string) string {
+	return "/parent/invites/" + token
+}

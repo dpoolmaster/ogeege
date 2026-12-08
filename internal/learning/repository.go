@@ -58,6 +58,11 @@ type Repository interface {
 	ListKimMastery(ctx context.Context, q db.Querier, userID uuid.UUID) ([]KimMastery, error)
 	LockUserProgress(ctx context.Context, q db.Querier, userID uuid.UUID) error
 
+	ListProgressSessions(ctx context.Context, q db.Querier, userID, examYearID uuid.UUID) ([]SessionSnapshot, error)
+	ListProgressItems(ctx context.Context, q db.Querier, userID, examYearID uuid.UUID) ([]ItemSnapshot, error)
+	ListProgressMockResults(ctx context.Context, q db.Querier, userID, examYearID uuid.UUID) ([]MockResultSnapshot, error)
+	GetProgressPlan(ctx context.Context, q db.Querier, userID uuid.UUID) (*PlanSnapshot, error)
+
 	UpsertSessionResult(ctx context.Context, q db.Querier, result *SessionResult) error
 	GetSessionResult(ctx context.Context, q db.Querier, sessionID uuid.UUID) (*SessionResult, error)
 	HasCompletedDiagnostic(ctx context.Context, q db.Querier, userID, examID uuid.UUID) (bool, error)
@@ -511,6 +516,82 @@ const countExamPlansQuery = `
 SELECT count(*)::int
 FROM learning.study_plans
 WHERE exam_id = $1
+`
+
+// listProgressSessionsQuery выбирает сессии выбранного учебного года: как
+// завершённые, так и текущие, чтобы статистика дня учитывала активность сразу.
+const listProgressSessionsQuery = `
+SELECT id, exam_year_id, kind, status, started_at, finished_at, score_primary::float8
+FROM learning.sessions
+WHERE user_id = $1 AND exam_year_id = $2 AND status IN ('completed', 'in_progress')
+ORDER BY started_at, id
+`
+
+// listProgressItemsQuery выбирает проверенные ответы выбранного учебного года.
+// Учитываются только итоговые статусы: submitted, pending и in_review не входят.
+// Один ответ на элемент гарантирован уникальным ключом learning.answers.
+const listProgressItemsQuery = `
+SELECT
+    si.session_id,
+    si.id,
+    si.task_id,
+    (si.task_snapshot->>'kim_number_id')::uuid,
+    NULLIF(si.task_snapshot->>'topic_id', '')::uuid,
+    si.max_points::float8,
+    a.status,
+    a.is_correct,
+    a.awarded_points::float8,
+    a.checked_at
+FROM learning.session_items si
+JOIN learning.sessions s ON s.id = si.session_id
+JOIN learning.answers a ON a.session_item_id = si.id
+WHERE s.user_id = $1
+  AND s.exam_year_id = $2
+  AND a.status IN ('checked', 'ai_checked', 'reviewed')
+ORDER BY si.session_id, si.position
+`
+
+// listProgressMockResultsQuery выбирает результаты пробников выбранного года.
+const listProgressMockResultsQuery = `
+SELECT
+    s.id,
+    s.exam_id,
+    s.finished_at,
+    COALESCE(r.primary_score, s.score_primary, 0)::float8,
+    COALESCE(r.max_score, 0)::float8,
+    r.test_score,
+    r.grade,
+    COALESCE(r.status, 'final')
+FROM learning.sessions s
+LEFT JOIN learning.session_results r ON r.session_id = s.id
+WHERE s.user_id = $1
+  AND s.exam_year_id = $2
+  AND s.kind = 'mock'
+  AND s.status = 'completed'
+  AND s.finished_at IS NOT NULL
+ORDER BY s.finished_at DESC, s.id DESC
+`
+
+// getProgressPlanQuery возвращает активный план и счётчики его выполнения.
+const getProgressPlanQuery = `
+SELECT
+    sp.id,
+    sp.exam_id,
+    sp.exam_date,
+    sp.target_score,
+    sp.weekly_minutes,
+    sp.version,
+    (SELECT count(*) FROM learning.plan_weeks pw WHERE pw.plan_id = sp.id)::int,
+    (SELECT count(*)
+       FROM learning.plan_items pi
+       JOIN learning.plan_weeks pw ON pw.id = pi.week_id
+      WHERE pw.plan_id = sp.id)::int,
+    (SELECT count(*)
+       FROM learning.plan_items pi
+       JOIN learning.plan_weeks pw ON pw.id = pi.week_id
+      WHERE pw.plan_id = sp.id AND pi.status = 'done')::int
+FROM learning.study_plans sp
+WHERE sp.user_id = $1 AND sp.status = 'active'
 `
 
 // CreatePlan сохраняет версию плана.
@@ -1237,6 +1318,108 @@ func (r *PgRepository) CountExamSessions(ctx context.Context, q db.Querier, exam
 // CountExamPlans считает учебные планы трека.
 func (r *PgRepository) CountExamPlans(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error) {
 	return countInt(ctx, q, "посчитать учебные планы трека", countExamPlansQuery, examID)
+}
+
+// ListProgressSessions возвращает завершённые сессии учебного года владельца.
+func (r *PgRepository) ListProgressSessions(ctx context.Context, q db.Querier, userID, examYearID uuid.UUID) ([]SessionSnapshot, error) {
+	rows, err := q.Query(ctx, listProgressSessionsQuery, userID, examYearID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать сессии для прогресса: %w", err)
+	}
+	defer rows.Close()
+
+	var items []SessionSnapshot
+	for rows.Next() {
+		var (
+			item       SessionSnapshot
+			examYearID *uuid.UUID
+		)
+		if err := rows.Scan(
+			&item.SessionID, &examYearID, &item.Kind, &item.Status,
+			&item.StartedAt, &item.FinishedAt, &item.ScorePrimary,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать сессию для прогресса: %w", err)
+		}
+		item.ExamYearID = examYearID
+		if item.FinishedAt != nil {
+			item.DurationSeconds = int(item.FinishedAt.Sub(item.StartedAt).Seconds())
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать сессии для прогресса: %w", err)
+	}
+
+	return items, nil
+}
+
+// ListProgressItems возвращает проверенные ответы учебного года владельца.
+func (r *PgRepository) ListProgressItems(ctx context.Context, q db.Querier, userID, examYearID uuid.UUID) ([]ItemSnapshot, error) {
+	rows, err := q.Query(ctx, listProgressItemsQuery, userID, examYearID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать ответы для прогресса: %w", err)
+	}
+	defer rows.Close()
+
+	var items []ItemSnapshot
+	for rows.Next() {
+		var item ItemSnapshot
+		if err := rows.Scan(
+			&item.SessionID, &item.ItemID, &item.TaskID, &item.KimNumberID, &item.TopicID,
+			&item.MaxPoints, &item.Status, &item.IsCorrect, &item.AwardedPoints, &item.CheckedAt,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать ответ для прогресса: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать ответы для прогресса: %w", err)
+	}
+
+	return items, nil
+}
+
+// ListProgressMockResults возвращает результаты пробников учебного года.
+func (r *PgRepository) ListProgressMockResults(ctx context.Context, q db.Querier, userID, examYearID uuid.UUID) ([]MockResultSnapshot, error) {
+	rows, err := q.Query(ctx, listProgressMockResultsQuery, userID, examYearID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать результаты пробников: %w", err)
+	}
+	defer rows.Close()
+
+	var items []MockResultSnapshot
+	for rows.Next() {
+		var item MockResultSnapshot
+		if err := rows.Scan(
+			&item.SessionID, &item.ExamID, &item.FinishedAt, &item.PrimaryScore, &item.MaxScore,
+			&item.TestScore, &item.Grade, &item.ResultStatus,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать результат пробника: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать результаты пробников: %w", err)
+	}
+
+	return items, nil
+}
+
+// GetProgressPlan возвращает сводку активного плана владельца.
+func (r *PgRepository) GetProgressPlan(ctx context.Context, q db.Querier, userID uuid.UUID) (*PlanSnapshot, error) {
+	var plan PlanSnapshot
+	err := q.QueryRow(ctx, getProgressPlanQuery, userID).Scan(
+		&plan.PlanID, &plan.ExamID, &plan.ExamDate, &plan.TargetScore, &plan.WeeklyMinutes,
+		&plan.Version, &plan.Weeks, &plan.TotalItems, &plan.DoneItems,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("прочитать активный план: %w", err)
+	}
+
+	return &plan, nil
 }
 
 func countInt(ctx context.Context, q db.Querier, action, query string, id uuid.UUID) (int, error) {

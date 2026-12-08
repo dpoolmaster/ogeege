@@ -19,12 +19,15 @@ templ LoginPage(data PageData) {
 		}
 		<form method="post" action="/login" class="v-form">
 			<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+			if data.Next != "" {
+				<input type="hidden" name="next" value={ data.Next }/>
+			}
 			@ui.Field(ui.FieldProps{Label: "Email", Name: "email", Type: "email", Value: data.Email, Autocomplete: "email", Required: true})
 			@ui.Field(ui.FieldProps{Label: "Пароль", Name: "password", Type: "password", Autocomplete: "current-password", Required: true})
 			@ui.Button(ui.ButtonProps{Label: "Войти", Type: "submit", Variant: ui.ButtonPrimary})
 		</form>
 		<p>
-			Нет аккаунта? <a href="/register">Зарегистрироваться</a>
+			Нет аккаунта? <a href={ "/register" + nextQuery(data.Next) }>Зарегистрироваться</a>
 		</p>
 		<p>
 			<a href="/password/reset">Забыли пароль?</a>
@@ -43,6 +46,9 @@ templ RegisterPage(data PageData) {
 		}
 		<form method="post" action="/register" class="v-form">
 			<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+			if data.Next != "" {
+				<input type="hidden" name="next" value={ data.Next }/>
+			}
 			@ui.Field(ui.FieldProps{Label: "Email", Name: "email", Type: "email", Value: data.Email, Autocomplete: "email", Required: true})
 			@ui.Field(ui.FieldProps{Label: "Пароль", Name: "password", Type: "password", Autocomplete: "new-password", Hint: "Не менее 10 символов.", Required: true, MinLength: 10})
 			<div class="v-field">
@@ -63,7 +69,7 @@ templ RegisterPage(data PageData) {
 			@ui.Button(ui.ButtonProps{Label: "Создать аккаунт", Type: "submit", Variant: ui.ButtonPrimary})
 		</form>
 		<p>
-			Уже есть аккаунт? <a href="/login">Войти</a>
+			Уже есть аккаунт? <a href={ "/login" + nextQuery(data.Next) }>Войти</a>
 		</p>
 	}
 }
@@ -84,6 +90,9 @@ templ VerifyEmailPage(data PageData) {
 			<form method="post" action="/verify-email" class="v-form">
 				<input type="hidden" name="csrf_token" value={ data.CSRF }/>
 				<input type="hidden" name="token" value={ data.Token }/>
+				if data.Next != "" {
+					<input type="hidden" name="next" value={ data.Next }/>
+				}
 				@ui.Button(ui.ButtonProps{Label: "Подтвердить email", Type: "submit", Variant: ui.ButtonPrimary})
 			</form>
 		}
@@ -145,8 +154,14 @@ templ AccountPage(data PageData) {
 			<dd>{ data.StatusLabel }</dd>
 		</dl>
 		<nav class="v-actions" aria-label="Разделы аккаунта">
-			@ui.Button(ui.ButtonProps{Label: "Личный кабинет", Href: "/app", Variant: ui.ButtonPrimary})
-			@ui.Button(ui.ButtonProps{Label: "Учебная цель", Href: "/app/goal", Variant: ui.ButtonSecondary})
+			if data.Role == RoleStudent {
+				@ui.Button(ui.ButtonProps{Label: "Личный кабинет", Href: "/app", Variant: ui.ButtonPrimary})
+				@ui.Button(ui.ButtonProps{Label: "Учебная цель", Href: "/app/goal", Variant: ui.ButtonSecondary})
+			} else if data.Role == RoleParent {
+				@ui.Button(ui.ButtonProps{Label: "Кабинет родителя", Href: "/parent", Variant: ui.ButtonPrimary})
+			} else {
+				@ui.Button(ui.ButtonProps{Label: "Админка", Href: "/admin", Variant: ui.ButtonPrimary})
+			}
 		</nav>
 		<form method="post" action="/logout" class="v-form">
 			<input type="hidden" name="csrf_token" value={ data.CSRF }/>
@@ -175,7 +190,7 @@ templ ForbiddenPage(data PageData) {
 	@render.Layout(render.Chrome{Brand: data.Brand}, "Доступ запрещён") {
 		<hgroup>
 			<h1>Доступ запрещён</h1>
-			<p>Раздел доступен методистам и администраторам.</p>
+			<p>Недостаточно прав для этого раздела.</p>
 		</hgroup>
 		<p>
 			<a href="/account">Вернуться в аккаунт</a>

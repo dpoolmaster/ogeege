@@ -37,6 +37,12 @@ const TemplateCodeLeadNotification = "lead_notification"
 // TemplateCodeBackupFailure — код шаблона уведомления о сбое резервного копирования.
 const TemplateCodeBackupFailure = "backup_failure"
 
+// TemplateCodeParentInvite — код шаблона приглашения родителя.
+const TemplateCodeParentInvite = "parent_invite"
+
+// TemplateCodeWeeklyReport — код шаблона недельного отчёта.
+const TemplateCodeWeeklyReport = "weekly_report"
+
 // Message описывает письмо, которое нужно поставить в outbox.
 type Message struct {
 	UserID    uuid.UUID

@@ -1,13 +1,50 @@
 package migrations
 
-import "testing"
+import (
+	"io/fs"
+	"regexp"
+	"strings"
+	"testing"
+)
 
 func TestLatestVersion(t *testing.T) {
 	version, err := LatestVersion()
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 32 {
-		t.Fatalf("версия = %d, ожидалась 32", version)
+	if version != 35 {
+		t.Fatalf("версия = %d, ожидалась 35", version)
+	}
+}
+
+// TestNoCrossSchemaReferences проверяет, что новые миграции не создают
+// Foreign Key на чужую схему. Межсхемная целостность обеспечивается сервисом.
+func TestNoCrossSchemaReferences(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		allowed map[string]bool
+	}{
+		{name: "progress", file: "000033_progress.up.sql", allowed: map[string]bool{"progress": true}},
+		{name: "parent", file: "000034_parent.up.sql", allowed: map[string]bool{"parent": true}},
+		{name: "templates", file: "000035_notify_report_templates.up.sql", allowed: map[string]bool{"notify": true, "ai": true}},
+	}
+
+	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			content, err := fs.ReadFile(FS, test.file)
+			if err != nil {
+				t.Fatalf("прочитать миграцию: %v", err)
+			}
+
+			for _, match := range referencePattern.FindAllStringSubmatch(string(content), -1) {
+				schema := strings.ToLower(match[1])
+				if !test.allowed[schema] {
+					t.Errorf("%s: ссылка на чужую схему %q в %q", test.file, schema, match[0])
+				}
+			}
+		})
 	}
 }

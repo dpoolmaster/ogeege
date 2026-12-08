@@ -10,6 +10,7 @@ type registerRequest struct {
 	Email               string       `json:"email" form:"email"`
 	Password            string       `json:"password" form:"password"`
 	Role                string       `json:"role" form:"role"`
+	Next                string       `json:"next" form:"next"`
 	Consents            []consentDTO `json:"consents"`
 	PersonalData        bool         `json:"personal_data" form:"personal_data"`
 	LegalRepresentative bool         `json:"legal_representative" form:"legal_representative"`
@@ -18,10 +19,12 @@ type registerRequest struct {
 type loginRequest struct {
 	Email    string `json:"email" form:"email"`
 	Password string `json:"password" form:"password"`
+	Next     string `json:"next" form:"next"`
 }
 
 type verifyEmailRequest struct {
 	Token string `json:"token" form:"token"`
+	Next  string `json:"next" form:"next"`
 }
 
 type resendVerificationRequest struct {

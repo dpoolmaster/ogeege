@@ -45,17 +45,18 @@ func (s *lockedShuffler) Shuffle(n int, swap func(i, j int)) {
 
 // Service содержит сценарии модуля content.
 type Service struct {
-	repo       Repository
-	db         db.Querier
-	tx         TxManager
-	clock      clock.Clock
-	shuffler   Shuffler
-	logger     *slog.Logger
-	budget     AIBudget
-	kesLoader  KesTreeLoader
-	usage      UsageChecker
-	goalUsage  GoalUsageChecker
-	imageUsage ImageUsageChecker
+	repo          Repository
+	db            db.Querier
+	tx            TxManager
+	clock         clock.Clock
+	shuffler      Shuffler
+	logger        *slog.Logger
+	budget        AIBudget
+	kesLoader     KesTreeLoader
+	usage         UsageChecker
+	goalUsage     GoalUsageChecker
+	imageUsage    ImageUsageChecker
+	forecastUsage ForecastUsageChecker
 }
 
 // NewService создаёт сервис content.

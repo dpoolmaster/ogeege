@@ -14,6 +14,11 @@ func (s *Service) SetUsageChecker(usage UsageChecker, goals GoalUsageChecker) {
 	s.goalUsage = goals
 }
 
+// SetForecastUsageChecker подключает проверку прогнозов балла по треку.
+func (s *Service) SetForecastUsageChecker(checker ForecastUsageChecker) {
+	s.forecastUsage = checker
+}
+
 // deleteBlockers объединяет собственные связанные данные content с
 // использованием объекта в других модулях.
 func (s *Service) deleteBlockers(ctx context.Context, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error) {
@@ -80,6 +85,14 @@ func (s *Service) collectUsage(ctx context.Context, target DeleteTarget, id uuid
 		usage.add(goals)
 	}
 
+	if target == DeleteTargetExam && s.forecastUsage != nil {
+		forecasts, err := s.forecastUsage.ExamForecastUsage(ctx, id)
+		if err != nil {
+			return Usage{}, fmt.Errorf("проверить прогнозы балла: %w", err)
+		}
+		usage.Forecasts += forecasts
+	}
+
 	return usage, nil
 }
 
@@ -91,6 +104,7 @@ func (u *Usage) add(other Usage) {
 	u.TopicMastery += other.TopicMastery
 	u.KimMastery += other.KimMastery
 	u.StudyGoals += other.StudyGoals
+	u.Forecasts += other.Forecasts
 }
 
 func usageRelatedObjects(target DeleteTarget, id uuid.UUID, usage Usage) []RelatedObject {
@@ -118,6 +132,7 @@ func usageRelatedObjects(target DeleteTarget, id uuid.UUID, usage Usage) []Relat
 		add(RelatedSessions, "exam_id", usage.Sessions)
 		add(RelatedPlans, "exam_id", usage.Plans)
 		add(RelatedStudyGoals, "exam_id", usage.StudyGoals)
+		add(RelatedForecasts, "exam_id", usage.Forecasts)
 	}
 
 	return items

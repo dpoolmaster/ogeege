@@ -31,6 +31,15 @@ type fakeGoalUsage struct {
 
 func (f *fakeGoalUsage) ExamUsage(context.Context, uuid.UUID) (Usage, error) { return f.usage, nil }
 
+type fakeForecastUsage struct {
+	count int
+	err   error
+}
+
+func (f *fakeForecastUsage) ExamForecastUsage(context.Context, uuid.UUID) (int, error) {
+	return f.count, f.err
+}
+
 func assertConflictKinds(t *testing.T, err error, want map[string]int) {
 	t.Helper()
 	var conflict *DeleteConflictError
@@ -134,6 +143,37 @@ func TestDeleteBlockersMergeUsage(t *testing.T) {
 		}
 		if !repo.deleted {
 			t.Fatal("задание не удалено")
+		}
+	})
+}
+
+func TestDeleteExamWithForecasts(t *testing.T) {
+	examID := uuid.Must(uuid.NewV7())
+
+	t.Run("прогнозы блокируют удаление", func(t *testing.T) {
+		repo := &deleteBlockersRepo{exam: &Exam{ID: examID, Status: StatusDraft}}
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+		service.SetUsageChecker(&fakeUsage{}, nil)
+		service.SetForecastUsageChecker(&fakeForecastUsage{count: 2})
+
+		err := service.DeleteExam(context.Background(), examID)
+		assertConflictKinds(t, err, map[string]int{RelatedForecasts: 2})
+		if repo.deleted {
+			t.Fatal("трек удалён, хотя есть прогнозы")
+		}
+	})
+
+	t.Run("без прогнозов удаление разрешено", func(t *testing.T) {
+		repo := &deleteBlockersRepo{exam: &Exam{ID: examID, Status: StatusDraft}}
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+		service.SetUsageChecker(&fakeUsage{}, nil)
+		service.SetForecastUsageChecker(&fakeForecastUsage{count: 0})
+
+		if err := service.DeleteExam(context.Background(), examID); err != nil {
+			t.Fatalf("удаление: %v", err)
+		}
+		if !repo.deleted {
+			t.Fatal("трек не удалён")
 		}
 	})
 }

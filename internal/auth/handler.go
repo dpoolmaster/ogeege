@@ -205,6 +205,7 @@ func (h *Handler) register(ctx context.Context, req registerRequest, ip string) 
 		Email:    req.Email,
 		Password: req.Password,
 		Role:     Role(req.Role),
+		Next:     req.Next,
 		Consents: grants,
 		IP:       ip,
 	})

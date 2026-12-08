@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 )
@@ -10,13 +11,13 @@ import (
 func (h *Handler) SubmitLogin(c *gin.Context) {
 	var req loginRequest
 	if err := c.ShouldBind(&req); err != nil {
-		h.render(c, http.StatusOK, LoginPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Error: "Проверьте заполнение полей."}))
+		h.render(c, http.StatusOK, LoginPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Next: SafeNext(req.Next), Error: "Проверьте заполнение полей."}))
 		return
 	}
 
-	_, token, err := h.service.Login(c.Request.Context(), req.Email, req.Password, c.ClientIP(), c.Request.UserAgent())
+	user, token, err := h.service.Login(c.Request.Context(), req.Email, req.Password, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
-		h.render(c, http.StatusOK, LoginPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Error: errorMessage(err)}))
+		h.render(c, http.StatusOK, LoginPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Next: SafeNext(req.Next), Error: errorMessage(err)}))
 		return
 	}
 
@@ -25,26 +26,27 @@ func (h *Handler) SubmitLogin(c *gin.Context) {
 		h.csrf.RotateFor(c, token)
 	}
 
-	c.Redirect(http.StatusSeeOther, "/account")
+	c.Redirect(http.StatusSeeOther, redirectAfterAuth(req.Next, user.Role))
 }
 
 // SubmitRegister обрабатывает POST /register.
 func (h *Handler) SubmitRegister(c *gin.Context) {
 	var req registerRequest
 	if err := c.ShouldBind(&req); err != nil {
-		h.render(c, http.StatusOK, RegisterPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Error: "Проверьте заполнение полей."}))
+		h.render(c, http.StatusOK, RegisterPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Next: SafeNext(req.Next), Error: "Проверьте заполнение полей."}))
 		return
 	}
 
 	user, err := h.register(c.Request.Context(), req, c.ClientIP())
 	if err != nil {
-		h.render(c, http.StatusOK, RegisterPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Error: errorMessage(err)}))
+		h.render(c, http.StatusOK, RegisterPage(PageData{CSRF: h.csrfToken(c), Email: req.Email, Next: SafeNext(req.Next), Error: errorMessage(err)}))
 		return
 	}
 
 	h.render(c, http.StatusOK, VerifyEmailPage(PageData{
 		CSRF:    h.csrfToken(c),
 		Email:   user.Email,
+		Next:    SafeNext(req.Next),
 		Message: "Аккаунт создан. Проверьте почту и подтвердите email.",
 	}))
 }
@@ -53,16 +55,20 @@ func (h *Handler) SubmitRegister(c *gin.Context) {
 func (h *Handler) SubmitVerifyEmail(c *gin.Context) {
 	var req verifyEmailRequest
 	if err := c.ShouldBind(&req); err != nil {
-		h.render(c, http.StatusOK, VerifyEmailPage(PageData{CSRF: h.csrfToken(c), Token: req.Token, Error: "Проверьте заполнение полей."}))
+		h.render(c, http.StatusOK, VerifyEmailPage(PageData{CSRF: h.csrfToken(c), Token: req.Token, Next: SafeNext(req.Next), Error: "Проверьте заполнение полей."}))
 		return
 	}
 
 	if err := h.service.VerifyEmail(c.Request.Context(), req.Token); err != nil {
-		h.render(c, http.StatusOK, VerifyEmailPage(PageData{CSRF: h.csrfToken(c), Token: req.Token, Error: errorMessage(err)}))
+		h.render(c, http.StatusOK, VerifyEmailPage(PageData{CSRF: h.csrfToken(c), Token: req.Token, Next: SafeNext(req.Next), Error: errorMessage(err)}))
 		return
 	}
 
-	c.Redirect(http.StatusSeeOther, "/login?verified=1")
+	redirect := "/login?verified=1"
+	if next := SafeNext(req.Next); next != "" {
+		redirect += "&next=" + url.QueryEscape(next)
+	}
+	c.Redirect(http.StatusSeeOther, redirect)
 }
 
 // SubmitResendVerification обрабатывает POST /resend-verification.

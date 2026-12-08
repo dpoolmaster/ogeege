@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/a-h/templ"
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,8 @@ type PageData struct {
 	Message     string
 	Email       string
 	Token       string
+	Next        string
+	Role        Role
 	RoleLabel   string
 	StatusLabel string
 }
@@ -28,7 +31,7 @@ func (h *Handler) ShowLogin(c *gin.Context) {
 		return
 	}
 
-	data := PageData{Brand: h.brand, CSRF: h.csrfToken(c)}
+	data := PageData{Brand: h.brand, CSRF: h.csrfToken(c), Next: SafeNext(c.Query("next"))}
 	if c.Query("verified") != "" {
 		data.Message = "Email подтверждён. Войдите в систему."
 	}
@@ -44,7 +47,7 @@ func (h *Handler) ShowRegister(c *gin.Context) {
 		return
 	}
 
-	h.render(c, http.StatusOK, RegisterPage(PageData{Brand: h.brand, CSRF: h.csrfToken(c)}))
+	h.render(c, http.StatusOK, RegisterPage(PageData{Brand: h.brand, CSRF: h.csrfToken(c), Next: SafeNext(c.Query("next"))}))
 }
 
 // ShowVerifyEmail обрабатывает GET /verify-email.
@@ -53,6 +56,7 @@ func (h *Handler) ShowVerifyEmail(c *gin.Context) {
 		Brand: h.brand,
 		CSRF:  h.csrfToken(c),
 		Token: c.Query("token"),
+		Next:  SafeNext(c.Query("next")),
 	}))
 }
 
@@ -68,6 +72,7 @@ func (h *Handler) ShowAccount(c *gin.Context) {
 		Brand:       h.brand,
 		CSRF:        h.csrfToken(c),
 		Email:       user.Email,
+		Role:        user.Role,
 		RoleLabel:   roleLabel(user.Role),
 		StatusLabel: statusLabel(user.Status),
 	}))
@@ -183,4 +188,14 @@ func errorMessage(err error) string {
 	default:
 		return "Не удалось выполнить действие. Попробуйте позже."
 	}
+}
+
+// nextQuery добавляет безопасный адрес возврата к ссылке входа или регистрации.
+func nextQuery(next string) string {
+	next = SafeNext(next)
+	if next == "" {
+		return ""
+	}
+
+	return "?next=" + url.QueryEscape(next)
 }

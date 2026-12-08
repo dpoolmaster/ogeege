@@ -229,7 +229,7 @@ func TestAccountPage(t *testing.T) {
 	t.Run("без сессии редирект на вход", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/account", nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login?next=%2Faccount" {
 			t.Fatalf("статус = %d, Location = %q", rec.Code, rec.Header().Get("Location"))
 		}
 	})
@@ -266,7 +266,7 @@ func TestShowLogout(t *testing.T) {
 	t.Run("без сессии редирект на вход", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/logout", nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login?next=%2Flogout" {
 			t.Fatalf("статус = %d, Location = %q", rec.Code, rec.Header().Get("Location"))
 		}
 	})

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -90,6 +91,7 @@ type RegisterInput struct {
 	Email    string
 	Password string
 	Role     Role
+	Next     string
 	Consents []ConsentGrant
 	IP       string
 }
@@ -234,7 +236,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error)
 			Channel:   notify.ChannelEmail,
 			Recipient: email,
 			Template:  notify.TemplateCodeVerification,
-			Payload:   map[string]any{"link": s.verificationLink(token)},
+			Payload:   map[string]any{"link": s.verificationLink(token, in.Next)},
 			DedupKey:  "email_verification:" + fmt.Sprintf("%x", tokenHash),
 		})
 	})
@@ -331,7 +333,7 @@ func (s *Service) ResendVerification(ctx context.Context, email string) error {
 			Channel:   notify.ChannelEmail,
 			Recipient: user.Email,
 			Template:  notify.TemplateCodeVerification,
-			Payload:   map[string]any{"link": s.verificationLink(token)},
+			Payload:   map[string]any{"link": s.verificationLink(token, "")},
 			DedupKey:  "email_verification:" + fmt.Sprintf("%x", tokenHash),
 		})
 	})
@@ -700,8 +702,13 @@ func (s *Service) recordAttempt(ctx context.Context, email, ip string, success b
 	})
 }
 
-func (s *Service) verificationLink(token string) string {
-	return s.baseURL + "/verify-email?token=" + token
+func (s *Service) verificationLink(token, next string) string {
+	link := s.baseURL + "/verify-email?token=" + token
+	if safe := SafeNext(next); safe != "" {
+		link += "&next=" + url.QueryEscape(safe)
+	}
+
+	return link
 }
 
 func (s *Service) resetLink(token string) string {

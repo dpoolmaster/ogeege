@@ -1,0 +1,200 @@
+package progress
+
+import (
+	"oge-ege/internal/shared/render"
+	"oge-ege/internal/shared/render/ui"
+)
+
+templ progressLayout(brand, title string) {
+	<!DOCTYPE html>
+	<html lang="ru">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ render.DocumentTitle(title, brand) }</title>
+			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
+			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
+			<link rel="stylesheet" href={ render.StylesPath() }/>
+		</head>
+		<body>
+			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
+			{ children... }
+		</body>
+	</html>
+}
+
+templ ProgressPage(data PageData) {
+	@progressLayout(data.Brand, "Прогресс") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Прогресс",
+			Nav:       cabinetNav("progress"),
+		}) {
+			if data.State == stateNoGoal {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Учебная цель не задана",
+					Text:        "Выберите трек и дату экзамена, чтобы увидеть статистику и прогноз балла.",
+					ActionLabel: "Задать цель",
+					ActionHref:  "/app/goal",
+				})
+			} else if data.State == stateLoading {
+				@ui.Skeleton(ui.SkeletonProps{Lines: 6})
+			} else if data.State == stateUnavailable {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title: "Прогресс недоступен",
+					Text:  "Данные подготовки временно недоступны. Попробуйте открыть раздел позже.",
+					Error: true,
+				})
+			} else if data.State == stateEmpty {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Пока нет данных",
+					Text:        "Начните с диагностики или практики — статистика и прогноз появятся после проверки ответов.",
+					ActionLabel: "Пройти диагностику",
+					ActionHref:  "/app/diagnostics",
+				})
+			} else if data.State == stateError {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Не удалось загрузить прогресс",
+					Text:        data.Message,
+					ActionLabel: "Повторить",
+					ActionHref:  "/app/progress",
+					Error:       true,
+				})
+			} else if data.Overview != nil {
+				if data.Notice != "" {
+					@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: data.Notice})
+				}
+				if data.Error != "" {
+					@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.Error})
+				}
+				@progressContent(*data.Overview)
+				@inviteParentForm()
+			}
+		}
+	}
+}
+
+templ inviteParentForm() {
+	<section class="v-section" aria-labelledby="invite-parent-title">
+		<div class="v-section__head">
+			<h2 id="invite-parent-title">Пригласить родителя</h2>
+		</div>
+		<form method="post" action="/app/parent-invites" class="v-form">
+			@ui.Field(ui.FieldProps{
+				Label: "Email родителя", Name: "email", Type: "email", Required: true, Autocomplete: "email",
+			})
+			@ui.Button(ui.ButtonProps{Label: "Отправить приглашение", Type: "submit", Variant: ui.ButtonSecondary})
+		</form>
+	</section>
+}
+
+templ progressContent(overview Overview) {
+	<p class="v-card__meta">{ overview.ExamTitle } · учебный год { overview.ExamYearLabel }</p>
+
+	<section class="v-section" aria-labelledby="progress-stats-title">
+		<div class="v-section__head">
+			<h2 id="progress-stats-title">Статистика</h2>
+		</div>
+		<div class="v-card-grid">
+			@statCard("Сегодня", overview.Today)
+			@statCard("За неделю", overview.Week)
+		</div>
+	</section>
+
+	<section class="v-section" aria-labelledby="progress-forecast-title">
+		<div class="v-section__head">
+			<h2 id="progress-forecast-title">Прогноз балла</h2>
+		</div>
+		@forecastPanel(overview.Forecast)
+	</section>
+
+	<section class="v-section" aria-labelledby="progress-topics-title">
+		<div class="v-section__head">
+			<h2 id="progress-topics-title">Освоение тем</h2>
+		</div>
+		@ui.Table(ui.TableProps{
+			Head:    []string{"Тема", "Освоение", "Попытки", "Динамика"},
+			Rows:    topicRows(overview.Topics),
+			Caption: "Освоение тем за неделю",
+		})
+	</section>
+
+	<section class="v-section" aria-labelledby="progress-kims-title">
+		<div class="v-section__head">
+			<h2 id="progress-kims-title">Номера КИМ</h2>
+		</div>
+		@ui.Table(ui.TableProps{
+			Head:    []string{"Номер", "Вероятность", "Макс. балл", "Вклад"},
+			Rows:    kimRows(overview.Kims),
+			Caption: "Вероятность правильного ответа и вклад в первичный балл",
+		})
+	</section>
+}
+
+templ statCard(title string, stats PeriodStats) {
+	@ui.Card(ui.CardProps{Title: title}) {
+		if stats.HasData {
+			<dl>
+				<dt>Заданий</dt>
+				<dd class="v-nums">{ stats.Tasks }</dd>
+				<dt>Правильных</dt>
+				<dd class="v-nums">{ stats.Correct }</dd>
+				<dt>Время</dt>
+				<dd class="v-nums">{ formatMinutes(stats.Seconds) }</dd>
+				<dt>Сессий</dt>
+				<dd class="v-nums">{ stats.Sessions }</dd>
+			</dl>
+		} else {
+			<p class="v-card__meta">Нет занятий за период. Начните с диагностики или практики.</p>
+		}
+	}
+}
+
+templ forecastPanel(forecast ForecastView) {
+	if !forecast.HasData {
+		@ui.EmptyState(ui.EmptyStateProps{
+			Title:       "Нет данных для прогноза",
+			Text:        "Пройдите диагностику или проверенную практику — после этого появится прогноз балла.",
+			ActionLabel: "Пройти диагностику",
+			ActionHref:  "/app/diagnostics",
+		})
+	} else {
+		@ui.Card(ui.CardProps{Title: "Ожидаемый результат"}) {
+			<p>
+				@ui.Badge(forecastTone(forecast.LowConfidence), forecastConfidenceText(forecast.LowConfidence))
+			</p>
+			<dl>
+				<dt>Первичный балл</dt>
+				<dd class="v-nums">{ forecastScoreText(forecast) }</dd>
+				<dt>Интервал</dt>
+				<dd class="v-nums">{ forecastIntervalText(forecast) }</dd>
+				if forecastResultText(forecast) != "" {
+					<dt>Итог</dt>
+					<dd class="v-nums">{ forecastResultText(forecast) }</dd>
+				}
+				<dt>Покрытие номеров</dt>
+				<dd class="v-nums">{ formatPercent(forecast.Coverage) }</dd>
+				<dt>Уверенность</dt>
+				<dd class="v-nums">{ formatPercent(forecast.Confidence) }</dd>
+			</dl>
+			if forecast.Comment != "" {
+				<p>{ forecast.Comment }</p>
+			}
+			if len(forecast.PriorityTopics) > 0 {
+				<p class="v-card__meta">Приоритетные темы: { priorityTopicTitles(forecast.PriorityTopics) }</p>
+			}
+		}
+
+		<section class="v-section" aria-labelledby="progress-explanation-title">
+			<div class="v-section__head">
+				<h2 id="progress-explanation-title">Объяснение прогноза</h2>
+			</div>
+			@ui.Table(ui.TableProps{
+				Head:    []string{"Номер", "Вероятность", "Макс. балл", "Вклад"},
+				Rows:    contributionRows(forecast.Contributions),
+				Caption: "Вклад каждого номера КИМ в первичный балл",
+			})
+		</section>
+	}
+}

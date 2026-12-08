@@ -690,6 +690,7 @@ const (
 	RelatedTopicMastery    = "topic_mastery"
 	RelatedKimMastery      = "kim_mastery"
 	RelatedStudyGoals      = "study_goals"
+	RelatedForecasts       = "forecasts"
 )
 
 // DeleteTarget — тип объекта, для которого ищутся связанные данные.
@@ -715,6 +716,7 @@ type Usage struct {
 	TopicMastery int
 	KimMastery   int
 	StudyGoals   int
+	Forecasts    int
 }
 
 // ImageReference описывает место, где ещё используется изображение.
@@ -745,6 +747,12 @@ type UsageChecker interface {
 // Реализуется модулем profile.
 type GoalUsageChecker interface {
 	ExamUsage(ctx context.Context, examID uuid.UUID) (Usage, error)
+}
+
+// ForecastUsageChecker сообщает о прогнозах балла по треку.
+// Интерфейс объявлен потребителем (content); реализуется progress.
+type ForecastUsageChecker interface {
+	ExamForecastUsage(ctx context.Context, examID uuid.UUID) (int, error)
 }
 
 // RelatedObject описывает связанные данные, мешающие удалению.

@@ -34,6 +34,7 @@ func cabinetNav(active string) []ui.NavGroup {
 			{Label: "Практика", Href: "/app/practice", Active: active == "practice"},
 			{Label: "Повторение", Href: "/app/review", Active: active == "review"},
 			{Label: "Карта пробелов", Href: "/app/gaps", Active: active == "gaps"},
+			{Label: "Прогресс", Href: "/app/progress", Active: active == "progress"},
 			{Label: "План", Href: "/app/plan", Active: active == "plan"},
 			{Label: "Цель", Href: "/app/goal", Active: active == "goal"},
 		},
@@ -139,16 +140,16 @@ func resultRows(view ResultView) [][]string {
 		result := "неверно"
 		awarded := scoreText(item.Awarded) + " из " + scoreText(item.MaxPoints)
 		reason := item.Reason
-		switch {
-		case item.Status == AnswerPending:
+		switch item.Status {
+		case AnswerPending:
 			result = "ожидает проверки"
 			awarded = "— из " + scoreText(item.MaxPoints)
 			reason = "итоговый балл будет обновлён после проверки"
-		case item.Status == AnswerInReview:
+		case AnswerInReview:
 			result = "проверяется методистом"
 			awarded = "— из " + scoreText(item.MaxPoints)
 			reason = "итоговый балл будет обновлён после проверки"
-		case item.Status == AnswerSubmitted:
+		case AnswerSubmitted:
 			if strings.TrimSpace(item.RawAnswer) == "" {
 				result = "пропущено"
 				awarded = "— из " + scoreText(item.MaxPoints)

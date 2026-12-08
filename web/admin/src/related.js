@@ -11,7 +11,8 @@ const meta = {
   plan_items: { label: 'Пункты плана' },
   topic_mastery: { label: 'Освоение тем' },
   kim_mastery: { label: 'Освоение номеров КИМ' },
-  study_goals: { label: 'Учебные цели' }
+  study_goals: { label: 'Учебные цели' },
+  forecasts: { label: 'Прогнозы балла' }
 }
 
 export function relatedLabel(item) {

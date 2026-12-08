@@ -198,6 +198,21 @@ type SummaryInput struct {
 	StrongTopics []string
 }
 
+// ForecastCommentInput — числа прогноза и приоритетные темы для комментария.
+// Идентификатор ученика нужен только для журнала и не попадает в промпт.
+type ForecastCommentInput struct {
+	UserID          uuid.UUID
+	Subject         string
+	ExpectedPrimary float64
+	MaxPrimary      float64
+	TestScore       *int
+	Grade           *int
+	IntervalLow     float64
+	IntervalHigh    float64
+	LowConfidence   bool
+	PriorityTopics  []string
+}
+
 // TemplateInput — данные новой версии шаблона.
 type TemplateInput struct {
 	Code           string

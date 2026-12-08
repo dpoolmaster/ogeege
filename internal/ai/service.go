@@ -184,6 +184,32 @@ func (s *Service) SessionSummary(ctx context.Context, in SummaryInput) (string, 
 	})
 }
 
+// ForecastComment формирует необязательный комментарий к прогнозу балла.
+// При отключённом AI, исчерпанном бюджете, ошибке провайдера или отсутствии
+// активного шаблона возвращает пустую строку без ошибки.
+func (s *Service) ForecastComment(ctx context.Context, in ForecastCommentInput) (string, error) {
+	forecast := fmt.Sprintf(
+		"первичный балл %.1f из %.0f, интервал %.1f–%.1f",
+		in.ExpectedPrimary, in.MaxPrimary, in.IntervalLow, in.IntervalHigh,
+	)
+	if in.TestScore != nil {
+		forecast += fmt.Sprintf(", тестовый балл %d", *in.TestScore)
+	}
+	if in.Grade != nil {
+		forecast += fmt.Sprintf(", оценка %d", *in.Grade)
+	}
+	if in.LowConfidence {
+		forecast += ", прогноз недостоверен"
+	}
+	if len(in.PriorityTopics) > 0 {
+		forecast += "; приоритетные темы: " + strings.Join(in.PriorityTopics, ", ")
+	}
+
+	return s.optionalText(ctx, TemplateForecastComment, in.UserID, in.Subject, "", map[string]string{
+		"forecast": forecast,
+	})
+}
+
 func (s *Service) optionalText(ctx context.Context, code string, userID uuid.UUID, subject, answerKind string, values map[string]string) (string, error) {
 	if !s.Enabled() || s.overBudget(ctx) {
 		return "", nil

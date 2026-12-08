@@ -23,7 +23,9 @@ import (
 	"oge-ege/internal/learning"
 	"oge-ege/internal/maintenance"
 	"oge-ege/internal/notify"
+	"oge-ege/internal/parent"
 	"oge-ege/internal/profile"
+	"oge-ege/internal/progress"
 	"oge-ege/internal/publicsite"
 	"oge-ege/internal/review"
 	"oge-ege/internal/shared/clock"
@@ -42,6 +44,7 @@ const (
 	notifyInterval       = 10 * time.Second
 	sessionDeadlineCheck = time.Minute
 	reviewEscalation     = time.Minute
+	reportInterval       = 6 * time.Hour
 )
 
 func main() {
@@ -182,6 +185,23 @@ func run() error {
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 
+	progressService := progress.NewService(
+		progress.NewPgRepository(), pool, txManager, clk,
+		learningService, contentService, profileService, aiService, authService,
+		notifyService, cfg.App.BaseURL, logger,
+	)
+	contentService.SetForecastUsageChecker(progressService)
+	progressHandler := progress.NewHandler(progressService, logger, cfg.App.BrandName)
+	progressWorker := progress.NewWorker(progressService, reportInterval, logger)
+
+	parentService := parent.NewService(
+		parent.NewPgRepository(), pool, txManager, clk,
+		progressService, authService, profileService, notifyService, cfg.App.BaseURL, logger,
+	)
+	profileService.SetPIIErasers(notifyService, authService, parentService)
+	parentHandler := parent.NewHandler(parentService, logger, cfg.App.BrandName)
+	parentWorker := parent.NewWorker(parentService, reportInterval, logger)
+
 	importWorker := fipi.NewWorker(contentService, func(job *content.ImportJob) *fipi.Pipeline {
 		bankBaseURL := fipi.BankBaseURL(job.Settings.SourceBank, cfg.Import.FipiBaseURL, cfg.Import.OgeBaseURL)
 		client := fipi.NewClient(fipi.Options{
@@ -269,7 +289,7 @@ func run() error {
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
 		Routes: func(router *gin.Engine) {
-			registerRoutes(router, cfg.App.BrandName, authService, authHandler, profileHandler, learningHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
+			registerRoutes(router, cfg.App.BrandName, authService, authHandler, profileHandler, learningHandler, progressHandler, parentHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
 		},
 	})
 
@@ -287,6 +307,8 @@ func run() error {
 	go reviewWorker.Run(workerCtx)
 	go importWorker.Run(workerCtx)
 	go maintenanceWorker.Run(workerCtx)
+	go progressWorker.Run(workerCtx)
+	go parentWorker.Run(workerCtx)
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -327,6 +349,8 @@ func registerRoutes(
 	authHandler *auth.Handler,
 	profileHandler *profile.Handler,
 	learningHandler *learning.Handler,
+	progressHandler *progress.Handler,
+	parentHandler *parent.Handler,
 	adminHandler *admin.Handler,
 	maintenanceHandler *maintenance.Handler,
 	helpHandler *help.Handler,
@@ -370,11 +394,21 @@ func registerRoutes(
 	authRoutes.POST("/logout", auth.Auth(authService), authHandler.Logout)
 	authRoutes.POST("/password/change", auth.Auth(authService), authHandler.ChangePassword)
 
-	appPages := router.Group("", auth.AuthPage(authService))
+	appPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleStudent))
 	learningHandler.RegisterHTML(appPages)
+	progressHandler.RegisterHTML(appPages)
+	parentHandler.RegisterStudentHTML(appPages)
 
-	learningAPI := api.Group("", auth.Auth(authService))
+	parentPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleParent))
+	parentHandler.RegisterHTML(parentPages)
+
+	router.GET("/parent/invites/:token", auth.OptionalAuth(authService), parentHandler.ShowInvite)
+
+	learningAPI := api.Group("", auth.Auth(authService), auth.RequireRole(auth.RoleStudent))
 	learningHandler.RegisterJSON(learningAPI)
+	progressHandler.RegisterJSON(learningAPI)
+
+	parentHandler.RegisterJSON(api.Group("", auth.Auth(authService)))
 
 	me := api.Group("/me", auth.Auth(authService))
 	me.GET("", profileHandler.Me)

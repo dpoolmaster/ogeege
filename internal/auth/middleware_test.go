@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 func TestRequireRole(t *testing.T) {
@@ -109,6 +110,62 @@ func TestRequireRolePageWithoutAuthentication(t *testing.T) {
 	}
 	if location := rec.Header().Get("Location"); location != "/login" {
 		t.Fatalf("Location = %q, ожидался /login", location)
+	}
+}
+
+// TestCabinetRoleIsolation проверяет, что ученик и родитель не открывают чужой кабинет.
+func TestCabinetRoleIsolation(t *testing.T) {
+	tests := []struct {
+		name       string
+		role       Role
+		path       string
+		wantStatus int
+	}{
+		{name: "ученик в учебном маршруте", role: RoleStudent, path: "/app", wantStatus: http.StatusOK},
+		{name: "ученик в кабинете родителя", role: RoleStudent, path: "/parent", wantStatus: http.StatusForbidden},
+		{name: "родитель в учебном маршруте", role: RoleParent, path: "/app", wantStatus: http.StatusForbidden},
+		{name: "родитель в своём кабинете", role: RoleParent, path: "/parent", wantStatus: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				c.Set(userContextKey, &User{ID: uuid.New(), Role: tt.role, Status: StatusActive})
+				c.Next()
+			})
+			appGroup := router.Group("/app", RequireRolePage("Верно", RoleStudent))
+			appGroup.GET("", func(c *gin.Context) { c.Status(http.StatusOK) })
+			parentGroup := router.Group("/parent", RequireRolePage("Верно", RoleParent))
+			parentGroup.GET("", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("статус = %d, ожидался %d", rec.Code, tt.wantStatus)
+			}
+		})
+	}
+}
+
+// TestLoginRedirectKeepsLocalNext проверяет, что неаутентифицированный переход
+// на закрытую страницу ведёт на вход с безопасным адресом возврата.
+func TestLoginRedirectKeepsLocalNext(t *testing.T) {
+	env := newTestEnv()
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/app/progress", AuthPage(env.service), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/progress", nil))
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	if location := rec.Header().Get("Location"); location != "/login?next=%2Fapp%2Fprogress" {
+		t.Fatalf("Location = %q", location)
 	}
 }
 

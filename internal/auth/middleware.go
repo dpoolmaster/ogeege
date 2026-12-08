@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 
@@ -86,7 +87,7 @@ func AuthPage(service *Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, session, err := service.Authenticate(c.Request.Context(), SessionTokenFromRequest(c))
 		if err != nil {
-			c.Redirect(http.StatusSeeOther, "/login")
+			c.Redirect(http.StatusSeeOther, loginRedirect(c.Request.URL.RequestURI()))
 			c.Abort()
 			return
 		}
@@ -95,6 +96,16 @@ func AuthPage(service *Service) gin.HandlerFunc {
 		WithSession(c, session)
 		c.Next()
 	}
+}
+
+// loginRedirect возвращает адрес входа с безопасным адресом возврата.
+func loginRedirect(requestURI string) string {
+	next := SafeNext(requestURI)
+	if next == "" {
+		return "/login"
+	}
+
+	return "/login?next=" + url.QueryEscape(next)
 }
 
 // RequireRole проверяет, что роль пользователя входит в допустимый набор.
