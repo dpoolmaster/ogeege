@@ -1,9 +1,11 @@
 package learning
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -149,5 +151,50 @@ func TestSessionResponseHidesCorrectness(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "is_correct") {
 		t.Fatal("JSON сессии не должен раскрывать правильность вариантов")
+	}
+}
+
+func TestSaveAnswerExtendedPending(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	sessionID := uuid.New()
+	itemID := uuid.New()
+	topicID := uuid.New()
+	snapshot, err := json.Marshal(TaskSnapshot{
+		TaskID: uuid.New(), KimNumberID: uuid.New(), TopicID: &topicID, MaxPoints: 2,
+		AnswerSpec: json.RawMessage(`{"kind":"extended"}`),
+	})
+	if err != nil {
+		t.Fatalf("собрать снимок: %v", err)
+	}
+	repo := &trialRepo{
+		session: &Session{ID: sessionID, Kind: SessionKindPractice, Status: SessionInProgress},
+		items: []SessionItem{{
+			ID: itemID, SessionID: sessionID, Position: 1, MaxPoints: 2, TaskSnapshot: snapshot, Status: SessionItemPending,
+		}},
+	}
+	service := NewService(repo, nil, fakeTx{}, trialClock{now: now}, nil, &fakeContentProvider{}, nil, testLogger())
+
+	result, err := service.SaveAnswer(context.Background(), uuid.New(), sessionID, itemID, "мой развёрнутый ответ")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if result.Correct {
+		t.Fatal("развёрнутый ответ не должен считаться верным до проверки")
+	}
+	if result.Reason != "ожидает проверки" {
+		t.Fatalf("причина = %q, ожидалось ожидание проверки", result.Reason)
+	}
+	if len(repo.upserted) != 1 {
+		t.Fatalf("сохранено ответов = %d, ожидался 1", len(repo.upserted))
+	}
+	saved := repo.upserted[0]
+	if saved.Status != AnswerPending {
+		t.Fatalf("статус = %q, ожидался pending", saved.Status)
+	}
+	if saved.IsCorrect != nil {
+		t.Fatal("до проверки ответ не должен получать вердикт")
+	}
+	if saved.AwardedPoints != 0 || saved.CheckedAt != nil {
+		t.Fatalf("ответ = %+v, ожидались 0 баллов без отметки проверки", saved)
 	}
 }

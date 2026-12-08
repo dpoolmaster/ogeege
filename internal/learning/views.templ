@@ -320,7 +320,9 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 						for _, attachment := range item.Snapshot.Attachments {
 							<img src={ attachment.URL } alt={ attachment.Alt } class="v-task__image"/>
 						}
-						if item.Answer != nil && item.Answer.Status == AnswerChecked {
+						if item.Answer != nil && (item.Answer.Status == AnswerPending || item.Answer.Status == AnswerInReview) {
+							@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Ответ ожидает проверки методиста. Итоговый балл будет обновлён после проверки."})
+						} else if item.Answer != nil && (item.Answer.Status == AnswerChecked || item.Answer.Status == AnswerAIChecked || item.Answer.Status == AnswerReviewed) {
 							@ui.ResultPanel(ui.ResultPanelProps{
 								Correct: answerCorrect(*item.Answer),
 								Title:   "Ответ проверен",
@@ -346,11 +348,12 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 								</fieldset>
 							} else {
 								@ui.Field(ui.FieldProps{
-									Label:    "Ответ",
-									Name:     "answer",
-									Value:    answerText(item.Answer),
-									Hint:     answerHint(item.Snapshot.AnswerSpec),
-									Required: true,
+									Label:     "Ответ",
+									Name:      "answer",
+									Value:     answerText(item.Answer),
+									Hint:      answerHint(item.Snapshot.AnswerSpec),
+									Multiline: isExtendedSpec(item.Snapshot.AnswerSpec),
+									Required:  true,
 								})
 							}
 							@ui.Button(ui.ButtonProps{Label: "Сохранить ответ", Type: "submit", Variant: ui.ButtonPrimary})
@@ -417,11 +420,12 @@ templ TrialSessionPage(brand string, view SessionView, csrf string) {
 								</fieldset>
 							} else {
 								@ui.Field(ui.FieldProps{
-									Label:    "Ответ",
-									Name:     "answer",
-									Value:    answerText(item.Answer),
-									Hint:     answerHint(item.Snapshot.AnswerSpec),
-									Required: true,
+									Label:     "Ответ",
+									Name:      "answer",
+									Value:     answerText(item.Answer),
+									Hint:      answerHint(item.Snapshot.AnswerSpec),
+									Multiline: isExtendedSpec(item.Snapshot.AnswerSpec),
+									Required:  true,
 								})
 							}
 							@ui.Button(ui.ButtonProps{Label: "Сохранить ответ", Type: "submit", Variant: ui.ButtonPrimary})
@@ -453,6 +457,9 @@ templ ResultPage(brand string, view ResultView) {
 			PageTitle: sessionResultTitle(view.Session.Kind),
 			Nav:       cabinetNav(sessionNav(view.Session.Kind)),
 		}) {
+			if view.Preliminary {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Балл предварительный: часть 2 ожидает проверки. Итоговый балл будет обновлён после проверки."})
+			}
 			@ui.Card(ui.CardProps{Title: "Итог", Meta: "Первичные баллы"}) {
 				<p class="v-score">{ scoreText(view.Result.PrimaryScore) } из { scoreText(view.Result.MaxScore) }</p>
 				@ui.Progress(ui.ProgressProps{Value: resultPercent(view.Result.PrimaryScore, view.Result.MaxScore), Max: 100, Label: "Выполнено"})

@@ -17,9 +17,22 @@ type fakeCatalog struct {
 	links          []content.KimTopic
 	kims           map[uuid.UUID]*content.KimNumber
 	ambiguousTopic map[uuid.UUID]bool
+	requireKind    string
+	lastKinds      []string
 }
 
-func (c *fakeCatalog) TopicHasSubtopicUnits(_ context.Context, topicID, _ uuid.UUID, _ []string) (bool, error) {
+func (c *fakeCatalog) TopicHasSubtopicUnits(_ context.Context, topicID, _ uuid.UUID, kinds []string) (bool, error) {
+	c.lastKinds = kinds
+	if c.requireKind != "" {
+		for _, kind := range kinds {
+			if kind == c.requireKind {
+				return c.ambiguousTopic[topicID], nil
+			}
+		}
+
+		return false, nil
+	}
+
 	return c.ambiguousTopic[topicID], nil
 }
 
@@ -253,5 +266,34 @@ func TestMatcherMissingExamYear(t *testing.T) {
 	_, err := matcher.Match(context.Background(), uuid.Must(uuid.NewV7()), []string{"1.1"}, content.DifficultyEasy)
 	if !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("ожидалась ошибка отсутствия учебного года, получено %v", err)
+	}
+}
+
+func TestMatcherTreatsExtendedSubtopicAsAmbiguous(t *testing.T) {
+	examID := uuid.Must(uuid.NewV7())
+	yearID := uuid.Must(uuid.NewV7())
+	largeTopicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
+
+	catalog := &fakeCatalog{
+		year: &content.ExamYear{ID: yearID, ExamID: examID},
+		elements: map[string]*content.KesElement{
+			"1.1": {ID: uuid.Must(uuid.NewV7()), Code: "1.1", Title: "Элемент", TopicID: &largeTopicID},
+		},
+		links:          []content.KimTopic{{KimNumberID: kimID, TopicID: largeTopicID}},
+		kims:           map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, MaxPrimaryScore: 1}},
+		ambiguousTopic: map[uuid.UUID]bool{largeTopicID: true},
+		requireKind:    "extended",
+	}
+
+	result, err := NewMatcher(catalog).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
+	if err != nil {
+		t.Fatalf("сопоставить: %v", err)
+	}
+	if result.Matched() {
+		t.Fatalf("подтема только с частью 2 должна делать сопоставление неоднозначным, получено %+v", result)
+	}
+	if !strings.Contains(result.Reason, "подтемы") {
+		t.Fatalf("причина = %q, ожидалось упоминание подтем", result.Reason)
 	}
 }

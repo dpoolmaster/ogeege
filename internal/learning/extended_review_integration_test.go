@@ -11,6 +11,7 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
+	"oge-ege/internal/profile"
 	"oge-ege/internal/review"
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
@@ -212,4 +213,86 @@ func TestExtendedReviewIntegration(t *testing.T) {
 	if _, err := service.SubmitAppeal(ctx, userID, session.ID, items[2].ID, "ещё раз"); err != ErrAppealExists {
 		t.Fatalf("повторная апелляция: %v", err)
 	}
+}
+
+func TestPendingExtendedPracticeIntegration(t *testing.T) {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, databaseURL, 0, 2)
+	if err != nil {
+		t.Fatalf("открыть пул: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	userID := uuid.Must(uuid.NewV7())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM learning.sessions WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM learning.topic_mastery WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM learning.kim_mastery WHERE user_id = $1`, userID)
+	})
+
+	provider, yearID := trialIntegrationContent()
+	var extendedTaskID uuid.UUID
+	for i := range provider.tasks {
+		if provider.tasks[i].AnswerSpec != nil && string(provider.tasks[i].AnswerSpec) == `{"kind":"extended"}` {
+			provider.tasks[i].ReferenceSolutionMD = "## Эталон"
+			extendedTaskID = provider.tasks[i].ID
+			provider.rubrics = []content.Rubric{{
+				ID: uuid.Must(uuid.NewV7()), KimNumberID: provider.tasks[i].KimNumberID, ExamYearID: yearID, Version: 1,
+				Criteria: content.RubricCriteria{{Code: "C1", Description: "Решение", MaxPoints: 2}},
+				Status:   content.StatusPublished,
+			}}
+		}
+	}
+	if extendedTaskID == uuid.Nil {
+		t.Fatal("в контенте нет задания части 2")
+	}
+	topicID := provider.topics[0].ID
+	provider.units = []uuid.UUID{topicID}
+
+	service := NewService(
+		NewPgRepository(), pool, db.NewTxManager(pool), clock.New(),
+		&fakeGoalProvider{goal: &profile.StudyGoal{ExamID: provider.exam.ID}}, provider, nil, testLogger(),
+	)
+
+	session, err := service.StartPractice(ctx, userID, PracticeInput{TopicID: &topicID})
+	if err != nil {
+		t.Fatalf("начать практику: %v", err)
+	}
+	items, err := service.repo.ListSessionItems(ctx, service.db, session.ID)
+	if err != nil {
+		t.Fatalf("задания: %v", err)
+	}
+	var extendedItemID uuid.UUID
+	for _, item := range items {
+		if item.TaskID == extendedTaskID {
+			extendedItemID = item.ID
+		}
+	}
+	if extendedItemID == uuid.Nil {
+		t.Fatal("развёрнутое задание не попало в практику")
+	}
+	if _, err := service.SaveAnswer(ctx, userID, session.ID, extendedItemID, "решение"); err != nil {
+		t.Fatalf("сохранить развёрнутый ответ: %v", err)
+	}
+	if _, err := service.CompleteSession(ctx, userID, session.ID); err != nil {
+		t.Fatalf("завершить практику: %v", err)
+	}
+
+	pending, err := service.repo.ListPendingExtendedAnswers(ctx, service.db, 100)
+	if err != nil {
+		t.Fatalf("выбрать ожидающие ответы: %v", err)
+	}
+	for _, item := range pending {
+		if item.Item.SessionID == session.ID && item.Answer.SessionItemID == extendedItemID {
+			if item.Session.Kind != SessionKindPractice {
+				t.Fatalf("вид сессии = %q, ожидалась практика", item.Session.Kind)
+			}
+			return
+		}
+	}
+	t.Fatal("ответ практики должен попадать в очередь проверки части 2")
 }

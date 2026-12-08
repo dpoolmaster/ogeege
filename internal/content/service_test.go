@@ -151,12 +151,29 @@ func TestValidateTask(t *testing.T) {
 		Difficulty: DifficultyEasy, StatementMD: "Вычислите $1+1$",
 		AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["2"]}`), Source: "seed",
 	}
+	extendedKim := &KimNumber{
+		ID: kimID, ExamYearID: yearID, Number: 2, Part: 2,
+		AnswerType: AnswerTypeExtended, MaxPrimaryScore: 2,
+	}
+	extendedInput := withField(valid, func(in *TaskInput) {
+		in.AnswerSpec = json.RawMessage(`{"kind":"extended"}`)
+	})
 
 	t.Run("успех", func(t *testing.T) {
 		repo := base
 		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: topicID}
 		svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 		if err := svc.validateTask(context.Background(), valid, true); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+	})
+
+	t.Run("согласованные развёрнутые типы", func(t *testing.T) {
+		repo := base
+		repo.kim = extendedKim
+		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: topicID}
+		svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+		if err := svc.validateTask(context.Background(), extendedInput, true); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 	})
@@ -173,6 +190,8 @@ func TestValidateTask(t *testing.T) {
 		{name: "плохая сложность", repo: base, input: withField(valid, func(in *TaskInput) { in.Difficulty = "unknown" }), field: "difficulty"},
 		{name: "пустое условие", repo: base, input: withField(valid, func(in *TaskInput) { in.StatementMD = " " }), field: "statement_md"},
 		{name: "плохой answer_spec", repo: base, input: withField(valid, func(in *TaskInput) { in.AnswerSpec = []byte(`{"kind":"x"}`) }), field: "answer_spec"},
+		{name: "развёрнутое на коротком номере", repo: base, input: extendedInput, field: "answer_spec"},
+		{name: "короткое на развёрнутом номере", repo: validationRepo{exam: base.exam, year: base.year, kim: extendedKim, topic: base.topic}, input: valid, field: "answer_spec"},
 		{name: "плохая формула", repo: base, input: withField(valid, func(in *TaskInput) { in.StatementMD = "$x^{2$" }), field: "statement_md"},
 		{name: "чужая тема", repo: validationRepo{exam: base.exam, year: base.year, kim: base.kim, topic: &Topic{ID: otherTopicID, ExamID: otherExamID}}, input: withField(valid, func(in *TaskInput) { in.TopicID = &otherTopicID }), field: "topic_id"},
 		{name: "публикация без темы", repo: base, input: withField(valid, func(in *TaskInput) { in.TopicID = nil }), field: "topic_id"},

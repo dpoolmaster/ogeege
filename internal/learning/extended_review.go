@@ -94,6 +94,7 @@ func (s *Service) processPendingAnswer(ctx context.Context, q db.Querier, pendin
 		return s.enqueueReview(ctx, q, pending, kind, result, now)
 	}
 
+	previousStatus := pending.Answer.Status
 	correct := result.AwardedPoints >= pending.Item.MaxPoints
 	pending.Answer.AwardedPoints = result.AwardedPoints
 	pending.Answer.IsCorrect = &correct
@@ -103,6 +104,9 @@ func (s *Service) processPendingAnswer(ctx context.Context, q db.Querier, pendin
 	pending.Answer.Status = AnswerAIChecked
 	pending.Answer.CheckedAt = &now
 	if err := s.repo.UpsertAnswer(ctx, q, &pending.Answer); err != nil {
+		return err
+	}
+	if err := s.applyAnswerMastery(ctx, q, pending.Session.UserID, pending.Item, pending.Answer, previousStatus); err != nil {
 		return err
 	}
 	auditShare := s.auditShare
@@ -170,6 +174,10 @@ func (s *Service) ApplyDecision(ctx context.Context, answerID uuid.UUID, points 
 		if err != nil {
 			return err
 		}
+		session, err := s.repo.GetSession(ctx, q, item.SessionID)
+		if err != nil {
+			return err
+		}
 		if points < 0 || points > item.MaxPoints {
 			return fmt.Errorf("балл должен быть от 0 до %g", item.MaxPoints)
 		}
@@ -180,6 +188,7 @@ func (s *Service) ApplyDecision(ctx context.Context, answerID uuid.UUID, points 
 			return err
 		}
 		now := s.clock.Now()
+		previousStatus := answer.Status
 		correct := points >= item.MaxPoints
 		answer.AwardedPoints = points
 		answer.IsCorrect = &correct
@@ -191,6 +200,9 @@ func (s *Service) ApplyDecision(ctx context.Context, answerID uuid.UUID, points 
 			answer.CheckedAt = &now
 		}
 		if err := s.repo.UpsertAnswer(ctx, q, answer); err != nil {
+			return err
+		}
+		if err := s.applyAnswerMastery(ctx, q, session.UserID, *item, *answer, previousStatus); err != nil {
 			return err
 		}
 
@@ -341,12 +353,12 @@ func (s *Service) recalculateTrialResult(ctx context.Context, q db.Querier, sess
 			continue
 		}
 		answer, ok := answerByItem[item.ID]
-		if !ok || answer.Status == AnswerPending || answer.Status == AnswerInReview {
+		if ok && (answer.Status == AnswerPending || answer.Status == AnswerInReview) {
 			return nil
 		}
 	}
 
-	result, payload, _, _ := buildResult(sessionID, items, answerByItem)
+	result, payload := buildResult(sessionID, items, answerByItem)
 	if session.Kind == SessionKindMock {
 		if err := s.applyScale(ctx, session, items, result); err != nil {
 			return err

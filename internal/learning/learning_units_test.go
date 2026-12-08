@@ -182,3 +182,48 @@ func TestPlanDoesNotReferenceEmptyUnit(t *testing.T) {
 		}
 	}
 }
+
+type extendedOnlyContentProvider struct {
+	fakeContentProvider
+	extendedTopicID uuid.UUID
+	lastKinds       []string
+}
+
+func (f *extendedOnlyContentProvider) ListLearningUnits(_ context.Context, _ uuid.UUID, kinds []string) ([]uuid.UUID, error) {
+	f.lastKinds = kinds
+	for _, kind := range kinds {
+		if kind == "extended" {
+			return []uuid.UUID{f.extendedTopicID}, nil
+		}
+	}
+
+	return nil, nil
+}
+
+func TestLoadStructureTreatsExtendedOnlyTopicAsUnit(t *testing.T) {
+	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "math", Status: content.StatusPublished}
+	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2027, Status: content.StatusPublished}
+	topic := content.Topic{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Title: "Тема только с частью 2"}
+	provider := &extendedOnlyContentProvider{
+		fakeContentProvider: fakeContentProvider{exam: exam, year: year, topics: []content.Topic{topic}},
+		extendedTopicID:     topic.ID,
+	}
+	service := NewService(nil, nil, nil, clock.New(), nil, provider, nil, testLogger())
+
+	structure, err := service.loadStructure(context.Background(), exam.ID, &year)
+	if err != nil {
+		t.Fatalf("загрузить структуру: %v", err)
+	}
+	if !structure.Units[topic.ID] {
+		t.Fatal("тема только с развёрнутыми заданиями должна быть учебной единицей")
+	}
+	found := false
+	for _, kind := range provider.lastKinds {
+		if kind == "extended" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("загрузка единиц должна учитывать тип extended, kinds = %v", provider.lastKinds)
+	}
+}

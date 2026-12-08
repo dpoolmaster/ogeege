@@ -58,6 +58,7 @@ func TestListLearningUnitsIntegration(t *testing.T) {
 	exam := createExam(t, ctx, service, "units_"+uuid.Must(uuid.NewV7()).String())
 	year := createYear(t, ctx, service, exam.ID)
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
+	extendedKim := createKim(t, ctx, service, year.ID, 2, 2, AnswerTypeExtended, 2)
 
 	section := createTopic(t, ctx, service, exam.ID, nil, "section", "Раздел")
 	topic := createTopic(t, ctx, service, exam.ID, &section.ID, "topic", "Крупная тема")
@@ -66,11 +67,14 @@ func TestListLearningUnitsIntegration(t *testing.T) {
 	extendedTopic := createTopic(t, ctx, service, exam.ID, &section.ID, "extended", "Часть 2")
 
 	links := make([]KimTopicInput, 0, 4)
-	for _, topicID := range []uuid.UUID{topic.ID, subtopic.ID, emptyTopic.ID, extendedTopic.ID} {
+	for _, topicID := range []uuid.UUID{topic.ID, subtopic.ID, emptyTopic.ID} {
 		links = append(links, KimTopicInput{TopicID: topicID, Weight: 1})
 	}
 	if _, err := service.SetKimTopics(ctx, kim.ID, links); err != nil {
 		t.Fatalf("связать темы: %v", err)
+	}
+	if _, err := service.SetKimTopics(ctx, extendedKim.ID, []KimTopicInput{{TopicID: extendedTopic.ID, Weight: 1}}); err != nil {
+		t.Fatalf("связать тему части 2: %v", err)
 	}
 
 	publishNumberTask(t, ctx, service, year.ID, kim.ID, topic.ID, "Задание на крупной теме")
@@ -80,7 +84,7 @@ func TestListLearningUnitsIntegration(t *testing.T) {
 		t.Fatalf("ожидался черновик: %+v", draft)
 	}
 	extended, err := service.CreateTask(ctx, TaskInput{
-		ExamYearID: year.ID, KimNumberID: kim.ID, TopicID: &extendedTopic.ID,
+		ExamYearID: year.ID, KimNumberID: extendedKim.ID, TopicID: &extendedTopic.ID,
 		Difficulty: DifficultyMedium, StatementMD: "Развёрнутое задание",
 		AnswerSpec: json.RawMessage(`{"kind":"extended"}`), Source: "seed",
 	})
@@ -91,7 +95,7 @@ func TestListLearningUnitsIntegration(t *testing.T) {
 		t.Fatalf("опубликовать задание части 2: %v", err)
 	}
 
-	units, err := service.ListLearningUnits(ctx, year.ID, grading.CheckableKinds())
+	units, err := service.ListLearningUnits(ctx, year.ID, grading.Kinds())
 	if err != nil {
 		t.Fatalf("получить учебные единицы: %v", err)
 	}
@@ -99,11 +103,11 @@ func TestListLearningUnitsIntegration(t *testing.T) {
 	for _, id := range units {
 		got[id] = true
 	}
-	if len(got) != 2 || !got[topic.ID] || !got[subtopic.ID] {
-		t.Fatalf("единицы = %v, ожидались крупная тема и подтема", got)
+	if len(got) != 3 || !got[topic.ID] || !got[subtopic.ID] || !got[extendedTopic.ID] {
+		t.Fatalf("единицы = %v, ожидались крупная тема, подтема и тема части 2", got)
 	}
-	if got[emptyTopic.ID] || got[extendedTopic.ID] {
-		t.Fatal("черновик и задание части 2 не должны быть учебными единицами")
+	if got[emptyTopic.ID] {
+		t.Fatal("тема только с черновиком не должна быть учебной единицей")
 	}
 }
 

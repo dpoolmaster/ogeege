@@ -201,7 +201,7 @@ func (s *Service) listPracticeTasks(ctx context.Context, examYearID uuid.UUID, t
 		ExamYearID:           &examYearID,
 		TopicIDs:             topicIDs,
 		KimNumberID:          kimID,
-		Kinds:                supportedKinds(),
+		Kinds:                practiceKinds(),
 		ExcludePublishedMock: true,
 		Limit:                contentPageLimit,
 	})
@@ -263,7 +263,14 @@ func (s *Service) createSessionFromTasks(
 		if err != nil {
 			return nil, err
 		}
-		snapshot := buildTaskSnapshot(task, kim, attachments, options, nil)
+		var rubric *content.Rubric
+		if kim.AnswerType == content.AnswerTypeExtended {
+			rubric, err = s.content.GetActiveRubric(ctx, task.KimNumberID, structure.Year.ID)
+			if err != nil && !errors.Is(err, content.ErrNotFound) {
+				return nil, err
+			}
+		}
+		snapshot := buildTaskSnapshot(task, kim, attachments, options, rubric)
 		raw, err := json.Marshal(snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("собрать снимок задания: %w", err)

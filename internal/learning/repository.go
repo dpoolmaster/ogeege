@@ -357,7 +357,7 @@ FROM learning.answers a
 JOIN learning.session_items si ON si.id = a.session_item_id
 JOIN learning.sessions s ON s.id = si.session_id
 WHERE a.status = 'pending'
-  AND s.kind = 'mock'
+  AND s.kind IN ('mock', 'practice')
   AND s.status = 'completed'
 ORDER BY a.created_at
 LIMIT $1

@@ -34,7 +34,7 @@ func newExamYearFixture() *examYearFixture {
 	year2026 := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}
 	year2027 := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2027, Status: content.StatusPublished}
 	topic := content.Topic{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "t", Title: "Тема", OrderIndex: 1}
-	kim := content.KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: year2027.ID, Number: 1, Part: 1, MaxPrimaryScore: 1}
+	kim := content.KimNumber{ID: uuid.Must(uuid.NewV7()), ExamYearID: year2027.ID, Number: 1, Part: 1, AnswerType: content.AnswerTypeShort, MaxPrimaryScore: 1}
 	task := content.Task{
 		ID: uuid.Must(uuid.NewV7()), ExamYearID: year2027.ID, KimNumberID: kim.ID, TopicID: &topic.ID,
 		Difficulty: content.DifficultyEasy, StatementMD: "Задание 2027",

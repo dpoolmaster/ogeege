@@ -43,6 +43,7 @@ func TestAnswerHint(t *testing.T) {
 		want string
 	}{
 		{name: "последовательность цифр", spec: `{"kind":"digits"}`, want: "Введите цифры по порядку"},
+		{name: "развёрнутый", spec: `{"kind":"extended"}`, want: "Развёрнутый ответ проверит методист; итоговый балл появится после проверки"},
 		{name: "число", spec: `{"kind":"number"}`, want: ""},
 		{name: "текст", spec: `{"kind":"text"}`, want: ""},
 		{name: "пустые правила", spec: ``, want: ""},
@@ -54,5 +55,16 @@ func TestAnswerHint(t *testing.T) {
 				t.Fatalf("answerHint = %q, ожидалось %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestIsExtendedSpec(t *testing.T) {
+	if !isExtendedSpec(json.RawMessage(`{"kind":"extended"}`)) {
+		t.Fatal("развёрнутый тип должен распознаваться")
+	}
+	for _, spec := range []string{`{"kind":"number"}`, ``, `{`} {
+		if isExtendedSpec(json.RawMessage(spec)) {
+			t.Fatalf("spec %q не должен считаться развёрнутым", spec)
+		}
 	}
 }

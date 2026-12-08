@@ -220,7 +220,15 @@ func TestServiceIntegration(t *testing.T) {
 		t.Fatal("ожидалась ошибка разрыва шкалы")
 	}
 
-	second := createTask(t, ctx, service, year.ID, kimExtended.ID, child.ID, "Задание второе $3+3$")
+	second, err := service.CreateTask(ctx, TaskInput{
+		ExamYearID: year.ID, KimNumberID: kimExtended.ID, TopicID: &child.ID,
+		Difficulty: DifficultyEasy, StatementMD: "Задание второе $3+3$",
+		AnswerSpec:          json.RawMessage(`{"kind":"extended"}`),
+		ReferenceSolutionMD: "Эталонное решение", Source: "seed",
+	})
+	if err != nil {
+		t.Fatalf("создать второе задание: %v", err)
+	}
 	if _, err := service.PublishTask(ctx, second.ID); err != nil {
 		t.Fatalf("опубликовать второе задание: %v", err)
 	}

@@ -57,19 +57,20 @@ type tolerance struct {
 }
 
 type strategy struct {
-	check     func(spec, string) Result
-	validate  func(spec) error
-	checkable bool
-	public    bool
+	check      func(spec, string) Result
+	validate   func(spec) error
+	checkable  bool
+	reviewable bool
+	public     bool
 }
 
 var registry = map[string]strategy{
-	"number":   {check: checkNumber, validate: validateNumber, checkable: true, public: true},
-	"text":     {check: checkText, validate: validateText, checkable: true, public: true},
-	"digits":   {check: checkDigits, validate: validateDigits, checkable: true, public: true},
-	"interval": {check: checkInterval, validate: validateInterval, checkable: true, public: true},
-	"choice":   {check: checkChoice, validate: validateChoice, checkable: true, public: false},
-	"extended": {check: nil, validate: validateExtended, checkable: false, public: false},
+	"number":   {check: checkNumber, validate: validateNumber, checkable: true, reviewable: true, public: true},
+	"text":     {check: checkText, validate: validateText, checkable: true, reviewable: true, public: true},
+	"digits":   {check: checkDigits, validate: validateDigits, checkable: true, reviewable: true, public: true},
+	"interval": {check: checkInterval, validate: validateInterval, checkable: true, reviewable: true, public: true},
+	"choice":   {check: checkChoice, validate: validateChoice, checkable: true, reviewable: true, public: false},
+	"extended": {check: nil, validate: validateExtended, checkable: false, reviewable: true, public: false},
 }
 
 // Check проверяет ответ по правилам answer_spec.
@@ -108,6 +109,12 @@ func Validate(raw json.RawMessage) error {
 // Kinds возвращает все типы, для которых есть валидация answer_spec.
 func Kinds() []string {
 	return collectKinds(func(entry strategy) bool { return true })
+}
+
+// ReviewableKinds возвращает проверяемые типы: для них зарегистрирована
+// стратегия, включая проверку человеком или AI. Используется учебным циклом.
+func ReviewableKinds() []string {
+	return collectKinds(func(entry strategy) bool { return entry.reviewable })
 }
 
 // CheckableKinds возвращает типы с автоматической проверкой короткого ответа.

@@ -93,7 +93,7 @@ func TestSubtopicScenarioIntegration(t *testing.T) {
 		t.Fatalf("опубликовать задание: %v", err)
 	}
 
-	units, err := contentService.ListLearningUnits(ctx, year.ID, supportedKinds())
+	units, err := contentService.ListLearningUnits(ctx, year.ID, unitKinds())
 	if err != nil || len(units) != 1 || units[0] != topic.ID {
 		t.Fatalf("до переноса единицы = %v, %v", units, err)
 	}
@@ -109,7 +109,7 @@ func TestSubtopicScenarioIntegration(t *testing.T) {
 		t.Fatalf("переназначить задание: %v", err)
 	}
 
-	units, err = contentService.ListLearningUnits(ctx, year.ID, supportedKinds())
+	units, err = contentService.ListLearningUnits(ctx, year.ID, unitKinds())
 	if err != nil || len(units) != 1 || units[0] != subtopic.ID {
 		t.Fatalf("после переноса единицы = %v, %v", units, err)
 	}

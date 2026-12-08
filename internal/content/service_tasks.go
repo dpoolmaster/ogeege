@@ -493,6 +493,13 @@ func (s *Service) validateTask(ctx context.Context, in TaskInput, forPublish boo
 	if err := validateAnswerSpec(in.AnswerSpec); err != nil {
 		return err
 	}
+	kind, err := answerSpecKind(in.AnswerSpec)
+	if err != nil {
+		return invalid("answer_spec", "некорректные правила проверки ответа")
+	}
+	if (kind == string(AnswerTypeExtended)) != (kim.AnswerType == AnswerTypeExtended) {
+		return invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
+	}
 	if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {
 		return err
 	}

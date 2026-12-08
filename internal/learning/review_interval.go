@@ -51,7 +51,7 @@ func applyIntervals(
 	wrong := make(map[uuid.UUID]bool)
 	for _, item := range items {
 		answer, ok := answers[item.ID]
-		if !ok {
+		if !ok || !isFinalAnswerStatus(answer.Status) {
 			continue
 		}
 		var snapshot TaskSnapshot

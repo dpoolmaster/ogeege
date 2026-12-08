@@ -78,6 +78,26 @@ func (r *trialRepo) GetSessionItem(_ context.Context, _ db.Querier, sessionID, i
 	return nil, ErrNotFound
 }
 
+func (r *trialRepo) GetSessionItemByID(_ context.Context, _ db.Querier, itemID uuid.UUID) (*SessionItem, error) {
+	for i := range r.items {
+		if r.items[i].ID == itemID {
+			return &r.items[i], nil
+		}
+	}
+
+	return nil, ErrNotFound
+}
+
+func (r *trialRepo) GetAnswer(_ context.Context, _ db.Querier, id uuid.UUID) (*Answer, error) {
+	for i := range r.answers {
+		if r.answers[i].ID == id {
+			return &r.answers[i], nil
+		}
+	}
+
+	return nil, ErrNotFound
+}
+
 func (r *trialRepo) ListAnswers(context.Context, db.Querier, uuid.UUID) ([]Answer, error) {
 	return r.answers, nil
 }
@@ -131,6 +151,10 @@ func (r *trialRepo) UpsertSessionResult(_ context.Context, _ db.Querier, result 
 	r.result = result
 	r.savedResults++
 
+	return nil
+}
+
+func (r *trialRepo) UpdateSessionScore(context.Context, db.Querier, uuid.UUID, float64) error {
 	return nil
 }
 

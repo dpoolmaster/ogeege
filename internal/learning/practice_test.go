@@ -43,6 +43,10 @@ func (r *practiceRepo) GetPlanItemForUser(context.Context, db.Querier, uuid.UUID
 	return r.planItem, r.planExamID, nil
 }
 
+func (r *practiceRepo) GetActivePlan(context.Context, db.Querier, uuid.UUID) (*Plan, error) {
+	return nil, ErrNotFound
+}
+
 func (r *practiceRepo) CreateSession(_ context.Context, _ db.Querier, session *Session) error {
 	r.created = session
 
@@ -364,6 +368,8 @@ type completionRepo struct {
 	savedKims    []KimMastery
 	savedResults int
 	completed    int
+
+	upsertedAnswers []Answer
 }
 
 func (r *completionRepo) GetSessionByUser(context.Context, db.Querier, uuid.UUID, uuid.UUID) (*Session, error) {
@@ -396,6 +402,12 @@ func (r *completionRepo) CompleteSession(context.Context, db.Querier, uuid.UUID,
 func (r *completionRepo) UpsertSessionResult(_ context.Context, _ db.Querier, result *SessionResult) error {
 	r.result = result
 	r.savedResults++
+
+	return nil
+}
+
+func (r *completionRepo) UpsertAnswer(_ context.Context, _ db.Querier, answer *Answer) error {
+	r.upsertedAnswers = append(r.upsertedAnswers, *answer)
 
 	return nil
 }
@@ -511,7 +523,7 @@ func TestStartPracticeFiltersComposition(t *testing.T) {
 	if len(provider.lastFilter.Kinds) == 0 {
 		t.Fatal("фильтр должен ограничивать типы проверяемых ответов")
 	}
-	for _, kind := range []string{"number", "text", "digits", "interval", "choice"} {
+	for _, kind := range []string{"number", "text", "digits", "interval", "choice", "extended"} {
 		found := false
 		for _, candidate := range provider.lastFilter.Kinds {
 			if candidate == kind {
@@ -532,5 +544,43 @@ func TestStartPracticeShufflesTasks(t *testing.T) {
 	}
 	if repo.items[0].TaskID != provider.tasks[len(provider.tasks)-1].ID {
 		t.Fatal("задания должны перемешиваться внедряемым shuffler")
+	}
+}
+
+func TestStartPracticeSnapshotsExtendedRubric(t *testing.T) {
+	service, repo, provider, _, year, topic, kim := practiceFixture(t, 1)
+
+	kim.AnswerType = content.AnswerTypeExtended
+	provider.kims = []content.KimNumber{kim}
+	task := provider.tasks[0]
+	task.AnswerSpec = json.RawMessage(`{"kind":"extended"}`)
+	task.ReferenceSolutionMD = "Эталонное решение"
+	provider.tasks = []content.Task{task}
+	provider.byID = map[uuid.UUID]content.Task{task.ID: task}
+	provider.rubrics = []content.Rubric{{
+		ID:          uuid.New(),
+		KimNumberID: kim.ID,
+		ExamYearID:  year.ID,
+		Version:     1,
+		Status:      content.StatusPublished,
+		Criteria:    content.RubricCriteria{{Code: "K1", Description: "Решение", MaxPoints: 2}},
+	}}
+
+	if _, err := service.StartPractice(context.Background(), uuid.New(), PracticeInput{TopicID: &topic.ID}); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(repo.items) != 1 {
+		t.Fatalf("заданий = %d, ожидалось 1", len(repo.items))
+	}
+
+	var snapshot TaskSnapshot
+	if err := json.Unmarshal(repo.items[0].TaskSnapshot, &snapshot); err != nil {
+		t.Fatalf("разобрать снимок: %v", err)
+	}
+	if !snapshot.AutoCheckable {
+		t.Fatal("снимок развёрнутого задания должен быть автопроверяемым при наличии рубрики")
+	}
+	if len(snapshot.Rubric) != 1 || snapshot.Rubric[0].Code != "K1" {
+		t.Fatalf("критерии снимка = %+v", snapshot.Rubric)
 	}
 }

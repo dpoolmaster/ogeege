@@ -174,7 +174,7 @@ func (m *Matcher) MatchWithNumber(ctx context.Context, examYearID uuid.UUID, kes
 // ambiguousSubtopics сообщает, есть ли у темы подтемы с заданиями года или
 // связями КИМ. В этом случае выбирать подтему угадыванием нельзя.
 func (m *Matcher) ambiguousSubtopics(ctx context.Context, examYearID, topicID uuid.UUID) (bool, error) {
-	result, err := m.catalog.TopicHasSubtopicUnits(ctx, topicID, examYearID, grading.CheckableKinds())
+	result, err := m.catalog.TopicHasSubtopicUnits(ctx, topicID, examYearID, grading.Kinds())
 	if err != nil {
 		return false, fmt.Errorf("проверить подтемы темы: %w", err)
 	}

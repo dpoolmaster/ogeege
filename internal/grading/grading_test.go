@@ -191,7 +191,8 @@ func TestKinds(t *testing.T) {
 		want []string
 	}{
 		{name: "все", got: Kinds(), want: []string{"number", "text", "digits", "interval", "choice", "extended"}},
-		{name: "проверяемые", got: CheckableKinds(), want: []string{"number", "text", "digits", "interval", "choice"}},
+		{name: "проверяемые", got: ReviewableKinds(), want: []string{"number", "text", "digits", "interval", "choice", "extended"}},
+		{name: "автопроверяемые", got: CheckableKinds(), want: []string{"number", "text", "digits", "interval", "choice"}},
 		{name: "публичные", got: PublicKinds(), want: []string{"number", "text", "digits", "interval"}},
 	}
 

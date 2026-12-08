@@ -215,11 +215,25 @@ func answerHint(spec json.RawMessage) string {
 	var payload struct {
 		Kind string `json:"kind"`
 	}
-	if err := json.Unmarshal(spec, &payload); err == nil && payload.Kind == "digits" {
+	if err := json.Unmarshal(spec, &payload); err != nil {
+		return ""
+	}
+	switch payload.Kind {
+	case "digits":
 		return "Введите цифры по порядку"
+	case "extended":
+		return "Развёрнутый ответ проверит методист; итоговый балл появится после проверки"
+	default:
+		return ""
+	}
+}
+
+func isExtendedSpec(spec json.RawMessage) bool {
+	var payload struct {
+		Kind string `json:"kind"`
 	}
 
-	return ""
+	return json.Unmarshal(spec, &payload) == nil && payload.Kind == "extended"
 }
 
 func answerHasOption(answer *Answer, optionID uuid.UUID) bool {
