@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/shared/render/ui"
 )
 
 type fakeProgressService struct {
@@ -187,7 +188,7 @@ func TestProgressPageRendersAllStates(t *testing.T) {
 }
 
 func TestProgressNavItem(t *testing.T) {
-	studentNav := cabinetNav("progress")
+	studentNav := ui.CabinetNav("progress")
 	found := false
 	for _, group := range studentNav {
 		for _, item := range group.Items {
@@ -198,5 +199,23 @@ func TestProgressNavItem(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("в навигации ученика нет пункта «Прогресс»")
+	}
+}
+
+func TestProgressPageForecastUnavailableWithoutNumbers(t *testing.T) {
+	overview := overviewFixture()
+	overview.Forecast = ForecastView{Available: false, Reason: "Прогноз балла входит в подписку на трек."}
+	router := progressTestRouter(&fakeProgressService{overview: overview}, string(auth.RoleStudent))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/progress", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "Прогноз балла входит в подписку") {
+		t.Fatalf("нет объяснения недоступности прогноза: %s", body)
+	}
+	if strings.Contains(body, "Ожидаемый результат") {
+		t.Fatal("числа прогноза не должны рендериться без права")
+	}
+	if !strings.Contains(body, "Освоение тем") {
+		t.Fatal("статистика и разрезы должны оставаться доступными")
 	}
 }

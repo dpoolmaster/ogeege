@@ -13,6 +13,7 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
+	"oge-ege/internal/billing"
 	"oge-ege/internal/content"
 	"oge-ege/internal/learning"
 	"oge-ege/internal/notify"
@@ -63,6 +64,11 @@ type Notifier interface {
 	Enqueue(ctx context.Context, q db.Querier, msg notify.Message) error
 }
 
+// EntitlementsProvider проверяет платные права ученика.
+type EntitlementsProvider interface {
+	HasFeature(ctx context.Context, userID, examID uuid.UUID, feature string) (bool, error)
+}
+
 // TxManager выполняет функцию в транзакции.
 type TxManager interface {
 	WithTx(ctx context.Context, fn func(q db.Querier) error) error
@@ -70,18 +76,19 @@ type TxManager interface {
 
 // Service содержит сценарии модуля progress.
 type Service struct {
-	repo     Repository
-	db       db.Querier
-	tx       TxManager
-	clock    clock.Clock
-	learning LearningProvider
-	content  ContentProvider
-	settings SettingsProvider
-	ai       AIProvider
-	account  AccountProvider
-	notifier Notifier
-	baseURL  string
-	logger   *slog.Logger
+	repo         Repository
+	db           db.Querier
+	tx           TxManager
+	clock        clock.Clock
+	learning     LearningProvider
+	content      ContentProvider
+	settings     SettingsProvider
+	ai           AIProvider
+	account      AccountProvider
+	notifier     Notifier
+	baseURL      string
+	logger       *slog.Logger
+	entitlements EntitlementsProvider
 }
 
 // NewService создаёт сервис progress.
@@ -113,6 +120,11 @@ func NewService(
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		logger:   logger,
 	}
+}
+
+// SetEntitlements подключает проверку права на прогноз.
+func (s *Service) SetEntitlements(provider EntitlementsProvider) {
+	s.entitlements = provider
 }
 
 // Overview собирает данные экрана прогресса для владельца.
@@ -417,8 +429,24 @@ func (s *Service) buildForecast(
 	kims []content.KimNumber,
 	scales []content.ScoreScale,
 ) (*ForecastView, error) {
+	allowed := true
+	if s.entitlements != nil {
+		var err error
+		allowed, err = s.entitlements.HasFeature(ctx, userID, exam.ID, billing.FeatureForecast)
+		if err != nil {
+			return nil, fmt.Errorf("проверить право на прогноз: %w", err)
+		}
+	}
+	if !allowed {
+		return &ForecastView{
+			Available: false,
+			Reason:    "Прогноз балла входит в подписку на трек. Оформите подписку, чтобы видеть ожидаемый результат.",
+		}, nil
+	}
+
 	mathResult := computeForecastMath(kims, snapshot.KimMastery)
 	view := &ForecastView{
+		Available:      true,
 		Contributions:  buildContributions(kims, snapshot.KimMastery),
 		PriorityTopics: buildForecastTopics(snapshot.Priorities, mathResult.TotalMax),
 	}

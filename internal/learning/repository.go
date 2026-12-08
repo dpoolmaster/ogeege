@@ -77,6 +77,8 @@ type Repository interface {
 	CountExamYearSessions(ctx context.Context, q db.Querier, examYearID uuid.UUID) (int, error)
 	CountExamSessions(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
 	CountExamPlans(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
+	CountTrialSessions(ctx context.Context, q db.Querier, userID, examID uuid.UUID) (int, error)
+	UnlockLockedAnswers(ctx context.Context, q db.Querier, userID, examID uuid.UUID) ([]uuid.UUID, error)
 }
 
 // PgRepository реализует Repository поверх PostgreSQL.
@@ -1318,6 +1320,58 @@ func (r *PgRepository) CountExamSessions(ctx context.Context, q db.Querier, exam
 // CountExamPlans считает учебные планы трека.
 func (r *PgRepository) CountExamPlans(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error) {
 	return countInt(ctx, q, "посчитать учебные планы трека", countExamPlansQuery, examID)
+}
+
+const countTrialSessionsQuery = `
+SELECT count(*)::int
+FROM learning.sessions
+WHERE user_id = $1 AND exam_id = $2 AND kind = 'mock' AND status IN ('in_progress', 'completed')
+`
+
+// CountTrialSessions считает текущие и завершённые пробники трека.
+func (r *PgRepository) CountTrialSessions(ctx context.Context, q db.Querier, userID, examID uuid.UUID) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countTrialSessionsQuery, userID, examID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать пробники трека: %w", err)
+	}
+
+	return count, nil
+}
+
+const unlockLockedAnswersQuery = `
+UPDATE learning.answers a
+SET status = 'pending'
+FROM learning.session_items si
+JOIN learning.sessions s ON s.id = si.session_id
+WHERE a.session_item_id = si.id
+  AND s.user_id = $1
+  AND s.exam_id = $2
+  AND a.status = 'locked'
+RETURNING si.session_id
+`
+
+// UnlockLockedAnswers переводит заблокированные ответы части 2 в ожидание проверки
+// и возвращает затронутые сессии.
+func (r *PgRepository) UnlockLockedAnswers(ctx context.Context, q db.Querier, userID, examID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.Query(ctx, unlockLockedAnswersQuery, userID, examID)
+	if err != nil {
+		return nil, fmt.Errorf("разблокировать ответы части 2: %w", err)
+	}
+	defer rows.Close()
+
+	sessionIDs := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var sessionID uuid.UUID
+		if err := rows.Scan(&sessionID); err != nil {
+			return nil, fmt.Errorf("прочитать сессию разблокированного ответа: %w", err)
+		}
+		sessionIDs = append(sessionIDs, sessionID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать разблокированные ответы: %w", err)
+	}
+
+	return sessionIDs, nil
 }
 
 // ListProgressSessions возвращает завершённые сессии учебного года владельца.

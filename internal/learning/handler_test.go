@@ -224,6 +224,12 @@ func TestShowTodayRendersSingleHeading(t *testing.T) {
 	if !strings.Contains(body, "Сегодня") || !strings.Contains(body, "Изучите теорию") {
 		t.Fatal("страница не содержит ожидаемых данных")
 	}
+	if !strings.Contains(body, `href="/app/billing"`) || !strings.Contains(body, "Тарифы") {
+		t.Fatal("в меню кабинета нет пункта «Тарифы»")
+	}
+	if !strings.Contains(body, `href="/app/billing/history"`) || !strings.Contains(body, "Подписка и платежи") {
+		t.Fatal("в меню кабинета нет пункта «Подписка и платежи»")
+	}
 }
 
 func TestSubmitGoalValidationError(t *testing.T) {

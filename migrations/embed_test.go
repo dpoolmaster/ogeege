@@ -12,8 +12,8 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 35 {
-		t.Fatalf("версия = %d, ожидалась 35", version)
+	if version != 38 {
+		t.Fatalf("версия = %d, ожидалась 38", version)
 	}
 }
 
@@ -28,6 +28,9 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "progress", file: "000033_progress.up.sql", allowed: map[string]bool{"progress": true}},
 		{name: "parent", file: "000034_parent.up.sql", allowed: map[string]bool{"parent": true}},
 		{name: "templates", file: "000035_notify_report_templates.up.sql", allowed: map[string]bool{"notify": true, "ai": true}},
+		{name: "billing", file: "000036_billing.up.sql", allowed: map[string]bool{"billing": true}},
+		{name: "billing-lock", file: "000037_learning_billing_lock.up.sql", allowed: map[string]bool{"learning": true}},
+		{name: "payment-template", file: "000038_notify_payment_template.up.sql", allowed: map[string]bool{"notify": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

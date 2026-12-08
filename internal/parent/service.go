@@ -538,6 +538,9 @@ func startOfWeek(date time.Time) time.Time {
 }
 
 func parentReportSummary(summary *progress.WeeklySummary) string {
+	if !summary.Forecast.Available {
+		return "Прогноз балла входит в подписку ученика."
+	}
 	if !summary.Forecast.HasData {
 		return "Прогноз появится после проверки ответов."
 	}

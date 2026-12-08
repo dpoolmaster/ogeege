@@ -230,6 +230,14 @@ type SkeletonProps struct {
 	Lines int
 }
 
+// UpsellProps описывает предложение подписки в месте ограничения.
+type UpsellProps struct {
+	Title       string
+	Text        string
+	ActionLabel string
+	ActionHref  string
+}
+
 // ProgressProps описывает индикатор прогресса.
 type ProgressProps struct {
 	Value int
@@ -387,6 +395,28 @@ type NavItem struct {
 type NavGroup struct {
 	Title string
 	Items []NavItem
+}
+
+// CabinetNav возвращает основное меню кабинета ученика с подсветкой раздела.
+// Единый источник: все модули кабинета используют его, чтобы пункты меню
+// не расходились между экранами.
+func CabinetNav(active string) []NavGroup {
+	return []NavGroup{{
+		Title: "Подготовка",
+		Items: []NavItem{
+			{Label: "Сегодня", Href: "/app", Active: active == "today"},
+			{Label: "Диагностика", Href: "/app/diagnostics", Active: active == "diagnostics"},
+			{Label: "Пробник", Href: "/app/trial", Active: active == "trial"},
+			{Label: "Практика", Href: "/app/practice", Active: active == "practice"},
+			{Label: "Повторение", Href: "/app/review", Active: active == "review"},
+			{Label: "Карта пробелов", Href: "/app/gaps", Active: active == "gaps"},
+			{Label: "Прогресс", Href: "/app/progress", Active: active == "progress"},
+			{Label: "План", Href: "/app/plan", Active: active == "plan"},
+			{Label: "Тарифы", Href: "/app/billing", Active: active == "billing"},
+			{Label: "Подписка и платежи", Href: "/app/billing/history", Active: active == "history"},
+			{Label: "Цель", Href: "/app/goal", Active: active == "goal"},
+		},
+	}}
 }
 
 // AppShellProps описывает каркас закрытой части.

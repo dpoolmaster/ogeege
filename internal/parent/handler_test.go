@@ -71,7 +71,7 @@ func childFixture() *ChildProgress {
 		Topics: []progress.TopicRow{{Title: "Тема", Mastery: 0.5, Attempts: 2, Studied: true, Dynamics: "flat"}},
 		Mocks:  []progress.MockSummary{{FinishedAt: "2026-01-10", PrimaryScore: 10, MaxScore: 32, TestScore: &testScore}},
 		Forecast: progress.ForecastView{
-			HasData: true, ExpectedPrimary: 10, IntervalLow: 8, IntervalHigh: 12,
+			Available: true, HasData: true, ExpectedPrimary: 10, IntervalLow: 8, IntervalHigh: 12,
 			MaxPrimary: 32, Coverage: 0.75, Confidence: 0.8,
 		},
 	}
@@ -213,5 +213,24 @@ func TestInvitePageShowsLoginForAnonymous(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "/login?next=") || !strings.Contains(buf.String(), "/register?next=") {
 		t.Fatalf("страница приглашения не ведёт ко входу: %s", buf.String())
+	}
+}
+
+func TestChildPageForecastUnavailable(t *testing.T) {
+	child := childFixture()
+	child.Forecast = progress.ForecastView{Available: false, Reason: "Прогноз входит в подписку ученика"}
+	service := &fakeParentService{child: child, settings: &ReportSettings{LinkID: child.LinkID, WeeklyEmail: true}}
+	router := parentTestRouter(service, string(auth.RoleParent))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/parent/children/"+child.StudentUserID.String(), nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "Прогноз входит в подписку ученика") {
+		t.Fatalf("нет объяснения недоступности прогноза: %s", body)
+	}
+	if strings.Contains(body, "Ожидаемый результат") {
+		t.Fatal("числа прогноза не должны рендериться без права ученика")
+	}
+	if strings.Contains(body, "Оплачен") || strings.Contains(body, "платеж") {
+		t.Fatal("кабинет родителя не должен раскрывать сведения о платежах")
 	}
 }

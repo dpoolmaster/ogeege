@@ -840,6 +840,31 @@ table th {
 	background: var(--v-err-soft);
 }
 
+.v-upsell {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--v-space-4);
+	align-items: center;
+	justify-content: space-between;
+	padding: var(--v-space-4);
+	background: var(--v-accent-soft);
+	border: 1px solid var(--v-accent);
+	border-radius: var(--v-r-card);
+}
+
+.v-upsell h2 {
+	font-size: var(--v-fs-20);
+	margin: 0 0 var(--v-space-2);
+}
+
+.v-upsell p {
+	margin: 0;
+}
+
+.v-upsell .v-btn {
+	min-height: 44px;
+}
+
 .v-skeleton {
 	display: flex;
 	flex-direction: column;

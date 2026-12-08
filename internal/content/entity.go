@@ -691,6 +691,8 @@ const (
 	RelatedKimMastery      = "kim_mastery"
 	RelatedStudyGoals      = "study_goals"
 	RelatedForecasts       = "forecasts"
+	RelatedBillingPlans    = "billing_plans"
+	RelatedSubscriptions   = "subscriptions"
 )
 
 // DeleteTarget — тип объекта, для которого ищутся связанные данные.
@@ -709,14 +711,16 @@ const (
 // Usage — счётчики использования сущности контента в других модулях.
 // Реализации UsageChecker заполняют только относящиеся к сущности поля.
 type Usage struct {
-	Sessions     int
-	SessionItems int
-	Plans        int
-	PlanItems    int
-	TopicMastery int
-	KimMastery   int
-	StudyGoals   int
-	Forecasts    int
+	Sessions            int
+	SessionItems        int
+	Plans               int
+	PlanItems           int
+	TopicMastery        int
+	KimMastery          int
+	StudyGoals          int
+	Forecasts           int
+	BillingPlans        int
+	ActiveSubscriptions int
 }
 
 // ImageReference описывает место, где ещё используется изображение.
@@ -753,6 +757,18 @@ type GoalUsageChecker interface {
 // Интерфейс объявлен потребителем (content); реализуется progress.
 type ForecastUsageChecker interface {
 	ExamForecastUsage(ctx context.Context, examID uuid.UUID) (int, error)
+}
+
+// BillingUsage описывает тарифы и действующие подписки трека.
+type BillingUsage struct {
+	Plans               int
+	ActiveSubscriptions int
+}
+
+// BillingUsageChecker сообщает об использовании трека в биллинге.
+// Интерфейс объявлен потребителем (content); реализуется billing.
+type BillingUsageChecker interface {
+	ExamBillingUsage(ctx context.Context, examID uuid.UUID) (BillingUsage, error)
 }
 
 // RelatedObject описывает связанные данные, мешающие удалению.

@@ -17,6 +17,8 @@ import (
 	"oge-ege/internal/admin"
 	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
+	"oge-ege/internal/billing"
+	"oge-ege/internal/billing/yookassa"
 	"oge-ege/internal/content"
 	"oge-ege/internal/content/fipi"
 	"oge-ege/internal/help"
@@ -120,6 +122,28 @@ func run() error {
 	profileService := profile.NewService(profileRepo, pool, txManager, clk, authService, logger, contentService)
 	profileService.SetPIIErasers(notifyService, authService)
 
+	var billingProvider yookassa.Provider
+	if cfg.Billing.Enabled {
+		billingProvider = yookassa.NewClient(yookassa.Options{
+			ShopID:    cfg.Billing.ShopID,
+			SecretKey: cfg.Billing.SecretKey,
+			Timeout:   cfg.Billing.Timeout,
+		})
+	}
+	billingService := billing.NewService(billing.Options{
+		Repository: billing.NewPgRepository(),
+		DB:         pool,
+		Tx:         txManager,
+		Clock:      clk,
+		Provider:   billingProvider,
+		Content:    contentService,
+		Account:    authService,
+		Profile:    profileService,
+		Notifier:   notifyService,
+		Config:     cfg.Billing,
+		Logger:     logger,
+	})
+
 	storageStore, err := storage.NewMinIO(storage.Options{
 		Endpoint:  cfg.S3.Endpoint,
 		Bucket:    cfg.S3.Bucket,
@@ -136,6 +160,7 @@ func run() error {
 	adminService.SetAccountDeleter(profileService)
 	adminService.SetImageStore(storageStore)
 	adminHandler := admin.NewHandler(contentService, adminService, storageStore, logger)
+	billingService.SetAudit(billingAudit{service: adminService})
 
 	backupRunner := maintenance.NewDumpRunner(maintenance.DumpOptions{
 		Dir:         cfg.Backup.Dir,
@@ -169,7 +194,8 @@ func run() error {
 	helpService := help.NewService()
 	helpHandler := help.NewHandler(helpService)
 
-	csrf := httpserver.NewCSRF(cfg.App.SessionSecret, cfg.App.Env == "production", auth.SessionTokenFromRequest)
+	csrf := httpserver.NewCSRF(cfg.App.SessionSecret, cfg.App.Env == "production", auth.SessionTokenFromRequest).
+		ExemptPaths("/webhooks/yookassa")
 	authHandler := auth.NewHandler(authService, csrf, profileService, logger, cfg.App.BrandName)
 	profileHandler := profile.NewHandler(profileService, logger)
 	learningService := learning.NewServiceWithProviders(
@@ -177,13 +203,17 @@ func run() error {
 		aiService, reviewService, nil, logger,
 	)
 	learningService.ConfigureAI(cfg.AI.ConfidenceAutoApprove, cfg.AI.ConfidenceHuman, cfg.AI.AuditShare)
+	learningService.SetEntitlements(billingService)
 	contentService.SetUsageChecker(learningService, profileService)
+	contentService.SetBillingUsageChecker(billingService)
 	contentService.SetImageUsageChecker(learningService)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	adminService.SetSessionInspector(learningService)
 	adminService.SetTextGenerator(aiService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
+	billingService.SetUnlocker(learningService)
+	billingHandler := billing.NewHandler(billingService, logger, cfg.App.BrandName, cfg.Billing.Enabled, cfg.Billing.TestMode)
 
 	progressService := progress.NewService(
 		progress.NewPgRepository(), pool, txManager, clk,
@@ -191,6 +221,7 @@ func run() error {
 		notifyService, cfg.App.BaseURL, logger,
 	)
 	contentService.SetForecastUsageChecker(progressService)
+	progressService.SetEntitlements(billingService)
 	progressHandler := progress.NewHandler(progressService, logger, cfg.App.BrandName)
 	progressWorker := progress.NewWorker(progressService, reportInterval, logger)
 
@@ -198,7 +229,7 @@ func run() error {
 		parent.NewPgRepository(), pool, txManager, clk,
 		progressService, authService, profileService, notifyService, cfg.App.BaseURL, logger,
 	)
-	profileService.SetPIIErasers(notifyService, authService, parentService)
+	profileService.SetPIIErasers(notifyService, authService, parentService, billingService)
 	parentHandler := parent.NewHandler(parentService, logger, cfg.App.BrandName)
 	parentWorker := parent.NewWorker(parentService, reportInterval, logger)
 
@@ -289,7 +320,7 @@ func run() error {
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
 		Routes: func(router *gin.Engine) {
-			registerRoutes(router, cfg.App.BrandName, authService, authHandler, profileHandler, learningHandler, progressHandler, parentHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
+			registerRoutes(router, cfg.App.BrandName, authService, authHandler, profileHandler, learningHandler, progressHandler, parentHandler, billingHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
 		},
 	})
 
@@ -351,6 +382,7 @@ func registerRoutes(
 	learningHandler *learning.Handler,
 	progressHandler *progress.Handler,
 	parentHandler *parent.Handler,
+	billingHandler *billing.Handler,
 	adminHandler *admin.Handler,
 	maintenanceHandler *maintenance.Handler,
 	helpHandler *help.Handler,
@@ -397,6 +429,7 @@ func registerRoutes(
 	appPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleStudent))
 	learningHandler.RegisterHTML(appPages)
 	progressHandler.RegisterHTML(appPages)
+	billingHandler.RegisterHTML(appPages)
 	parentHandler.RegisterStudentHTML(appPages)
 
 	parentPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleParent))
@@ -407,6 +440,7 @@ func registerRoutes(
 	learningAPI := api.Group("", auth.Auth(authService), auth.RequireRole(auth.RoleStudent))
 	learningHandler.RegisterJSON(learningAPI)
 	progressHandler.RegisterJSON(learningAPI)
+	billingHandler.RegisterJSON(learningAPI)
 
 	parentHandler.RegisterJSON(api.Group("", auth.Auth(authService)))
 
@@ -424,12 +458,14 @@ func registerRoutes(
 	adminHandler.Register(adminGroup)
 	adminOnly := adminGroup.Group("", auth.RequireRole(auth.RoleAdmin))
 	adminHandler.RegisterAdminOnly(adminOnly)
+	billingHandler.RegisterAdmin(adminOnly)
 	maintenanceHandler.Register(adminOnly)
 
 	helpGroup := api.Group("", auth.Auth(authService), auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin))
 	helpHandler.Register(helpGroup)
 
 	router.GET("/media/*key", apiLimiter.Middleware(httpserver.ClientIPKey), storage.MediaHandler(storageStore))
+	billingHandler.RegisterWebhook(router)
 	adminPages := router.Group("/admin", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleMethodist, auth.RoleAdmin))
 	adminPages.GET("", webadmin.Handler())
 	adminPages.GET("/*path", webadmin.Handler())
@@ -467,6 +503,23 @@ func (a maintenanceAudit) RecordAudit(ctx context.Context, actor maintenance.Act
 
 type storageObjectSource struct {
 	store *storage.MinIO
+}
+
+type billingAudit struct {
+	service *admin.Service
+}
+
+// RecordAudit пишет аудит billing через admin и не передаёт секреты провайдера.
+func (a billingAudit) RecordAudit(ctx context.Context, actor billing.AuditActor, action, entity string, entityID *uuid.UUID, before, after any) error {
+	return a.service.RecordAudit(
+		ctx,
+		admin.Actor{ID: actor.ID, Role: auth.Role(actor.Role), IP: actor.IP},
+		action,
+		entity,
+		entityID,
+		before,
+		after,
+	)
 }
 
 // aiWriteLimit возвращает срок записи ответа для маршрута генерации подтем.

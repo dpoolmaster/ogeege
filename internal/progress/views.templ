@@ -29,7 +29,7 @@ templ ProgressPage(data PageData) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     data.Brand,
 			PageTitle: "Прогресс",
-			Nav:       cabinetNav("progress"),
+			Nav:       ui.CabinetNav("progress"),
 		}) {
 			if data.State == stateNoGoal {
 				@ui.EmptyState(ui.EmptyStateProps{
@@ -152,7 +152,14 @@ templ statCard(title string, stats PeriodStats) {
 }
 
 templ forecastPanel(forecast ForecastView) {
-	if !forecast.HasData {
+	if !forecast.Available {
+		@ui.Upsell(ui.UpsellProps{
+			Title:       "Прогноз балла входит в подписку",
+			Text:        forecast.Reason,
+			ActionLabel: "Перейти к тарифам",
+			ActionHref:  "/app/billing",
+		})
+	} else if !forecast.HasData {
 		@ui.EmptyState(ui.EmptyStateProps{
 			Title:       "Нет данных для прогноза",
 			Text:        "Пройдите диагностику или проверенную практику — после этого появится прогноз балла.",

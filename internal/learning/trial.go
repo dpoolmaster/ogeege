@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"oge-ege/internal/billing"
 	"oge-ege/internal/content"
 	"oge-ege/internal/grading"
 	"oge-ege/internal/shared/db"
@@ -60,6 +61,18 @@ func (s *Service) TrialStartData(ctx context.Context, userID uuid.UUID, examCode
 		}
 	} else if !errors.Is(err, ErrNotFound) {
 		return TrialStartData{}, err
+	}
+
+	if !data.HasActive {
+		limitReached, err := s.trialLimitReached(ctx, userID, exam.ID)
+		if err != nil {
+			return TrialStartData{}, err
+		}
+		if limitReached {
+			data.Reason = "Бесплатный пробник трека уже использован. Оформите подписку, чтобы проходить пробники без ограничений."
+
+			return data, nil
+		}
 	}
 
 	year, err := s.resolveExamYear(ctx, userID, exam.ID)
@@ -116,6 +129,14 @@ func (s *Service) StartTrial(ctx context.Context, userID uuid.UUID, examCode str
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
+	}
+
+	limitReached, err := s.trialLimitReached(ctx, userID, exam.ID)
+	if err != nil {
+		return nil, err
+	}
+	if limitReached {
+		return nil, ErrTrialLimitExceeded
 	}
 
 	year, err := s.resolveExamYear(ctx, userID, exam.ID)
@@ -250,7 +271,15 @@ func (s *Service) SaveTrialAnswer(ctx context.Context, userID, sessionID, itemID
 
 	status := AnswerSubmitted
 	if grading.RequiresReview(snapshotDifficultyKind(snapshot.AnswerSpec)) {
-		status = AnswerPending
+		canReview, err := s.canUseFeature(ctx, userID, session.ExamID, billing.FeatureExtendedReview)
+		if err != nil {
+			return AnswerResult{}, err
+		}
+		if canReview {
+			status = AnswerPending
+		} else {
+			status = AnswerLocked
+		}
 	}
 	now := s.clock.Now()
 	answer := &Answer{

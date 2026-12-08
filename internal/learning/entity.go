@@ -83,6 +83,7 @@ const (
 	AnswerInReview  AnswerStatus = "in_review"
 	AnswerAIChecked AnswerStatus = "ai_checked"
 	AnswerReviewed  AnswerStatus = "reviewed"
+	AnswerLocked    AnswerStatus = "locked"
 )
 
 // CriterionAward — балл по критерию рубрики в ответе ученика.
@@ -97,6 +98,7 @@ type ResultStatus string
 const (
 	ResultFinal         ResultStatus = "final"
 	ResultPendingReview ResultStatus = "pending_review"
+	ResultPartial       ResultStatus = "partial"
 )
 
 // Plan — версия учебного плана.
@@ -304,32 +306,34 @@ type AttachmentSnapshot struct {
 
 // Ошибки модуля learning.
 var (
-	ErrNotFound             = errors.New("данные не найдены")
-	ErrConflict             = errors.New("конфликт данных")
-	ErrForbidden            = errors.New("доступ запрещён")
-	ErrNoGoal               = errors.New("учебная цель не задана")
-	ErrExamPassed           = errors.New("дата экзамена уже прошла")
-	ErrExamUnavailable      = errors.New("трек не найден или не опубликован")
-	ErrInvalidExamDate      = errors.New("дата экзамена должна быть в будущем")
-	ErrInvalidTargetScore   = errors.New("целевой балл должен быть от 0 до 100")
-	ErrInvalidWeeklyMinutes = errors.New("недельное время должно быть от 1 до 10080 минут")
-	ErrInvalidExamCode      = errors.New("выберите учебный трек")
-	ErrInsufficientContent  = errors.New("недостаточно опубликованных заданий для диагностики")
-	ErrNoShortNumbers       = errors.New("в учебном году нет номеров с коротким ответом")
-	ErrSessionCompleted     = errors.New("сессия уже завершена")
-	ErrUnsupportedKind      = errors.New("вид сессии пока не поддерживается")
-	ErrContentUnavailable   = errors.New("нет доступных заданий для сессии")
-	ErrNoReviewTasks        = errors.New("нет заданий для повторения")
-	ErrNoPlan               = errors.New("учебный план не найден")
-	ErrInvalidSessionKind   = errors.New("поддерживается только диагностическая сессия")
-	ErrResultNotReady       = errors.New("результат ещё не готов")
-	ErrTrialUnavailable     = errors.New("пробник недоступен")
-	ErrTrialExpired         = errors.New("время пробника истекло")
-	ErrScaleUnavailable     = errors.New("шкала перевода недоступна")
-	ErrAppealWindowClosed   = errors.New("срок апелляции истёк")
-	ErrAppealExists         = errors.New("активная апелляция уже подана")
-	ErrAnswerNotReviewed    = errors.New("ответ ещё не проверен")
-	ErrInvalidCriteria      = errors.New("некорректная разбивка по критериям")
+	ErrNotFound              = errors.New("данные не найдены")
+	ErrConflict              = errors.New("конфликт данных")
+	ErrForbidden             = errors.New("доступ запрещён")
+	ErrNoGoal                = errors.New("учебная цель не задана")
+	ErrExamPassed            = errors.New("дата экзамена уже прошла")
+	ErrExamUnavailable       = errors.New("трек не найден или не опубликован")
+	ErrInvalidExamDate       = errors.New("дата экзамена должна быть в будущем")
+	ErrInvalidTargetScore    = errors.New("целевой балл должен быть от 0 до 100")
+	ErrInvalidWeeklyMinutes  = errors.New("недельное время должно быть от 1 до 10080 минут")
+	ErrInvalidExamCode       = errors.New("выберите учебный трек")
+	ErrInsufficientContent   = errors.New("недостаточно опубликованных заданий для диагностики")
+	ErrNoShortNumbers        = errors.New("в учебном году нет номеров с коротким ответом")
+	ErrSessionCompleted      = errors.New("сессия уже завершена")
+	ErrUnsupportedKind       = errors.New("вид сессии пока не поддерживается")
+	ErrContentUnavailable    = errors.New("нет доступных заданий для сессии")
+	ErrNoReviewTasks         = errors.New("нет заданий для повторения")
+	ErrNoPlan                = errors.New("учебный план не найден")
+	ErrInvalidSessionKind    = errors.New("поддерживается только диагностическая сессия")
+	ErrResultNotReady        = errors.New("результат ещё не готов")
+	ErrTrialUnavailable      = errors.New("пробник недоступен")
+	ErrTrialExpired          = errors.New("время пробника истекло")
+	ErrScaleUnavailable      = errors.New("шкала перевода недоступна")
+	ErrAppealWindowClosed    = errors.New("срок апелляции истёк")
+	ErrAppealExists          = errors.New("активная апелляция уже подана")
+	ErrAnswerNotReviewed     = errors.New("ответ ещё не проверен")
+	ErrInvalidCriteria       = errors.New("некорректная разбивка по критериям")
+	ErrTrialLimitExceeded    = errors.New("бесплатный пробник уже использован")
+	ErrPracticeLimitExceeded = errors.New("суточный лимит проверки практики исчерпан")
 )
 
 // ValidationError описывает ошибку проверки поля.

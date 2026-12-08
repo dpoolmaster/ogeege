@@ -564,6 +564,8 @@ func trialReason(err error) string {
 		return "Для учебного года нет полного опубликованного пробника. Попробуйте позже."
 	case errors.Is(err, ErrScaleUnavailable):
 		return "Для учебного года не задана шкала перевода баллов. Пробник недоступен."
+	case errors.Is(err, ErrTrialLimitExceeded):
+		return "Бесплатный пробник трека уже использован. Оформите подписку на трек, чтобы проходить пробники без ограничений."
 	case errors.Is(err, ErrNoGoal):
 		return "Сначала задайте учебную цель."
 	default:
@@ -1270,6 +1272,10 @@ func (h *Handler) apiError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusConflict, "result_not_ready", "Результат ещё не готов")
 	case errors.Is(err, ErrTrialUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "trial_unavailable", "Нет полного опубликованного пробника")
+	case errors.Is(err, ErrTrialLimitExceeded):
+		httpserver.AbortWithError(c, http.StatusPaymentRequired, "trial_limit", "Бесплатный пробник уже использован. Оформите подписку.")
+	case errors.Is(err, ErrPracticeLimitExceeded):
+		httpserver.AbortWithError(c, http.StatusPaymentRequired, "practice_limit", "Суточный лимит проверки практики исчерпан. Оформите подписку.")
 	case errors.Is(err, ErrScaleUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "scale_unavailable", "Для учебного года нет шкалы перевода")
 	case errors.Is(err, ErrTrialExpired):
@@ -1324,6 +1330,11 @@ func (h *Handler) renderPageError(c *gin.Context, err error) {
 		h.render(c, http.StatusUnprocessableEntity, PracticePage(h.brand, PracticeStartData{
 			Available: false,
 			Reason:    "Для выбранной темы или номера КИМ нет опубликованных заданий с автоматической проверкой. Выберите другое направление.",
+		}, h.csrfToken(c)))
+	case errors.Is(err, ErrPracticeLimitExceeded):
+		h.render(c, http.StatusPaymentRequired, PracticePage(h.brand, PracticeStartData{
+			Available: false,
+			Reason:    "Суточный лимит проверки практики исчерпан. Оформите подписку на трек, чтобы заниматься без ограничений, или продолжите завтра.",
 		}, h.csrfToken(c)))
 	case errors.Is(err, ErrNoReviewTasks):
 		h.render(c, http.StatusOK, ReviewPage(h.brand, ReviewStartData{

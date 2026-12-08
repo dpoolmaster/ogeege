@@ -19,6 +19,11 @@ func (s *Service) SetForecastUsageChecker(checker ForecastUsageChecker) {
 	s.forecastUsage = checker
 }
 
+// SetBillingUsageChecker подключает проверку тарифов и подписок по треку.
+func (s *Service) SetBillingUsageChecker(checker BillingUsageChecker) {
+	s.billingUsage = checker
+}
+
 // deleteBlockers объединяет собственные связанные данные content с
 // использованием объекта в других модулях.
 func (s *Service) deleteBlockers(ctx context.Context, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error) {
@@ -93,6 +98,15 @@ func (s *Service) collectUsage(ctx context.Context, target DeleteTarget, id uuid
 		usage.Forecasts += forecasts
 	}
 
+	if target == DeleteTargetExam && s.billingUsage != nil {
+		billing, err := s.billingUsage.ExamBillingUsage(ctx, id)
+		if err != nil {
+			return Usage{}, fmt.Errorf("проверить тарифы и подписки: %w", err)
+		}
+		usage.BillingPlans += billing.Plans
+		usage.ActiveSubscriptions += billing.ActiveSubscriptions
+	}
+
 	return usage, nil
 }
 
@@ -105,6 +119,8 @@ func (u *Usage) add(other Usage) {
 	u.KimMastery += other.KimMastery
 	u.StudyGoals += other.StudyGoals
 	u.Forecasts += other.Forecasts
+	u.BillingPlans += other.BillingPlans
+	u.ActiveSubscriptions += other.ActiveSubscriptions
 }
 
 func usageRelatedObjects(target DeleteTarget, id uuid.UUID, usage Usage) []RelatedObject {
@@ -133,6 +149,8 @@ func usageRelatedObjects(target DeleteTarget, id uuid.UUID, usage Usage) []Relat
 		add(RelatedPlans, "exam_id", usage.Plans)
 		add(RelatedStudyGoals, "exam_id", usage.StudyGoals)
 		add(RelatedForecasts, "exam_id", usage.Forecasts)
+		add(RelatedBillingPlans, "exam_id", usage.BillingPlans)
+		add(RelatedSubscriptions, "exam_id", usage.ActiveSubscriptions)
 	}
 
 	return items

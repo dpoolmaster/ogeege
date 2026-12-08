@@ -27,23 +27,6 @@ const (
 	stateUnavailable = "unavailable"
 )
 
-func cabinetNav(active string) []ui.NavGroup {
-	return []ui.NavGroup{{
-		Title: "Подготовка",
-		Items: []ui.NavItem{
-			{Label: "Сегодня", Href: "/app", Active: active == "today"},
-			{Label: "Диагностика", Href: "/app/diagnostics", Active: active == "diagnostics"},
-			{Label: "Пробник", Href: "/app/trial", Active: active == "trial"},
-			{Label: "Практика", Href: "/app/practice", Active: active == "practice"},
-			{Label: "Повторение", Href: "/app/review", Active: active == "review"},
-			{Label: "Карта пробелов", Href: "/app/gaps", Active: active == "gaps"},
-			{Label: "Прогресс", Href: "/app/progress", Active: active == "progress"},
-			{Label: "План", Href: "/app/plan", Active: active == "plan"},
-			{Label: "Цель", Href: "/app/goal", Active: active == "goal"},
-		},
-	}}
-}
-
 func formatScore(value float64) string {
 	if value == float64(int(value)) {
 		return strconv.Itoa(int(value))

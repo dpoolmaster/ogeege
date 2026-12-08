@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/ai"
+	"oge-ege/internal/billing"
 	"oge-ege/internal/content"
 	"oge-ege/internal/grading"
 	"oge-ege/internal/profile"
@@ -36,7 +37,7 @@ const (
 
 func isExtendedAnswerStatus(status AnswerStatus) bool {
 	switch status {
-	case AnswerPending, AnswerInReview, AnswerAIChecked, AnswerReviewed:
+	case AnswerPending, AnswerInReview, AnswerAIChecked, AnswerReviewed, AnswerLocked:
 		return true
 	default:
 		return false
@@ -98,6 +99,14 @@ type ReviewProvider interface {
 	ActiveAppeal(ctx context.Context, answerID uuid.UUID) (*review.Appeal, error)
 }
 
+// EntitlementsProvider предоставляет права доступа и суточные лимиты из billing.
+type EntitlementsProvider interface {
+	HasFeature(ctx context.Context, userID, examID uuid.UUID, feature string) (bool, error)
+	Consume(ctx context.Context, userID uuid.UUID, feature string, limit int) (bool, error)
+	Usage(ctx context.Context, userID uuid.UUID, feature string) (int, error)
+	Entitlements(ctx context.Context, userID, examID uuid.UUID) (billing.EntitlementView, error)
+}
+
 // Shuffler перемешивает задания; подменяется в тестах.
 type Shuffler interface {
 	Shuffle(n int, swap func(i, j int))
@@ -121,16 +130,17 @@ type TxManager interface {
 
 // Service содержит сценарии модуля learning.
 type Service struct {
-	repo     Repository
-	db       db.Querier
-	tx       TxManager
-	clock    clock.Clock
-	goals    GoalProvider
-	content  ContentProvider
-	ai       AIProvider
-	review   ReviewProvider
-	shuffler Shuffler
-	logger   *slog.Logger
+	repo         Repository
+	db           db.Querier
+	tx           TxManager
+	clock        clock.Clock
+	goals        GoalProvider
+	content      ContentProvider
+	ai           AIProvider
+	review       ReviewProvider
+	entitlements EntitlementsProvider
+	shuffler     Shuffler
+	logger       *slog.Logger
 
 	aiAutoApprove float64
 	aiHuman       float64
@@ -170,6 +180,11 @@ func (s *Service) ConfigureAI(autoApprove, human, auditShare float64) {
 	s.aiAutoApprove = autoApprove
 	s.aiHuman = human
 	s.auditShare = auditShare
+}
+
+// SetEntitlements подключает проверку прав и лимитов.
+func (s *Service) SetEntitlements(provider EntitlementsProvider) {
+	s.entitlements = provider
 }
 
 type examStructure struct {
@@ -701,6 +716,16 @@ func (s *Service) SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid
 	if grading.RequiresReview(kind) && strings.TrimSpace(raw) == "" {
 		return AnswerResult{}, invalid("answer", "Введите ответ: развёрнутый ответ не может быть пустым")
 	}
+
+	extended := grading.RequiresReview(kind)
+	canReview := true
+	if extended {
+		canReview, err = s.canUseFeature(ctx, userID, session.ExamID, billing.FeatureExtendedReview)
+		if err != nil {
+			return AnswerResult{}, err
+		}
+	}
+
 	now := s.clock.Now()
 	answer := &Answer{
 		SessionItemID: item.ID,
@@ -714,7 +739,20 @@ func (s *Service) SaveAnswer(ctx context.Context, userID, sessionID, itemID uuid
 		Status:   AnswerPending,
 		NextHref: s.nextItemHref(ctx, sessionID, session.Kind, item.Position),
 	}
-	if !grading.RequiresReview(kind) {
+	if extended && !canReview {
+		answer.Status = AnswerLocked
+		result.Status = AnswerLocked
+		result.Reason = "проверка части 2 входит в подписку"
+	} else if !extended {
+		if session.Kind == SessionKindPractice || session.Kind == SessionKindReview {
+			consume, err := s.consumePracticeCheck(ctx, userID, session.ExamID, item.ID)
+			if err != nil {
+				return AnswerResult{}, err
+			}
+			if !consume {
+				return AnswerResult{}, ErrPracticeLimitExceeded
+			}
+		}
 		checked, awarded, err := evaluateAnswer(snapshot, raw)
 		if err != nil {
 			return AnswerResult{}, err
@@ -799,6 +837,9 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 	}
 	if (session.Kind == SessionKindPractice || session.Kind == SessionKindReview) && hasPendingExtendedAnswers(items, answerByItem) {
 		result.Status = ResultPendingReview
+	}
+	if hasLockedExtendedAnswers(items, answerByItem) {
+		result.Status = ResultPartial
 	}
 
 	// Снимок освоения нужен для приоритетов плана до транзакции.
@@ -972,7 +1013,7 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 	view := &ResultView{
 		Session:      *session,
 		Result:       *result,
-		Preliminary:  result.Status == ResultPendingReview,
+		Preliminary:  result.Status == ResultPendingReview || result.Status == ResultPartial,
 		ReviewStatus: "final",
 	}
 	var reviewPlan *trialReviewPlan
@@ -1018,6 +1059,9 @@ func (s *Service) Result(ctx context.Context, userID, sessionID uuid.UUID) (*Res
 			view.Part2Awarded += entry.Awarded
 			if entry.Status == AnswerPending || entry.Status == AnswerInReview {
 				view.ReviewStatus = "pending"
+			}
+			if entry.Status == AnswerLocked && view.ReviewStatus == "final" {
+				view.ReviewStatus = "partial"
 			}
 		}
 		if s.review != nil && entry.AnswerID != uuid.Nil && (entry.Status == AnswerAIChecked || entry.Status == AnswerReviewed) &&
@@ -1134,8 +1178,21 @@ func (s *Service) PlanView(ctx context.Context, userID uuid.UUID) (PlanView, err
 	}
 
 	view := PlanView{HasGoal: true, Plan: plan, Weeks: make([]WeekView, 0, len(weeks))}
+	now := s.clock.Now()
+	currentWeek := WeekStart(now)
+	fullPlan, err := s.canUseFeature(ctx, userID, plan.ExamID, billing.FeatureFullPlan)
+	if err != nil {
+		return PlanView{}, err
+	}
+	view.Limited = !fullPlan
 	for _, week := range weeks {
 		weekView := WeekView{Week: week, Items: make([]PlanItemView, 0, len(itemsByWeek[week.ID]))}
+		if view.Limited && week.WeekStart.After(currentWeek) {
+			weekView.Locked = true
+			weekView.TotalLoad = weekLoad(itemsByWeek[week.ID], topicTitles, kimNumbers)
+			view.Weeks = append(view.Weeks, weekView)
+			continue
+		}
 		for _, item := range itemsByWeek[week.ID] {
 			if !planItemContentExists(item, topicTitles, kimNumbers) {
 				continue
@@ -1155,6 +1212,19 @@ func (s *Service) PlanView(ctx context.Context, userID uuid.UUID) (PlanView, err
 	view.Empty = len(view.Weeks) == 0
 
 	return view, nil
+}
+
+// weekLoad считает нагрузку недели без раскрытия закрытых пунктов.
+func weekLoad(items []PlanItem, topicTitles map[uuid.UUID]string, kimNumbers map[uuid.UUID]int) int {
+	total := 0
+	for _, item := range items {
+		if !planItemContentExists(item, topicTitles, kimNumbers) {
+			continue
+		}
+		total += item.TaskCount
+	}
+
+	return total
 }
 
 // Replan принудительно пересобирает план.
@@ -1677,6 +1747,9 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 				reason = "ожидает проверки"
 			case AnswerInReview:
 				reason = "проверяется методистом"
+			case AnswerLocked:
+				reason = "часть 2 не оценена: нужна подписка"
+				payload.Locked++
 			case AnswerChecked, AnswerAIChecked, AnswerReviewed:
 				awarded = answer.AwardedPoints
 				value := answerCorrect(answer)
@@ -1687,7 +1760,9 @@ func buildResult(sessionID uuid.UUID, items []SessionItem, answers map[uuid.UUID
 			}
 		}
 		primary += awarded
-		maxScore += item.MaxPoints
+		if status != AnswerLocked {
+			maxScore += item.MaxPoints
+		}
 
 		entry := breakdownEntry{
 			Position:      item.Position,
@@ -1771,6 +1846,18 @@ func hasPendingExtendedAnswers(items []SessionItem, answers map[uuid.UUID]Answer
 		}
 		answer, ok := answers[item.ID]
 		if ok && (answer.Status == AnswerPending || answer.Status == AnswerInReview) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// hasLockedExtendedAnswers сообщает, что часть 2 не оценена из-за отсутствия права.
+func hasLockedExtendedAnswers(items []SessionItem, answers map[uuid.UUID]Answer) bool {
+	for _, item := range items {
+		answer, ok := answers[item.ID]
+		if ok && answer.Status == AnswerLocked {
 			return true
 		}
 	}

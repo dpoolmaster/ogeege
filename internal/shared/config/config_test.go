@@ -154,6 +154,54 @@ func TestLoadFromEnv(t *testing.T) {
 			wantErr:     true,
 			errContains: []string{"BACKUP_WORKER_INTERVAL_SECONDS", "диапазоне"},
 		},
+		{
+			name:     "платежи выключены без ключей",
+			override: map[string]string{"BILLING_ENABLED": "false"},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if cfg.Billing.Enabled {
+					t.Fatal("BILLING_ENABLED должен быть false")
+				}
+				if !cfg.Billing.TestMode {
+					t.Fatal("YOOKASSA_TEST_MODE по умолчанию должен быть true")
+				}
+			},
+		},
+		{
+			name:        "платежи включены без ключей",
+			override:    map[string]string{"BILLING_ENABLED": "true"},
+			wantErr:     true,
+			errContains: []string{"YOOKASSA_SHOP_ID", "YOOKASSA_SECRET_KEY", "YOOKASSA_RETURN_URL"},
+		},
+		{
+			name: "платежи включены с ключами",
+			override: map[string]string{
+				"BILLING_ENABLED":     "true",
+				"YOOKASSA_SHOP_ID":    "123456",
+				"YOOKASSA_SECRET_KEY": "secret",
+				"YOOKASSA_RETURN_URL": "https://example.ru/app/billing/history",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if !cfg.Billing.Enabled || cfg.Billing.ShopID != "123456" {
+					t.Fatalf("настройки платежей = %+v", cfg.Billing)
+				}
+				if cfg.Billing.Timeout.String() != "30s" {
+					t.Fatalf("таймаут = %s", cfg.Billing.Timeout)
+				}
+			},
+		},
+		{
+			name: "некорректный YOOKASSA_RETURN_URL",
+			override: map[string]string{
+				"BILLING_ENABLED":     "true",
+				"YOOKASSA_SHOP_ID":    "123456",
+				"YOOKASSA_SECRET_KEY": "secret",
+				"YOOKASSA_RETURN_URL": "not-a-url",
+			},
+			wantErr:     true,
+			errContains: []string{"YOOKASSA_RETURN_URL", "URL"},
+		},
 	}
 
 	for _, tt := range tests {

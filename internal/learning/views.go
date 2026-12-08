@@ -24,23 +24,6 @@ func parseFormInt(value string) int {
 	return parsed
 }
 
-func cabinetNav(active string) []ui.NavGroup {
-	return []ui.NavGroup{{
-		Title: "Подготовка",
-		Items: []ui.NavItem{
-			{Label: "Сегодня", Href: "/app", Active: active == "today"},
-			{Label: "Диагностика", Href: "/app/diagnostics", Active: active == "diagnostics"},
-			{Label: "Пробник", Href: "/app/trial", Active: active == "trial"},
-			{Label: "Практика", Href: "/app/practice", Active: active == "practice"},
-			{Label: "Повторение", Href: "/app/review", Active: active == "review"},
-			{Label: "Карта пробелов", Href: "/app/gaps", Active: active == "gaps"},
-			{Label: "Прогресс", Href: "/app/progress", Active: active == "progress"},
-			{Label: "План", Href: "/app/plan", Active: active == "plan"},
-			{Label: "Цель", Href: "/app/goal", Active: active == "goal"},
-		},
-	}}
-}
-
 func selectClass(fieldError string) string {
 	if fieldError != "" {
 		return "v-field v-field--invalid"
@@ -156,6 +139,10 @@ func resultRows(view ResultView) [][]string {
 			} else {
 				result = "сохранён"
 			}
+		case AnswerLocked:
+			result = "часть 2 не оценена"
+			awarded = "—"
+			reason = "проверка части 2 входит в подписку"
 		default:
 			if item.Correct {
 				result = "верно"
@@ -316,6 +303,8 @@ func answerStatusLabel(status AnswerStatus) string {
 		return "сохранён"
 	case AnswerChecked:
 		return "проверен"
+	case AnswerLocked:
+		return "проверка части 2 входит в подписку"
 	default:
 		return string(status)
 	}
@@ -327,17 +316,22 @@ func reviewStatusLabel(status string) string {
 		return "часть 2 проверяется"
 	case "completed":
 		return "часть 2 проверена"
+	case "partial":
+		return "часть 2 не оценена: нужна подписка"
 	default:
 		return "итоговый"
 	}
 }
 
 func resultStatusLabel(status ResultStatus) string {
-	if status == ResultPendingReview {
+	switch status {
+	case ResultPendingReview:
 		return "ожидает проверки части 2"
+	case ResultPartial:
+		return "часть 2 не оценена"
+	default:
+		return "итоговый"
 	}
-
-	return "итоговый"
 }
 
 func trialResultRows(view ResultView) [][]string {
@@ -388,7 +382,7 @@ func criteriaText(criteria []CriterionAward) string {
 
 func hasPart2Details(view ResultView) bool {
 	for _, item := range view.Items {
-		if item.Status == AnswerAIChecked || item.Status == AnswerReviewed || item.Status == AnswerInReview || item.Status == AnswerPending {
+		if item.Status == AnswerAIChecked || item.Status == AnswerReviewed || item.Status == AnswerInReview || item.Status == AnswerPending || item.Status == AnswerLocked {
 			return true
 		}
 	}

@@ -224,6 +224,7 @@ type WeekView struct {
 	Week      Week
 	Items     []PlanItemView
 	TotalLoad int
+	Locked    bool
 }
 
 // PlanView описывает экран плана.
@@ -233,6 +234,7 @@ type PlanView struct {
 	Plan    *Plan
 	Weeks   []WeekView
 	Empty   bool
+	Limited bool
 }
 
 // breakdownPayload — структура breakdown_json результата.
@@ -240,6 +242,7 @@ type breakdownPayload struct {
 	Items  []breakdownEntry `json:"items"`
 	Topics []topicEntry     `json:"topics"`
 	Kims   []kimEntry       `json:"kims"`
+	Locked int              `json:"locked,omitempty"`
 }
 
 type breakdownEntry struct {

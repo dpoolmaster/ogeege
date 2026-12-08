@@ -215,3 +215,41 @@ func TestTodayScreenUsesComponents(t *testing.T) {
 		}
 	}
 }
+
+func TestUpsellExplainsReasonAndLinksToPlans(t *testing.T) {
+	html := renderComponent(t, Upsell(UpsellProps{
+		Title:       "Прогноз входит в подписку",
+		Text:        "Оформите подписку на трек, чтобы видеть прогноз балла.",
+		ActionLabel: "Перейти к тарифам",
+		ActionHref:  "/app/billing",
+	}))
+
+	for _, part := range []string{"Прогноз входит в подписку", "Оформите подписку", "Перейти к тарифам", `href="/app/billing"`, "v-upsell"} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("компонент предложения подписки не содержит %q: %s", part, html)
+		}
+	}
+}
+
+// TestCabinetNavIncludesBilling проверяет, что пункты тарифов и платежей есть
+// в общем меню кабинета на всех экранах, а не только на страницах billing.
+func TestCabinetNavIncludesBilling(t *testing.T) {
+	want := map[string]string{
+		"Тарифы":             "/app/billing",
+		"Подписка и платежи": "/app/billing/history",
+	}
+
+	for _, active := range []string{"today", "progress", "billing", "history", "plan"} {
+		got := make(map[string]string)
+		for _, group := range CabinetNav(active) {
+			for _, item := range group.Items {
+				got[item.Label] = item.Href
+			}
+		}
+		for label, href := range want {
+			if got[label] != href {
+				t.Fatalf("активный раздел %q: пункт %q = %q, ожидалось %q", active, label, got[label], href)
+			}
+		}
+	}
+}

@@ -27,6 +27,17 @@ type Config struct {
 	Review    ReviewConfig
 	Import    ImportConfig
 	Backup    BackupConfig
+	Billing   BillingConfig
+}
+
+// BillingConfig содержит настройки платежей через YooKassa.
+type BillingConfig struct {
+	Enabled   bool
+	ShopID    string
+	SecretKey string
+	ReturnURL string
+	TestMode  bool
+	Timeout   time.Duration
 }
 
 // AIConfig содержит настройки AI-провайдера и маршрутизации черновиков.
@@ -235,6 +246,12 @@ type rawConfig struct {
 	BackupPgDumpPath        string `env:"BACKUP_PG_DUMP_PATH" env-default:"pg_dump"`
 	BackupTimeoutSeconds    string `env:"BACKUP_TIMEOUT_SECONDS" env-default:"3600"`
 	BackupWorkerInterval    string `env:"BACKUP_WORKER_INTERVAL_SECONDS" env-default:"30"`
+	BillingEnabled          string `env:"BILLING_ENABLED" env-default:"false"`
+	YooKassaShopID          string `env:"YOOKASSA_SHOP_ID"`
+	YooKassaSecretKey       string `env:"YOOKASSA_SECRET_KEY"`
+	YooKassaReturnURL       string `env:"YOOKASSA_RETURN_URL"`
+	YooKassaTestMode        string `env:"YOOKASSA_TEST_MODE" env-default:"true"`
+	YooKassaTimeoutSeconds  string `env:"YOOKASSA_TIMEOUT_SECONDS" env-default:"30"`
 }
 
 type validationErrors []string
@@ -346,6 +363,20 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	backupPgDumpPath := optionalString(raw.BackupPgDumpPath, "pg_dump")
 	backupTimeout := parseInt(&errs, "BACKUP_TIMEOUT_SECONDS", raw.BackupTimeoutSeconds, 1, 86400)
 	backupWorkerInterval := parseInt(&errs, "BACKUP_WORKER_INTERVAL_SECONDS", raw.BackupWorkerInterval, 1, 3600)
+	billingEnabled := parseBool(&errs, "BILLING_ENABLED", raw.BillingEnabled)
+	yooKassaShopID := optionalString(raw.YooKassaShopID, "")
+	yooKassaSecretKey := optionalString(raw.YooKassaSecretKey, "")
+	yooKassaReturnURL := optionalString(raw.YooKassaReturnURL, "")
+	if billingEnabled {
+		yooKassaShopID = requireString(&errs, "YOOKASSA_SHOP_ID", raw.YooKassaShopID)
+		yooKassaSecretKey = requireString(&errs, "YOOKASSA_SECRET_KEY", raw.YooKassaSecretKey)
+		yooKassaReturnURL = requireString(&errs, "YOOKASSA_RETURN_URL", raw.YooKassaReturnURL)
+	}
+	if yooKassaReturnURL != "" {
+		validateURL(&errs, "YOOKASSA_RETURN_URL", yooKassaReturnURL)
+	}
+	yooKassaTestMode := parseBool(&errs, "YOOKASSA_TEST_MODE", raw.YooKassaTestMode)
+	yooKassaTimeout := parseInt(&errs, "YOOKASSA_TIMEOUT_SECONDS", raw.YooKassaTimeoutSeconds, 1, 600)
 
 	if err := errs.err(); err != nil {
 		return nil, fmt.Errorf("некорректная конфигурация: %w", err)
@@ -423,6 +454,14 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 			PgDumpPath:     backupPgDumpPath,
 			Timeout:        time.Duration(backupTimeout) * time.Second,
 			WorkerInterval: time.Duration(backupWorkerInterval) * time.Second,
+		},
+		Billing: BillingConfig{
+			Enabled:   billingEnabled,
+			ShopID:    yooKassaShopID,
+			SecretKey: yooKassaSecretKey,
+			ReturnURL: yooKassaReturnURL,
+			TestMode:  yooKassaTestMode,
+			Timeout:   time.Duration(yooKassaTimeout) * time.Second,
 		},
 	}, nil
 }

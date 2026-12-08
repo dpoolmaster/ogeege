@@ -57,6 +57,7 @@ type Service struct {
 	goalUsage     GoalUsageChecker
 	imageUsage    ImageUsageChecker
 	forecastUsage ForecastUsageChecker
+	billingUsage  BillingUsageChecker
 }
 
 // NewService создаёт сервис content.
@@ -177,6 +178,36 @@ func (s *Service) ListExams(ctx context.Context, filter ExamFilter) ([]Exam, err
 // ListPublishedExams возвращает опубликованные треки.
 func (s *Service) ListPublishedExams(ctx context.Context) ([]Exam, error) {
 	return s.repo.ListPublishedExams(ctx, s.db)
+}
+
+// UnpublishExam снимает трек с публикации, если нет действующих подписок.
+func (s *Service) UnpublishExam(ctx context.Context, id uuid.UUID) (*Exam, error) {
+	exam, err := s.repo.GetExam(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if exam.Status == StatusPublished && s.billingUsage != nil {
+		usage, err := s.billingUsage.ExamBillingUsage(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("проверить подписки трека: %w", err)
+		}
+		if usage.ActiveSubscriptions > 0 {
+			return nil, &DeleteConflictError{
+				Message: "Нельзя снять трек с публикации: есть действующие подписки",
+				Related: []RelatedObject{{
+					Kind: RelatedSubscriptions, Filter: "exam_id", ID: id, Count: usage.ActiveSubscriptions,
+				}},
+			}
+		}
+	}
+	now := s.clock.Now()
+	if err := s.repo.SetExamStatus(ctx, s.db, id, StatusDraft, now); err != nil {
+		return nil, err
+	}
+	exam.Status = StatusDraft
+	exam.UpdatedAt = now
+
+	return exam, nil
 }
 
 // PublishExam публикует трек.

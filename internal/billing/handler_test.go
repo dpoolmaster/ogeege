@@ -1,0 +1,200 @@
+package billing
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"oge-ege/internal/auth"
+)
+
+// stubService подменяет нужные методы ServiceAPI.
+type stubService struct {
+	ServiceAPI
+	handle    func(ctx context.Context, raw []byte) (WebhookResult, error)
+	getPay    func(ctx context.Context, userID, paymentID uuid.UUID) (*PaymentView, error)
+	listPlans func(ctx context.Context, userID uuid.UUID, examCode string) ([]PlanView, error)
+}
+
+func (s stubService) HandleWebhook(ctx context.Context, raw []byte) (WebhookResult, error) {
+	return s.handle(ctx, raw)
+}
+
+func (s stubService) GetPayment(ctx context.Context, userID, paymentID uuid.UUID) (*PaymentView, error) {
+	return s.getPay(ctx, userID, paymentID)
+}
+
+func (s stubService) ListPlans(ctx context.Context, userID uuid.UUID, examCode string) ([]PlanView, error) {
+	return s.listPlans(ctx, userID, examCode)
+}
+
+func testHandler(service ServiceAPI) (*gin.Engine, *Handler) {
+	gin.SetMode(gin.TestMode)
+	handler := NewHandler(service, slog.New(slog.NewTextHandler(io.Discard, nil)), "Верно", true, false)
+	router := gin.New()
+	return router, handler
+}
+
+func TestWebhookMethodAndSize(t *testing.T) {
+	router, handler := testHandler(stubService{handle: func(context.Context, []byte) (WebhookResult, error) {
+		return WebhookResult{}, nil
+	}})
+	handler.RegisterWebhook(router)
+
+	t.Run("GET отклоняется", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/webhooks/yookassa", nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("превышение размера", func(t *testing.T) {
+		body := strings.Repeat("x", maxWebhookBytes+10)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhooks/yookassa", strings.NewReader(body)))
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+}
+
+func TestWebhookStatusCodes(t *testing.T) {
+	t.Run("неизвестный заказ", func(t *testing.T) {
+		router, handler := testHandler(stubService{handle: func(context.Context, []byte) (WebhookResult, error) {
+			return WebhookResult{}, ErrUnknownEvent
+		}})
+		handler.RegisterWebhook(router)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhooks/yookassa", strings.NewReader("{}")))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("ошибка обработки", func(t *testing.T) {
+		router, handler := testHandler(stubService{handle: func(context.Context, []byte) (WebhookResult, error) {
+			return WebhookResult{}, errors.New("boom")
+		}})
+		handler.RegisterWebhook(router)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhooks/yookassa", strings.NewReader("{}")))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("повтор", func(t *testing.T) {
+		router, handler := testHandler(stubService{handle: func(context.Context, []byte) (WebhookResult, error) {
+			return WebhookResult{Duplicate: true}, nil
+		}})
+		handler.RegisterWebhook(router)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhooks/yookassa", strings.NewReader("{}")))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+}
+
+func TestGetPaymentForbiddenForForeign(t *testing.T) {
+	router, handler := testHandler(stubService{getPay: func(context.Context, uuid.UUID, uuid.UUID) (*PaymentView, error) {
+		return nil, ErrForbidden
+	}})
+	router.GET("/billing/payments/:id", func(c *gin.Context) {
+		c.Set("auth_user", &auth.User{ID: uuid.New(), Role: auth.RoleStudent})
+		handler.getPayment(c)
+	})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/billing/payments/"+uuid.NewString(), nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("разобрать ответ: %v", err)
+	}
+	if _, ok := payload["error"]; !ok {
+		t.Fatalf("ответ не содержит ошибку: %s", rec.Body.String())
+	}
+}
+
+func TestBillingPageStates(t *testing.T) {
+	tests := []struct {
+		name  string
+		data  PageData
+		check string
+	}{
+		{
+			name:  "недоступность при выключенных платежах",
+			data:  PageData{Brand: "Верно", State: stateUnavailable, Message: "Платежи временно отключены"},
+			check: "Платежи временно недоступны",
+		},
+		{
+			name:  "пустой список",
+			data:  PageData{Brand: "Верно", State: stateEmpty, Message: "Нет тарифов"},
+			check: "Тарифы пока не опубликованы",
+		},
+		{
+			name: "успех",
+			data: PageData{Brand: "Верно", State: stateOK, Plans: []PlanView{{
+				Plan: Plan{ID: uuid.New(), Title: "Месяц", PriceKopecks: 149000, Period: PeriodMonth, Features: []string{FeatureForecast}},
+			}}},
+			check: "1\u00a0490 ₽",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			if err := BillingPage(tt.data).Render(context.Background(), &buffer); err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			html := buffer.String()
+			if !strings.Contains(html, tt.check) {
+				t.Fatalf("нет %q в выводе", tt.check)
+			}
+			if strings.Count(html, "<h1") != 1 {
+				t.Fatalf("ожидался один H1, найдено %d", strings.Count(html, "<h1"))
+			}
+		})
+	}
+}
+
+func TestHistoryPageEmpty(t *testing.T) {
+	var buffer bytes.Buffer
+	if err := HistoryPage(PageData{Brand: "Верно", State: stateEmpty}).Render(context.Background(), &buffer); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !strings.Contains(buffer.String(), "Пока нет подписок и платежей") {
+		t.Fatal("нет пустого состояния истории")
+	}
+}
+
+func TestShowBillingRequiresStudentRole(t *testing.T) {
+	router, handler := testHandler(stubService{listPlans: func(context.Context, uuid.UUID, string) ([]PlanView, error) {
+		return nil, nil
+	}})
+	router.GET("/app/billing", func(c *gin.Context) {
+		c.Set("auth_user", &auth.User{ID: uuid.New(), Role: auth.RoleMethodist})
+		handler.ShowBilling(c)
+	})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/billing", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "только ученику") {
+		t.Fatalf("нет объяснения доступа: %s", rec.Body.String())
+	}
+}

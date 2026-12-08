@@ -24,9 +24,10 @@ const (
 
 // CSRF реализует double-submit-защиту с HMAC-подписью токена.
 type CSRF struct {
-	secret  []byte
-	secure  bool
-	subject func(*gin.Context) string
+	secret     []byte
+	secure     bool
+	subject    func(*gin.Context) string
+	exemptPath func(*gin.Context) bool
 }
 
 // NewCSRF создаёт middleware CSRF.
@@ -39,6 +40,22 @@ func NewCSRF(secret string, secure bool, subject func(*gin.Context) string) *CSR
 	}
 }
 
+// ExemptPaths задаёт явный список путей, для которых CSRF не применяется.
+// Исключение нужно только для внешних вебхуков, которые не могут передать токен.
+func (m *CSRF) ExemptPaths(paths ...string) *CSRF {
+	exempt := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		exempt[path] = struct{}{}
+	}
+	m.exemptPath = func(c *gin.Context) bool {
+		_, ok := exempt[c.Request.URL.Path]
+
+		return ok
+	}
+
+	return m
+}
+
 // Middleware проверяет токен для изменяющих запросов и выдаёт его для безопасных.
 func (m *CSRF) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -47,6 +64,11 @@ func (m *CSRF) Middleware() gin.HandlerFunc {
 		switch c.Request.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			m.Token(c)
+			c.Next()
+			return
+		}
+
+		if m.exemptPath != nil && m.exemptPath(c) {
 			c.Next()
 			return
 		}

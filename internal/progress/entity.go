@@ -98,6 +98,8 @@ type ForecastTopic struct {
 
 // ForecastView — прогноз балла с объяснением.
 type ForecastView struct {
+	Available       bool                   `json:"available"`
+	Reason          string                 `json:"reason,omitempty"`
 	HasData         bool                   `json:"has_data"`
 	ExpectedPrimary float64                `json:"expected_primary"`
 	IntervalLow     float64                `json:"interval_low"`

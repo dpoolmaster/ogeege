@@ -126,6 +126,14 @@ func (s *Service) StartPractice(ctx context.Context, userID uuid.UUID, in Practi
 		return nil, err
 	}
 
+	exhausted, err := s.practiceLimitExhausted(ctx, userID, examID)
+	if err != nil {
+		return nil, err
+	}
+	if exhausted {
+		return nil, ErrPracticeLimitExceeded
+	}
+
 	target := defaultPracticeSize
 	var (
 		topicID *uuid.UUID

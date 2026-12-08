@@ -35,7 +35,7 @@ templ TodayPage(brand string, data TodayData) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Сегодня",
-			Nav:       cabinetNav("today"),
+			Nav:       ui.CabinetNav("today"),
 		}) {
 			if !data.HasGoal {
 				@ui.EmptyState(ui.EmptyStateProps{
@@ -70,7 +70,7 @@ templ GoalPage(brand string, data GoalPageData, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Учебная цель",
-			Nav:       cabinetNav("goal"),
+			Nav:       ui.CabinetNav("goal"),
 		}) {
 			@ui.Card(ui.CardProps{Title: "Учебная цель", Meta: "Трек, дата экзамена и доступное время"}) {
 				if data.AlreadyHasGoal {
@@ -133,7 +133,7 @@ templ DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Диагностика",
-			Nav:       cabinetNav("diagnostics"),
+			Nav:       ui.CabinetNav("diagnostics"),
 		}) {
 			if data.HasActive {
 				@ui.Card(ui.CardProps{Title: "Незавершённая диагностика", Meta: "Можно продолжить"}) {
@@ -167,7 +167,7 @@ templ PracticePage(brand string, data PracticeStartData, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Практика",
-			Nav:       cabinetNav("practice"),
+			Nav:       ui.CabinetNav("practice"),
 		}) {
 			if data.HasActive {
 				@ui.Card(ui.CardProps{Title: "Незавершённая практика", Meta: "Можно продолжить"}) {
@@ -216,7 +216,7 @@ templ ReviewPage(brand string, data ReviewStartData, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Работа над ошибками",
-			Nav:       cabinetNav("review"),
+			Nav:       ui.CabinetNav("review"),
 		}) {
 			if data.HasActive {
 				@ui.Card(ui.CardProps{Title: "Незавершённое повторение", Meta: "Можно продолжить"}) {
@@ -248,7 +248,7 @@ templ TrialPage(brand string, data TrialStartData, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Пробник",
-			Nav:       cabinetNav("trial"),
+			Nav:       ui.CabinetNav("trial"),
 		}) {
 			if data.HasActive {
 				@ui.Card(ui.CardProps{Title: "Незавершённый пробник", Meta: "Можно продолжить"}) {
@@ -307,7 +307,7 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: sessionTitle(view.Session.Kind),
-			Nav:       cabinetNav(sessionNav(view.Session.Kind)),
+			Nav:       ui.CabinetNav(sessionNav(view.Session.Kind)),
 		}) {
 			if len(view.Items) == 0 {
 				@ui.EmptyState(ui.EmptyStateProps{Title: "Заданий нет", Text: "В сессии нет заданий.", ActionLabel: "К разделу", ActionHref: sessionPath(view.Session.Kind)})
@@ -322,6 +322,8 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 						}
 						if item.Answer != nil && (item.Answer.Status == AnswerPending || item.Answer.Status == AnswerInReview) {
 							@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Ответ ожидает проверки методиста. Итоговый балл будет обновлён после проверки."})
+						} else if item.Answer != nil && item.Answer.Status == AnswerLocked {
+							@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Ответ сохранён. Проверка части 2 входит в подписку на трек."})
 						} else if item.Answer != nil && (item.Answer.Status == AnswerChecked || item.Answer.Status == AnswerAIChecked || item.Answer.Status == AnswerReviewed) {
 							@ui.ResultPanel(ui.ResultPanelProps{
 								Correct: answerCorrect(*item.Answer),
@@ -382,7 +384,7 @@ templ TrialSessionPage(brand string, view SessionView, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Пробник",
-			Nav:       cabinetNav("trial"),
+			Nav:       ui.CabinetNav("trial"),
 		}) {
 			if len(view.Items) == 0 {
 				@ui.EmptyState(ui.EmptyStateProps{Title: "Заданий нет", Text: "В пробнике нет заданий.", ActionLabel: "К пробнику", ActionHref: "/app/trial"})
@@ -460,14 +462,19 @@ templ part2ReviewCard(view ResultView, base string, csrf string) {
 		}
 		<p>Баллы части 2: { scoreText(view.Part2Awarded) }. Статус проверки: { reviewStatusLabel(view.ReviewStatus) }.</p>
 		for _, item := range view.Items {
-			if item.Status != AnswerPending && item.Status != AnswerInReview && item.Status != AnswerAIChecked && item.Status != AnswerReviewed {
+			if item.Status != AnswerPending && item.Status != AnswerInReview && item.Status != AnswerAIChecked && item.Status != AnswerReviewed && item.Status != AnswerLocked {
 				continue
 			}
 			<section class="v-part2">
 				<h3>Задание { strconv.Itoa(item.Position) } (КИМ { strconv.Itoa(item.KimNumber) })</h3>
+				if item.Status == AnswerLocked {
+					<p>Часть 2 не оценена: проверка входит в подписку на трек.</p>
+					@ui.Button(ui.ButtonProps{Label: "Открыть тарифы", Href: "/app/billing", Variant: ui.ButtonSecondary, Size: ui.ButtonSmall})
+				} else {
 				<p>{ answerStatusLabel(item.Status) }: { scoreText(item.Awarded) } из { scoreText(item.MaxPoints) }.</p>
 				if item.Status == AnswerPending || item.Status == AnswerInReview {
 					<p>Итоговый балл будет обновлён после проверки. Обучение доступно без ожидания.</p>
+				}
 				}
 				if len(item.Criteria) > 0 {
 					<p>Критерии: { criteriaText(item.Criteria) }.</p>
@@ -499,7 +506,7 @@ templ ResultPage(brand string, view ResultView, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: sessionResultTitle(view.Session.Kind),
-			Nav:       cabinetNav(sessionNav(view.Session.Kind)),
+			Nav:       ui.CabinetNav(sessionNav(view.Session.Kind)),
 		}) {
 			if view.Preliminary {
 				@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Балл предварительный: часть 2 ожидает проверки. Итоговый балл будет обновлён после проверки."})
@@ -554,7 +561,7 @@ templ TrialResultPage(brand string, view ResultView, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Результат: пробник",
-			Nav:       cabinetNav("trial"),
+			Nav:       ui.CabinetNav("trial"),
 		}) {
 			if view.Preliminary {
 				@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Балл предварительный: часть 2 ожидает проверки. Итоговый балл будет обновлён после проверки."})
@@ -617,7 +624,7 @@ templ GapsPage(brand string, view GapMapView, hasGoal bool) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Карта пробелов",
-			Nav:       cabinetNav("gaps"),
+			Nav:       ui.CabinetNav("gaps"),
 		}) {
 			if !hasGoal {
 				@ui.EmptyState(ui.EmptyStateProps{
@@ -664,7 +671,7 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "План подготовки",
-			Nav:       cabinetNav("plan"),
+			Nav:       ui.CabinetNav("plan"),
 		}) {
 			if !view.HasGoal {
 				@ui.EmptyState(ui.EmptyStateProps{
@@ -690,7 +697,21 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 				})
 			} else {
 				<p>Версия плана { strconv.Itoa(view.Plan.Version) }, цель { strconv.Itoa(view.Plan.TargetScore) } баллов к { formatDate(view.Plan.ExamDate) }.</p>
+				if view.Limited {
+					@ui.Upsell(ui.UpsellProps{
+						Title:       "Полный план до экзамена входит в подписку",
+						Text:        "Бесплатно доступна текущая неделя плана. Следующие недели откроются после оформления подписки на трек.",
+						ActionLabel: "Перейти к тарифам",
+						ActionHref:  "/app/billing",
+					})
+				}
 				for _, week := range view.Weeks {
+					if week.Locked {
+						@ui.Card(ui.CardProps{Title: "Неделя с " + formatDate(week.Week.WeekStart), Meta: phaseLabel(week.Week.Phase)}) {
+							<p class="v-card__meta">Неделя закрыта: полный план входит в подписку. Нагрузка недели — { strconv.Itoa(week.TotalLoad) } заданий.</p>
+							@ui.Button(ui.ButtonProps{Label: "Открыть подписку", Href: "/app/billing", Variant: ui.ButtonSecondary, Size: ui.ButtonSmall})
+						}
+					} else {
 					@ui.Card(ui.CardProps{Title: "Неделя с " + formatDate(week.Week.WeekStart), Meta: phaseLabel(week.Week.Phase)}) {
 						<ul class="v-plan">
 							for _, item := range week.Items {
@@ -715,6 +736,7 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 							}
 						</ul>
 					}
+					}
 				}
 				<form method="post" action="/app/plan/replan" class="v-form">
 					<input type="hidden" name="csrf_token" value={ csrf }/>
@@ -730,7 +752,7 @@ templ ErrorPage(brand string, status int, message string) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Ошибка " + strconv.Itoa(status),
-			Nav:       cabinetNav(""),
+			Nav:       ui.CabinetNav(""),
 		}) {
 			@ui.EmptyState(ui.EmptyStateProps{
 				Title:       "Не удалось открыть раздел",

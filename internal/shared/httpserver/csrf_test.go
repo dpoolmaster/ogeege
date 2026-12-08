@@ -111,3 +111,40 @@ func fetchCSRFToken(t *testing.T, router *gin.Engine, subject string) (string, *
 
 	return "", nil
 }
+
+func TestCSRFExemptWebhookPath(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	csrf := NewCSRF("test-secret", false, func(c *gin.Context) string {
+		return c.GetHeader("X-Subject")
+	}).ExemptPaths("/webhooks/yookassa")
+
+	router := gin.New()
+	router.Use(csrf.Middleware())
+	router.POST("/webhooks/yookassa", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	router.POST("/api/submit", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	t.Run("вебхук без токена проходит", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/yookassa", strings.NewReader("{}"))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("обычный POST без токена отклоняется", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/submit", strings.NewReader("{}"))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+	})
+}

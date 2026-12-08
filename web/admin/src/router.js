@@ -17,6 +17,9 @@ import SessionInspectView from './views/SessionInspectView.vue'
 import UsersView from './views/UsersView.vue'
 import AuditView from './views/AuditView.vue'
 import MaintenanceView from './views/MaintenanceView.vue'
+import PlansView from './views/PlansView.vue'
+import SubscriptionsView from './views/SubscriptionsView.vue'
+import PaymentsView from './views/PaymentsView.vue'
 
 const routes = [
   { path: '/', redirect: '/exams' },
@@ -37,7 +40,10 @@ const routes = [
   { path: '/sessions/:id', component: SessionInspectView },
   { path: '/users', component: UsersView },
   { path: '/audit', component: AuditView },
-  { path: '/maintenance', component: MaintenanceView }
+  { path: '/maintenance', component: MaintenanceView },
+  { path: '/plans', component: PlansView },
+  { path: '/subscriptions', component: SubscriptionsView },
+  { path: '/payments', component: PaymentsView }
 ]
 
 export default createRouter({

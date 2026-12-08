@@ -357,9 +357,13 @@ func (s *Service) recalculateTrialResult(ctx context.Context, q db.Querier, sess
 	}
 
 	pending := hasPendingExtendedAnswers(items, answerByItem)
+	locked := hasLockedExtendedAnswers(items, answerByItem)
 	result, payload := buildResult(sessionID, items, answerByItem)
 	if pending {
 		result.Status = ResultPendingReview
+	}
+	if locked {
+		result.Status = ResultPartial
 	}
 	if session.Kind == SessionKindMock {
 		if pending {

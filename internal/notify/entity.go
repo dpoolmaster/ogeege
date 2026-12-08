@@ -43,6 +43,9 @@ const TemplateCodeParentInvite = "parent_invite"
 // TemplateCodeWeeklyReport — код шаблона недельного отчёта.
 const TemplateCodeWeeklyReport = "weekly_report"
 
+// TemplateCodePaymentSucceeded — код шаблона успешной оплаты.
+const TemplateCodePaymentSucceeded = "payment_succeeded"
+
 // Message описывает письмо, которое нужно поставить в outbox.
 type Message struct {
 	UserID    uuid.UUID

@@ -183,8 +183,19 @@ templ EmptyState(props EmptyStateProps) {
 	</div>
 }
 
-templ Skeleton(props SkeletonProps) {
-	<div class="v-skeleton" aria-hidden="true">
+templ Upsell(props UpsellProps) {
+	<section class="v-upsell" aria-labelledby="upsell-title">
+		<div>
+			<h2 id="upsell-title">{ props.Title }</h2>
+			<p>{ props.Text }</p>
+		</div>
+		if props.ActionLabel != "" && props.ActionHref != "" {
+			<a class="v-btn v-btn--primary v-btn--md" href={ props.ActionHref }>{ props.ActionLabel }</a>
+		}
+	</section>
+}
+
+templ Skeleton(props SkeletonProps) {	<div class="v-skeleton" aria-hidden="true">
 		for i := 0; i < skeletonLines(props.Lines); i++ {
 			<span class="v-skeleton__line"></span>
 		}

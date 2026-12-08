@@ -127,7 +127,12 @@ templ childForecast(child *ChildProgress) {
 		<div class="v-section__head">
 			<h2 id="child-forecast-title">Прогноз балла</h2>
 		</div>
-		if !child.Forecast.HasData {
+		if !child.Forecast.Available {
+			@ui.Upsell(ui.UpsellProps{
+				Title: "Прогноз входит в подписку ученика",
+				Text:  "Числа прогноза появятся, когда у ученика будет активная подписка на трек. Освоение, пробники и статистика доступны без ограничений.",
+			})
+		} else if !child.Forecast.HasData {
 			@ui.EmptyState(ui.EmptyStateProps{
 				Title: "Нет данных для прогноза",
 				Text:  "Прогноз появится после проверки ответов ребёнка.",

@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"oge-ege/internal/ai"
+	"oge-ege/internal/billing"
 	"oge-ege/internal/content"
 	contentseed "oge-ege/internal/content/seed"
 	"oge-ege/internal/publicsite"
@@ -67,6 +68,10 @@ func run(args []string) error {
 
 	aiService := ai.NewService(ai.NewPgRepository(), pool, txManager, clk, nil, cfg.AI, logger)
 	if err := ai.Seed(ctx, aiService, logger); err != nil {
+		return err
+	}
+
+	if err := billing.Seed(ctx, pool, logger); err != nil {
 		return err
 	}
 

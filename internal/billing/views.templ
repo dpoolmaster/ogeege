@@ -1,0 +1,160 @@
+package billing
+
+import (
+	"oge-ege/internal/shared/render"
+	"oge-ege/internal/shared/render/ui"
+)
+
+templ billingLayout(brand, title string) {
+	<!DOCTYPE html>
+	<html lang="ru">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ render.DocumentTitle(title, brand) }</title>
+			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
+			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
+			<link rel="stylesheet" href={ render.StylesPath() }/>
+		</head>
+		<body>
+			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
+			{ children... }
+		</body>
+	</html>
+}
+
+templ BillingPage(data PageData) {
+	@billingLayout(data.Brand, "Тарифы") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Тарифы",
+			Nav:       ui.CabinetNav("billing"),
+		}) {
+			if data.TestMode {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Платежи работают в тестовом режиме."})
+			}
+			if data.Notice != "" {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: data.Notice})
+			}
+			if data.Error != "" {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.Error})
+			}
+			if data.State == stateLoading {
+				@ui.Skeleton(ui.SkeletonProps{Lines: 6})
+			} else if data.State == stateUnavailable {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Платежи временно недоступны",
+					Text:        data.Message,
+					ActionLabel: "Вернуться к подготовке",
+					ActionHref:  "/app",
+				})
+			} else if data.State == stateError {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Не удалось загрузить тарифы",
+					Text:        data.Message,
+					ActionLabel: "Повторить",
+					ActionHref:  "/app/billing",
+					Error:       true,
+				})
+			} else if data.State == stateEmpty {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Тарифы пока не опубликованы",
+					Text:        data.Message,
+					ActionLabel: "Вернуться к подготовке",
+					ActionHref:  "/app",
+				})
+			} else {
+				<p class="v-card__meta">Подписка открывает возможности трека до окончания оплаченного периода.</p>
+				<div class="v-card-grid">
+					for _, plan := range data.Plans {
+						@planCard(plan, data.PurchaseKeys[plan.ID])
+					}
+				</div>
+				<p><a href="/app/billing/history">История подписок и платежей</a></p>
+			}
+		}
+	}
+}
+
+templ planCard(plan PlanView, purchaseKey string) {
+	@ui.Card(ui.CardProps{Title: plan.Title, Meta: periodLabel(plan.Period)}) {
+		<p class="v-nums"><strong>{ money(plan.PriceKopecks) }</strong></p>
+		if plan.Current {
+			@ui.Badge(ui.ToneOK, "Текущая подписка")
+		}
+		<ul>
+			for _, label := range featureLabels(plan.Features) {
+				<li>{ label }</li>
+			}
+		</ul>
+		if plan.Current {
+			<p class="v-card__meta">Тариф уже действует.</p>
+		} else {
+			<form method="post" action="/app/billing/orders" class="v-form">
+				<input type="hidden" name="plan_id" value={ plan.ID.String() }/>
+				<input type="hidden" name="idempotency_key" value={ purchaseKey }/>
+				@ui.Button(ui.ButtonProps{Label: "Оплатить", Type: "submit", Variant: ui.ButtonPrimary})
+			</form>
+		}
+	}
+}
+
+templ HistoryPage(data PageData) {
+	@billingLayout(data.Brand, "Подписка и платежи") {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Подписка и платежи",
+			Nav:       ui.CabinetNav("history"),
+		}) {
+			if data.State == stateLoading {
+				@ui.Skeleton(ui.SkeletonProps{Lines: 6})
+			} else if data.State == stateError {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Не удалось загрузить историю",
+					Text:        data.Message,
+					ActionLabel: "Повторить",
+					ActionHref:  "/app/billing/history",
+					Error:       true,
+				})
+			} else if data.State == stateEmpty {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Пока нет подписок и платежей",
+					Text:        "Выберите тариф, чтобы открыть платные возможности трека.",
+					ActionLabel: "Перейти к тарифам",
+					ActionHref:  "/app/billing",
+				})
+			} else {
+				<section class="v-section" aria-labelledby="subscriptions-title">
+					<div class="v-section__head">
+						<h2 id="subscriptions-title">Подписки</h2>
+					</div>
+					if len(data.Subscriptions) == 0 {
+						<p class="v-card__meta">Действующих подписок нет.</p>
+					} else {
+						@ui.Table(ui.TableProps{
+							Head:    []string{"Тариф", "Состояние", "Начало", "Окончание"},
+							Rows:    subscriptionRows(data.Subscriptions),
+							Caption: "Подписки ученика",
+						})
+					}
+				</section>
+				<section class="v-section" aria-labelledby="payments-title">
+					<div class="v-section__head">
+						<h2 id="payments-title">Платежи</h2>
+					</div>
+					if len(data.Payments) == 0 {
+						<p class="v-card__meta">Платежей пока нет.</p>
+					} else {
+						@ui.Table(ui.TableProps{
+							Head:    []string{"Дата", "Тариф", "Сумма", "Состояние", "Чек"},
+							Rows:    paymentRows(data.Payments),
+							Caption: "История платежей",
+						})
+					}
+				</section>
+				<p><a href="/app/billing">Перейти к тарифам</a></p>
+			}
+		}
+	}
+}

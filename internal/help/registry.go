@@ -37,6 +37,9 @@ var sections = []Section{
 	{ID: "admin-reviews", Title: "Очередь проверки", File: "docs/admin-reviews.md", Roles: contentRoles()},
 	{ID: "admin-sessions", Title: "Инспектор сессии", File: "docs/admin-sessions.md", Roles: contentRoles()},
 	{ID: "admin-users", Title: "Пользователи", File: "docs/admin-users.md", Roles: adminRoles()},
+	{ID: "admin-plans", Title: "Тарифы", File: "docs/admin-plans.md", Roles: adminRoles()},
+	{ID: "admin-subscriptions", Title: "Подписки", File: "docs/admin-subscriptions.md", Roles: adminRoles()},
+	{ID: "admin-payments", Title: "Платежи", File: "docs/admin-payments.md", Roles: adminRoles()},
 	{ID: "admin-audit", Title: "Аудит", File: "docs/admin-audit.md", Roles: adminRoles()},
 	{ID: "admin-maintenance", Title: "Служебные действия", File: "docs/admin-maintenance.md", Roles: adminRoles()},
 }
