@@ -27,7 +27,7 @@ func TestAdminIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clk := clock.New()

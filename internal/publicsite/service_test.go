@@ -325,8 +325,14 @@ func TestBankFilters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if !provider.lastTaskF.ExcludePublishedMock || len(provider.lastTaskF.Kinds) == 0 {
-		t.Fatalf("фильтр банка не содержит ограничений: %+v", provider.lastTaskF)
+	// Публичный банк показывает все опубликованные задания с автопроверкой,
+	// в том числе входящие в опубликованный пробник: иначе трек, у которого
+	// весь банк собран в пробник, выглядит пустым.
+	if provider.lastTaskF.ExcludePublishedMock {
+		t.Fatalf("банк не должен скрывать задания пробников: %+v", provider.lastTaskF)
+	}
+	if len(provider.lastTaskF.Kinds) == 0 {
+		t.Fatalf("фильтр банка не ограничен типами ответа: %+v", provider.lastTaskF)
 	}
 	if provider.lastTaskF.KimNumberID == nil || *provider.lastTaskF.KimNumberID != kim.ID {
 		t.Fatal("фильтр по номеру КИМ не применён")
@@ -369,6 +375,40 @@ func TestBankFilterTopicsOnlyForSelectedExam(t *testing.T) {
 	}
 }
 
+func TestBankDropsTopicFromAnotherExam(t *testing.T) {
+	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
+	topic := content.Topic{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: "1.1", Title: "Тема", NodeType: content.NodeTopic, OrderIndex: 1}
+	provider := &fakeContent{exam: &exam, topics: []content.Topic{topic}, tasks: []content.Task{{ID: uuid.Must(uuid.NewV7())}}}
+	service := newTestService(&fakeRepo{}, provider, fakeRecipients{}, &fakeNotifier{})
+
+	stale := uuid.Must(uuid.NewV7())
+	page, err := service.Bank(context.Background(), BankFilter{ExamCode: "oge_math", TopicID: &stale})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if page.Filter.TopicID != nil {
+		t.Fatalf("тема чужого трека должна сбрасываться: %v", page.Filter.TopicID)
+	}
+	if len(page.FilterTopics) != 1 || page.FilterTopics[0].ID != topic.ID {
+		t.Fatalf("темы фильтра = %+v", page.FilterTopics)
+	}
+}
+
+func TestBankDropsKimNumberFromAnotherExam(t *testing.T) {
+	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
+	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}
+	provider := &fakeContent{exam: &exam, year: &year, tasks: []content.Task{{ID: uuid.Must(uuid.NewV7())}}}
+	service := newTestService(&fakeRepo{}, provider, fakeRecipients{}, &fakeNotifier{})
+
+	page, err := service.Bank(context.Background(), BankFilter{ExamCode: "oge_math", KimNumber: 99})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if page.Filter.KimNumber != 0 {
+		t.Fatalf("несуществующий номер КИМ должен сбрасываться: %d", page.Filter.KimNumber)
+	}
+}
+
 func TestBankTopicSubtree(t *testing.T) {
 	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
 	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}
@@ -377,6 +417,7 @@ func TestBankTopicSubtree(t *testing.T) {
 	provider := &fakeContent{
 		exam:    &exam,
 		year:    &year,
+		topics:  []content.Topic{{ID: topicID, ExamID: exam.ID, Code: "1.1", Title: "Тема", NodeType: content.NodeTopic}},
 		tasks:   []content.Task{{ID: uuid.Must(uuid.NewV7())}},
 		subtree: []uuid.UUID{topicID, subtopicID},
 	}

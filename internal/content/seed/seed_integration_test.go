@@ -37,7 +37,7 @@ func TestEnsureVariantIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestSeedTrackSkipContentIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -243,7 +243,7 @@ func TestSeedTrackNodeTypesIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {

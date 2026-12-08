@@ -35,7 +35,7 @@ func TestServiceIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -405,7 +405,7 @@ func TestTaskOptionsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {

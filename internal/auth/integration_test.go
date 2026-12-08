@@ -44,7 +44,7 @@ func TestAuthIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clk := clock.New()
@@ -163,7 +163,7 @@ func TestRegisterRollbackOnEnqueueFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tx := db.NewTxManager(pool)
@@ -237,7 +237,7 @@ func TestMandatoryEmailsIgnoreNotificationSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clk := clock.New()
@@ -289,7 +289,7 @@ func TestAccountDeletionIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clk := clock.New()

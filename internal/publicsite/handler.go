@@ -62,7 +62,6 @@ func (h *Handler) Register(router gin.IRoutes, limiter *httpserver.RateLimiter) 
 	router.GET("/", h.Home)
 	router.GET("/tracks/:examCode", h.Landing)
 	router.GET("/bank", h.Bank)
-	router.GET("/hx/bank", h.BankFragment)
 	router.GET("/bank/:taskId", h.Task)
 	router.POST("/bank/:taskId/check", limited, h.CheckTask)
 	router.POST("/hx/tasks/:taskId/check", limited, h.CheckTaskFragment)
@@ -107,7 +106,8 @@ func (h *Handler) Landing(c *gin.Context) {
 	h.renderCached(c, http.StatusOK, LandingView(page))
 }
 
-// Bank обслуживает страницу банка заданий.
+// Bank обслуживает страницу банка заданий. При запросе от HTMX возвращается
+// только обновляемая часть: форма фильтра зависит от выбранного трека.
 func (h *Handler) Bank(c *gin.Context) {
 	page, err := h.service.Bank(c.Request.Context(), parseBankFilter(c))
 	if err != nil {
@@ -117,19 +117,15 @@ func (h *Handler) Bank(c *gin.Context) {
 	page.Brand = h.brand
 	page.Viewer = viewerFrom(c)
 
-	h.renderCached(c, http.StatusOK, BankView(page))
-}
-
-// BankFragment обслуживает HTMX-фрагмент банка.
-func (h *Handler) BankFragment(c *gin.Context) {
-	page, err := h.service.Bank(c.Request.Context(), parseBankFilter(c))
-	if err != nil {
-		h.handlePageError(c, err)
+	// Адрес страницы и фрагмента совпадает, поэтому кеш браузера обязан
+	// различать их по заголовку.
+	c.Header("Vary", "HX-Request")
+	if c.GetHeader("HX-Request") == "true" {
+		h.render(c, http.StatusOK, BankBodyView(page))
 		return
 	}
-	page.Brand = h.brand
 
-	h.renderCached(c, http.StatusOK, BankResultsView(page))
+	h.renderCached(c, http.StatusOK, BankView(page))
 }
 
 // Task обслуживает карточку задания.

@@ -22,7 +22,7 @@ func TestSubtopicRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	repo := NewPgRepository()
 	now := time.Now().UTC()

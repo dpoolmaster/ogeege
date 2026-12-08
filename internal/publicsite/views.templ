@@ -211,8 +211,8 @@ templ LandingView(page *LandingPage) {
 					if page.Year != nil {
 						<p>Год экзамена { intString(page.Year.Year) }, учебный год { page.Year.AcademicYearLabel() }, длительность { intString(page.Year.DurationMinutes) } минут.</p>
 						@ui.Table(ui.TableProps{
-							Head: []string{"№", "Часть", "Тип ответа", "Баллы"},
-							Rows: kimRows(page.KimNumbers),
+							Head:    []string{"№", "Часть", "Тип ответа", "Баллы"},
+							Rows:    kimRows(page.KimNumbers),
 							Caption: "Структура экзамена",
 						})
 					} else {
@@ -289,56 +289,68 @@ templ BankView(page *BankPage) {
 				<p>Год экзамена { intString(page.Year.Year) }, учебный год { page.Year.AcademicYearLabel() }.</p>
 			}
 		</hgroup>
-		<form method="get" action="/bank" hx-get="/hx/bank" hx-target="#bank-results" hx-push-url="true" class="v-form v-bank-filter">
-			<div class="v-grid-3">
-				<div class="v-field">
-					<label for="field-exam">Трек</label>
-					<select id="field-exam" name="exam">
-						<option value="">Все треки</option>
-						for _, exam := range page.Exams {
-							<option value={ exam.Code } selected?={ exam.Code == page.Filter.ExamCode }>{ exam.Title }</option>
-						}
-					</select>
-				</div>
-				@ui.Field(ui.FieldProps{Label: "Номер КИМ", Name: "kim", Type: "number", Value: intString(page.Filter.KimNumber)})
-				<div class="v-field">
-					<label for="field-topic">Тема</label>
-					if page.Exam == nil {
-						<select id="field-topic" name="topic" disabled>
-							<option value="">Сначала выберите трек</option>
-						</select>
-					} else {
-						<select id="field-topic" name="topic">
-							<option value="">Все темы</option>
-							for _, topic := range page.FilterTopics {
-								<option value={ topic.ID.String() } selected?={ page.Filter.TopicID != nil && *page.Filter.TopicID == topic.ID }>{ topicOptionLabel(topic) }</option>
-							}
-						</select>
-					}
-				</div>
-			</div>
-			@ui.Button(ui.ButtonProps{Label: "Показать задания", Type: "submit", Variant: ui.ButtonPrimary})
-		</form>
-		<div class="v-bank-layout">
-			<div id="bank-results">
-				@BankResultsView(page)
-			</div>
-			<aside class="v-bank-aside">
-				<h2 class="v-bank-aside__title">Фильтры</h2>
-				<p>Выбранные фильтры сохраняются в адресе — ссылкой можно поделиться.</p>
-				@ui.Button(ui.ButtonProps{Label: "Сбросить фильтры", Href: "/bank", Variant: ui.ButtonGhost, Size: ui.ButtonSmall})
-			</aside>
+		<div id="bank-body">
+			@bankBody(page)
 		</div>
 	}
+}
+
+// BankBodyView — HTMX-фрагмент банка. Форма фильтра входит во фрагмент:
+// иначе при смене трека список тем остаётся прежним.
+templ BankBodyView(page *BankPage) {
+	@bankBody(page)
+}
+
+templ bankBody(page *BankPage) {
+	<form method="get" action="/bank" hx-get="/bank" hx-target="#bank-body" hx-push-url="true" hx-trigger="submit, change from:#field-exam" class="v-form v-bank-filter">
+		<div class="v-grid-3">
+			<div class="v-field">
+				<label for="field-exam">Трек</label>
+				<select id="field-exam" name="exam">
+					<option value="">Все треки</option>
+					for _, exam := range page.Exams {
+						<option value={ exam.Code } selected?={ exam.Code == page.Filter.ExamCode }>{ exam.Title }</option>
+					}
+				</select>
+			</div>
+			@ui.Field(ui.FieldProps{Label: "Номер КИМ", Name: "kim", Type: "number", Value: optionalInt(page.Filter.KimNumber)})
+			<div class="v-field">
+				<label for="field-topic">Тема</label>
+				if page.Exam == nil {
+					<select id="field-topic" name="topic" disabled>
+						<option value="">Сначала выберите трек</option>
+					</select>
+				} else {
+					<select id="field-topic" name="topic">
+						<option value="">Все темы</option>
+						for _, topic := range page.FilterTopics {
+							<option value={ topic.ID.String() } selected?={ page.Filter.TopicID != nil && *page.Filter.TopicID == topic.ID }>{ topicOptionLabel(topic) }</option>
+						}
+					</select>
+				}
+			</div>
+		</div>
+		@ui.Button(ui.ButtonProps{Label: "Показать задания", Type: "submit", Variant: ui.ButtonPrimary})
+	</form>
+	<div class="v-bank-layout">
+		<div id="bank-results">
+			@BankResultsView(page)
+		</div>
+		<aside class="v-bank-aside">
+			<h2 class="v-bank-aside__title">Фильтры</h2>
+			<p>Выбранные фильтры сохраняются в адресе — ссылкой можно поделиться.</p>
+			@ui.Button(ui.ButtonProps{Label: "Сбросить фильтры", Href: "/bank", Variant: ui.ButtonGhost, Size: ui.ButtonSmall})
+		</aside>
+	</div>
 }
 
 templ BankResultsView(page *BankPage) {
 	if len(page.Tasks) == 0 {
 		@ui.EmptyState(ui.EmptyStateProps{
-			Title: "Подходящих заданий пока нет",
-			Text: "Попробуйте изменить фильтры или выберите другой трек.",
+			Title:       "Подходящих заданий пока нет",
+			Text:        "Попробуйте изменить фильтры или выберите другой трек.",
 			ActionLabel: "Сбросить фильтры",
-			ActionHref: "/bank",
+			ActionHref:  "/bank",
 		})
 	} else {
 		<p class="v-result-count">Найдено: { intString(len(page.Tasks)) }</p>
@@ -387,9 +399,9 @@ templ TaskView(page *TaskPage) {
 				</form>
 				if page.Result != nil {
 					@ui.ResultPanel(ui.ResultPanelProps{
-						Correct: page.Result.Correct,
-						Text: page.Result.Explanation,
-						NextHref: "/bank",
+						Correct:   page.Result.Correct,
+						Text:      page.Result.Explanation,
+						NextHref:  "/bank",
 						NextLabel: "К банку заданий",
 					})
 				}
@@ -548,8 +560,8 @@ templ DemoResultView(result *DemoResult, brand string, viewer Viewer) {
 			}
 		</div>
 		@ui.Table(ui.TableProps{
-			Head: []string{"Тема", "Верно", "Всего"},
-			Rows: topicRows(result.Topics),
+			Head:    []string{"Тема", "Верно", "Всего"},
+			Rows:    topicRows(result.Topics),
 			Caption: "Разбивка результата по темам",
 		})
 		if viewer.SignedIn {
@@ -660,11 +672,11 @@ templ ErrorView(status int, message string, brand string, viewer Viewer) {
 			<h1>{ intString(status) }</h1>
 		</hgroup>
 		@ui.EmptyState(ui.EmptyStateProps{
-			Title: message,
-			Text: "Проверьте адрес страницы или вернитесь на главную.",
+			Title:       message,
+			Text:        "Проверьте адрес страницы или вернитесь на главную.",
 			ActionLabel: "На главную",
-			ActionHref: "/",
-			Error: true,
+			ActionHref:  "/",
+			Error:       true,
 		})
 	}
 }
@@ -683,10 +695,10 @@ templ DemoUnavailableView(exams []content.Exam, brand string, viewer Viewer) {
 			<h1>Демо-диагностика</h1>
 		</hgroup>
 		@ui.EmptyState(ui.EmptyStateProps{
-			Title: "Для выбранного трека пока недостаточно опубликованных заданий",
-			Text: "Выберите другой трек.",
+			Title:       "Для выбранного трека пока недостаточно опубликованных заданий",
+			Text:        "Выберите другой трек.",
 			ActionLabel: "К выбору трека",
-			ActionHref: "/diagnostics/demo",
+			ActionHref:  "/diagnostics/demo",
 		})
 		<div class="v-card-grid">
 			for _, exam := range exams {

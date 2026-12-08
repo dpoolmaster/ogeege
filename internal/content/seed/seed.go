@@ -133,13 +133,31 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		return nil
 	}
 
-	parent, err := ensureTopic(ctx, service, exam.ID, nil, "algebra", "Алгебра", 1)
+	// Демонстрационное дерево создаётся только для пустого трека. Если у трека
+	// уже есть структура (например, дерево кодификатора), второе дерево с теми
+	// же названиями создавать нельзя: темы-дубли разводят задания и фильтры.
+	existing, err := service.ListTopics(ctx, content.TopicFilter{ExamID: &exam.ID, Limit: 1})
 	if err != nil {
-		return err
+		return fmt.Errorf("прочитать темы трека: %w", err)
 	}
-	child, err := ensureTopic(ctx, service, exam.ID, &parent.ID, "numbers", "Числа и вычисления", 1)
-	if err != nil {
-		return err
+
+	var demoTopic *content.Topic
+	if len(existing) == 0 {
+		parent, err := ensureTopic(ctx, service, exam.ID, nil, "algebra", "Алгебра", 1)
+		if err != nil {
+			return err
+		}
+		child, err := ensureTopic(ctx, service, exam.ID, &parent.ID, "numbers", "Числа и вычисления", 1)
+		if err != nil {
+			return err
+		}
+		demoTopic = &child
+
+		for _, topic := range []content.Topic{parent, child} {
+			if err := ensureTheory(ctx, service, topic); err != nil {
+				return err
+			}
+		}
 	}
 
 	topicsByKim, err := kimTopics(ctx, service, kimNumbers)
@@ -147,8 +165,8 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 		return err
 	}
 
-	for _, topic := range []content.Topic{parent, child} {
-		if err := ensureTheory(ctx, service, topic); err != nil {
+	if demoTopic != nil {
+		if err := linkDemoTopic(ctx, service, kimNumbers, topicsByKim, *demoTopic); err != nil {
 			return err
 		}
 	}
@@ -168,6 +186,25 @@ func seedTrack(ctx context.Context, service *content.Service, logger *slog.Logge
 	}
 
 	logger.Info("контент трека подготовлен", "code", spec.code, "year", year, "kim_numbers", len(kimNumbers), "tasks", len(published))
+
+	return nil
+}
+
+// linkDemoTopic связывает номера КИМ без темы с демонстрационной темой и
+// добавляет их в карту тем, чтобы для них создались демонстрационные задания.
+func linkDemoTopic(
+	ctx context.Context, service *content.Service, kimNumbers []content.KimNumber,
+	topicsByKim map[uuid.UUID]uuid.UUID, demoTopic content.Topic,
+) error {
+	for _, kim := range kimNumbers {
+		if _, ok := topicsByKim[kim.ID]; ok {
+			continue
+		}
+		if _, err := service.SetKimTopics(ctx, kim.ID, []content.KimTopicInput{{TopicID: demoTopic.ID, Weight: 1}}); err != nil {
+			return fmt.Errorf("связать номер КИМ %d с демонстрационной темой: %w", kim.Number, err)
+		}
+		topicsByKim[kim.ID] = demoTopic.ID
+	}
 
 	return nil
 }

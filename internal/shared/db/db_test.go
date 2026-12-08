@@ -98,7 +98,7 @@ func (f fakeStateReader) ReadMigrationState(context.Context) (MigrationState, er
 
 func TestOpenIntegration(t *testing.T) {
 	pool := openTestPool(t)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	if err := pool.Ping(context.Background()); err != nil {
 		t.Fatalf("ping: %v", err)
@@ -107,7 +107,7 @@ func TestOpenIntegration(t *testing.T) {
 
 func TestWithTxIntegration(t *testing.T) {
 	pool := openTestPool(t)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS public.tx_test`); err != nil {

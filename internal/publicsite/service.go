@@ -378,6 +378,17 @@ func orderTopicTree(topics []content.Topic) []content.Topic {
 	return result
 }
 
+// hasTopic сообщает, входит ли тема в загруженное дерево трека.
+func hasTopic(topics []content.Topic, id uuid.UUID) bool {
+	for _, topic := range topics {
+		if topic.ID == id {
+			return true
+		}
+	}
+
+	return false
+}
+
 // topicOptionLabel добавляет отступ по уровню дерева.
 func topicOptionLabel(topic content.Topic) string {
 	prefix := ""
@@ -457,10 +468,9 @@ func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error
 	page.Exams = exams
 
 	taskFilter := content.TaskFilter{
-		Cursor:               filter.Cursor,
-		Limit:                limit,
-		Kinds:                supportedKinds(),
-		ExcludePublishedMock: true,
+		Cursor: filter.Cursor,
+		Limit:  limit,
+		Kinds:  supportedKinds(),
 	}
 
 	if strings.TrimSpace(filter.ExamCode) != "" {
@@ -494,18 +504,25 @@ func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error
 		}
 		page.FilterTopics = orderTopicTree(page.Topics)
 
-		if filter.KimNumber > 0 {
-			if page.Year == nil {
-				return nil, ErrNotFound
-			}
+		// Тема из прежнего трека не должна обнулять выдачу после смены фильтра.
+		if filter.TopicID != nil && !hasTopic(page.Topics, *filter.TopicID) {
+			filter.TopicID = nil
+			page.Filter.TopicID = nil
+		}
+
+		if filter.KimNumber > 0 && page.Year != nil {
 			kim, err := s.content.GetKimNumberByNumber(ctx, page.Year.ID, filter.KimNumber)
-			if err != nil {
-				if errors.Is(err, content.ErrNotFound) {
-					return nil, ErrNotFound
-				}
+			switch {
+			case errors.Is(err, content.ErrNotFound):
+				// Номер из прежнего трека: сбрасываем фильтр, а не отдаём 404
+				// посреди страницы.
+				filter.KimNumber = 0
+				page.Filter.KimNumber = 0
+			case err != nil:
 				return nil, err
+			default:
+				taskFilter.KimNumberID = &kim.ID
 			}
-			taskFilter.KimNumberID = &kim.ID
 		}
 	}
 
@@ -1186,6 +1203,15 @@ func answerKind(spec json.RawMessage) (string, error) {
 }
 
 func intString(value int) string {
+	return strconv.Itoa(value)
+}
+
+// optionalInt не выводит ноль в поле фильтра: пустое значение не попадает в адрес.
+func optionalInt(value int) string {
+	if value <= 0 {
+		return ""
+	}
+
 	return strconv.Itoa(value)
 }
 

@@ -223,7 +223,7 @@ func TestServiceIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	userID := uuid.New()
 	cleanup := func() {
@@ -416,7 +416,7 @@ func TestSetupGoalFailureIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	userID := uuid.New()
 	t.Cleanup(func() {
@@ -457,7 +457,7 @@ func TestResultNotReadyIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("открыть пул: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	userID := uuid.New()
 	examID := uuid.New()

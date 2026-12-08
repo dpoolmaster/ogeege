@@ -168,9 +168,17 @@ func TestHandlerBank(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), task.StatementMD) {
 		t.Fatalf("банк: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = perform(fixture.router, http.MethodGet, "/hx/bank?exam=oge_math", nil, nil)
+	request := httptest.NewRequest(http.MethodGet, "/bank?exam=oge_math", nil)
+	request.Header.Set("HX-Request", "true")
+	rec = httptest.NewRecorder()
+	fixture.router.ServeHTTP(rec, request)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "<html") {
 		t.Fatalf("HTMX-фрагмент банка: %d", rec.Code)
+	}
+	// Форма фильтра обязана приходить во фрагменте: иначе при смене трека
+	// список тем остаётся от прошлой загрузки страницы.
+	if !strings.Contains(rec.Body.String(), `id="field-topic"`) {
+		t.Fatal("HTMX-фрагмент банка не содержит фильтр тем")
 	}
 }
 
