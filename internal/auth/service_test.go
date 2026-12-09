@@ -326,6 +326,10 @@ func (f *fakeRepo) ListActiveAdminEmails(_ context.Context, _ db.Querier) ([]str
 	return emails, nil
 }
 
+func (f *fakeRepo) CountUsers(_ context.Context, _ db.Querier) (int, error) {
+	return len(f.usersByID), nil
+}
+
 func (f *fakeRepo) SearchUsers(_ context.Context, _ db.Querier, query string, cursor uuid.UUID, limit int) ([]User, error) {
 	query = strings.ToLower(strings.TrimSpace(query))
 	var users []User
@@ -1000,6 +1004,28 @@ func TestListActiveAdminEmails(t *testing.T) {
 	}
 	if len(emails) != 1 || emails[0] != "admin@example.ru" {
 		t.Fatalf("email = %v", emails)
+	}
+}
+
+func TestCountUsers(t *testing.T) {
+	env := newTestEnv()
+
+	count, err := env.service.CountUsers(context.Background())
+	if err != nil {
+		t.Fatalf("подсчёт пользователей: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("пользователей = %d, ожидалось 0", count)
+	}
+
+	env.register(t)
+
+	count, err = env.service.CountUsers(context.Background())
+	if err != nil {
+		t.Fatalf("подсчёт пользователей: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("пользователей = %d, ожидалось 1", count)
 	}
 }
 

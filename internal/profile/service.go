@@ -343,6 +343,7 @@ func (s *Service) GetSettings(ctx context.Context, userID uuid.UUID) (*Settings,
 			UserID:             userID,
 			EmailNotifications: true,
 			WeeklyReport:       true,
+			SessionReminders:   true,
 		}, nil
 	}
 
@@ -350,7 +351,7 @@ func (s *Service) GetSettings(ctx context.Context, userID uuid.UUID) (*Settings,
 }
 
 // SaveSettings сохраняет настройки уведомлений.
-func (s *Service) SaveSettings(ctx context.Context, userID uuid.UUID, emailNotifications, weeklyReport bool) (*Settings, error) {
+func (s *Service) SaveSettings(ctx context.Context, userID uuid.UUID, emailNotifications, weeklyReport, sessionReminders bool) (*Settings, error) {
 	now := s.clock.Now()
 	id, err := ids.New()
 	if err != nil {
@@ -362,6 +363,7 @@ func (s *Service) SaveSettings(ctx context.Context, userID uuid.UUID, emailNotif
 		UserID:             userID,
 		EmailNotifications: emailNotifications,
 		WeeklyReport:       weeklyReport,
+		SessionReminders:   sessionReminders,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}

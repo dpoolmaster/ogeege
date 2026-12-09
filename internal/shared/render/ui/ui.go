@@ -415,6 +415,8 @@ func CabinetNav(active string) []NavGroup {
 			{Label: "Тарифы", Href: "/app/billing", Active: active == "billing"},
 			{Label: "Подписка и платежи", Href: "/app/billing/history", Active: active == "history"},
 			{Label: "Цель", Href: "/app/goal", Active: active == "goal"},
+			{Label: "Уведомления", Href: "/app/notifications", Active: active == "notifications"},
+			{Label: "Настройки", Href: "/app/settings", Active: active == "settings"},
 		},
 	}}
 }

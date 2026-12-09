@@ -1584,3 +1584,31 @@ body {
     max-width: 100%;
   }
 }
+
+.admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-end;
+  margin-bottom: 1rem;
+}
+
+.admin-filters label {
+  margin: 0;
+}
+
+.admin-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+}
+
+.admin-card {
+  margin: 0;
+}
+
+.admin-metric {
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  margin: 0.25rem 0;
+}

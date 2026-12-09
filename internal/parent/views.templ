@@ -5,27 +5,8 @@ import (
 	"oge-ege/internal/shared/render/ui"
 )
 
-templ parentLayout(brand, title string) {
-	<!DOCTYPE html>
-	<html lang="ru">
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<title>{ render.DocumentTitle(title, brand) }</title>
-			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
-			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
-			<link rel="stylesheet" href={ render.StylesPath() }/>
-		</head>
-		<body>
-			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
-			{ children... }
-		</body>
-	</html>
-}
-
 templ ParentPage(data CabinetPageData) {
-	@parentLayout(data.Brand, "Кабинет родителя") {
+	@render.CabinetLayout(data.Brand, "Кабинет родителя", false) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     data.Brand,
 			PageTitle: "Кабинет родителя",
@@ -53,6 +34,7 @@ templ ParentPage(data CabinetPageData) {
 							<li>
 								<a class="v-btn v-btn--secondary v-btn--md" href={ "/parent/children/" + child.StudentUserID.String() }>{ child.StudentName }</a>
 								<form method="post" action={ "/parent/links/" + child.LinkID.String() + "/revoke" }>
+									<input type="hidden" name="csrf_token" value={ data.CSRF }/>
 									@ui.Button(ui.ButtonProps{Label: "Отозвать", Type: "submit", Variant: ui.ButtonDanger})
 								</form>
 							</li>
@@ -60,12 +42,50 @@ templ ParentPage(data CabinetPageData) {
 					</ul>
 				}
 			</section>
+
+			<section class="v-section" aria-labelledby="parent-notifications-title">
+				<div class="v-section__head">
+					<h2 id="parent-notifications-title">Уведомления</h2>
+				</div>
+				<p role="status" aria-live="polite" class="v-muted">
+					Непрочитанных: <strong>{ data.Unread }</strong>
+				</p>
+				if len(data.Notifications) == 0 {
+					@ui.EmptyState(ui.EmptyStateProps{
+						Title: "Уведомлений пока нет",
+						Text:  "Здесь появятся сообщения о готовности недельных отчётов.",
+					})
+				} else {
+					if data.Unread > 0 {
+						<form method="post" action="/parent/notifications/read-all" class="v-form">
+							<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+							@ui.Button(ui.ButtonProps{Label: "Отметить все прочитанными", Type: "submit", Variant: ui.ButtonSecondary})
+						</form>
+					}
+					<div class="v-card-grid">
+						for _, item := range data.Notifications {
+							@ui.Card(ui.CardProps{Title: item.Title, Meta: item.CreatedAt}) {
+								<p>{ item.Body }</p>
+								if item.Link != "" {
+									<a class="v-btn v-btn--ghost v-btn--md" href={ item.Link }>Открыть</a>
+								}
+								if item.Unread {
+									<form method="post" action={ "/parent/notifications/" + item.ID + "/read" } class="v-form">
+										<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+										@ui.Button(ui.ButtonProps{Label: "Отметить прочитанным", Type: "submit", Variant: ui.ButtonSecondary})
+									</form>
+								}
+							}
+						}
+					</div>
+				}
+			</section>
 		}
 	}
 }
 
 templ ChildPage(data ChildPageData) {
-	@parentLayout(data.Brand, "Прогресс ребёнка") {
+	@render.CabinetLayout(data.Brand, "Прогресс ребёнка", false) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     data.Brand,
 			PageTitle: "Прогресс ребёнка",
@@ -90,7 +110,7 @@ templ ChildPage(data ChildPageData) {
 					@childForecast(data.Child)
 					@childTopics(data.Child)
 					@childMocks(data.Child)
-					@childSettings(data.Child, data.Settings)
+					@childSettings(data.Child, data.Settings, data.CSRF)
 				}
 			}
 		}
@@ -184,12 +204,13 @@ templ childMocks(child *ChildProgress) {
 	</section>
 }
 
-templ childSettings(child *ChildProgress, settings *ReportSettings) {
+templ childSettings(child *ChildProgress, settings *ReportSettings, csrf string) {
 	<section class="v-section" aria-labelledby="child-settings-title">
 		<div class="v-section__head">
 			<h2 id="child-settings-title">Отчёты</h2>
 		</div>
 		<form method="post" action="/parent/reports" class="v-form">
+			<input type="hidden" name="csrf_token" value={ csrf }/>
 			<input type="hidden" name="link_id" value={ child.LinkID.String() }/>
 			<label>
 				<input type="checkbox" name="weekly_email" checked?={ settings != nil && settings.WeeklyEmail }/>
@@ -201,13 +222,14 @@ templ childSettings(child *ChildProgress, settings *ReportSettings) {
 }
 
 templ InvitePage(data InvitePageData) {
-	@parentLayout(data.Brand, "Приглашение родителя") {
+	@render.CabinetLayout(data.Brand, "Приглашение родителя", false) {
 		<main id="main-content" class="container auth-page">
 			<h1>Приглашение родителя</h1>
 			if data.State == string(InviteActive) {
 				<p>Подтвердите привязку, чтобы видеть прогресс подготовки ребёнка.</p>
 				if data.CanAccept {
 					<form method="post" action={ "/parent/invites/" + data.Token + "/accept" } class="v-form">
+						<input type="hidden" name="csrf_token" value={ data.CSRF }/>
 						@ui.Button(ui.ButtonProps{Label: "Подтвердить привязку", Type: "submit", Variant: ui.ButtonPrimary})
 					</form>
 				} else if data.Authenticated {

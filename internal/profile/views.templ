@@ -16,6 +16,46 @@ type PageViewData struct {
 	StatusLabel string
 }
 
+templ SettingsPage(data settingsPageData) {
+	@render.CabinetLayout(data.Brand, "Настройки", false) {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Настройки",
+			Nav:       ui.CabinetNav("settings"),
+		}) {
+			if data.Saved {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: "Настройки сохранены."})
+			}
+			if data.Error != "" {
+				@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.Error})
+			}
+			<section class="v-section" aria-labelledby="settings-title">
+				<div class="v-section__head">
+					<h2 id="settings-title">Уведомления</h2>
+				</div>
+				<form method="post" action="/app/settings" class="v-form">
+					<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+					<label>
+						<input type="checkbox" name="email_notifications" checked?={ data.Settings != nil && data.Settings.EmailNotifications }/>
+						Email-уведомления
+					</label>
+					<p class="v-muted">Обязательные письма о безопасности и оплате приходят независимо от этой настройки.</p>
+					<label>
+						<input type="checkbox" name="weekly_report" checked?={ data.Settings != nil && data.Settings.WeeklyReport }/>
+						Недельный отчёт
+					</label>
+					<label>
+						<input type="checkbox" name="session_reminders" checked?={ data.Settings != nil && data.Settings.SessionReminders }/>
+						Напоминания о запланированных занятиях
+					</label>
+					<p class="v-muted">Лента уведомлений остаётся доступной независимо от настроек email.</p>
+					@ui.Button(ui.ButtonProps{Label: "Сохранить", Type: "submit", Variant: ui.ButtonPrimary})
+				</form>
+			</section>
+		}
+	}
+}
+
 templ ProfilePageView(data PageViewData) {
 	@render.Layout(render.Chrome{Brand: data.Brand}, data.Title) {
 		<hgroup>

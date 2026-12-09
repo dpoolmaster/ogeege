@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -13,12 +14,14 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/shared/httpserver"
 )
 
 func newProfileRouter(env *testEnv, user *auth.User) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 
-	handler := NewHandler(env.service, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	csrf := httpserver.NewCSRF("test-secret", false, func(*gin.Context) string { return "profile" })
+	handler := NewHandler(env.service, csrf, slog.New(slog.NewTextHandler(io.Discard, nil)), "Верно")
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		auth.WithUser(c, user)
@@ -136,4 +139,137 @@ func performJSONRequest(t *testing.T, router *gin.Engine, method, path, body str
 	router.ServeHTTP(rec, req)
 
 	return rec
+}
+
+func TestUpdateSettingsSessionReminders(t *testing.T) {
+	env := newTestEnv()
+	user := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "student@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+	router := newProfileRouter(env, user)
+
+	rec := performJSONRequest(t, router, http.MethodPatch, "/api/me/settings", `{"session_reminders":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Settings struct {
+			EmailNotifications bool `json:"email_notifications"`
+			WeeklyReport       bool `json:"weekly_report"`
+			SessionReminders   bool `json:"session_reminders"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if body.Settings.SessionReminders {
+		t.Fatal("напоминания не отключены")
+	}
+	if !body.Settings.EmailNotifications || !body.Settings.WeeklyReport {
+		t.Fatalf("частичное обновление сбросило другие настройки: %+v", body.Settings)
+	}
+}
+
+func TestUpdateSettingsFull(t *testing.T) {
+	env := newTestEnv()
+	user := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "student@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+	router := newProfileRouter(env, user)
+
+	rec := performJSONRequest(t, router, http.MethodPatch, "/api/me/settings", `{"email_notifications":false,"weekly_report":false,"session_reminders":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	var body struct {
+		Settings struct {
+			EmailNotifications bool `json:"email_notifications"`
+			WeeklyReport       bool `json:"weekly_report"`
+			SessionReminders   bool `json:"session_reminders"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if body.Settings.EmailNotifications || body.Settings.WeeklyReport || body.Settings.SessionReminders {
+		t.Fatalf("настройки = %+v", body.Settings)
+	}
+}
+
+func newSettingsRouter(env *testEnv, user *auth.User) (*gin.Engine, *httpserver.CSRF) {
+	gin.SetMode(gin.TestMode)
+	csrf := httpserver.NewCSRF("test-secret", false, func(*gin.Context) string { return "profile" })
+	handler := NewHandler(env.service, csrf, slog.New(slog.NewTextHandler(io.Discard, nil)), "Верно")
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.WithUser(c, user)
+		c.Next()
+	})
+	router.Use(csrf.Middleware())
+	router.GET("/token", func(c *gin.Context) { c.String(http.StatusOK, csrf.Token(c)) })
+	handler.RegisterHTML(router)
+	return router, csrf
+}
+
+func fetchProfileToken(t *testing.T, router *gin.Engine) (string, *http.Cookie) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/token", nil))
+	token := strings.TrimSpace(rec.Body.String())
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "csrf_token" {
+			return token, cookie
+		}
+	}
+	t.Fatal("cookie CSRF не установлена")
+	return "", nil
+}
+
+func TestSettingsPageRendersAndSaves(t *testing.T) {
+	env := newTestEnv()
+	user := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "student@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+	router, _ := newSettingsRouter(env, user)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/settings", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, part := range []string{"Email-уведомления", "Недельный отчёт", "Напоминания о запланированных занятиях", `name="session_reminders"`, `name="csrf_token"`} {
+		if !strings.Contains(body, part) {
+			t.Fatalf("страница не содержит %q", part)
+		}
+	}
+
+	token, cookie := fetchProfileToken(t, router)
+	form := strings.NewReader("email_notifications=on&session_reminders=on")
+	req := httptest.NewRequest(http.MethodPost, "/app/settings", form)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-CSRF-Token", token)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d, тело %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Location") != "/app/settings?saved=1" {
+		t.Fatalf("Location = %q", rec.Header().Get("Location"))
+	}
+
+	settings, err := env.service.GetSettings(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("настройки: %v", err)
+	}
+	if !settings.EmailNotifications || settings.WeeklyReport || !settings.SessionReminders {
+		t.Fatalf("настройки = %+v", settings)
+	}
+}
+
+func TestSettingsPageRequiresCSRF(t *testing.T) {
+	env := newTestEnv()
+	user := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "student@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+	router, _ := newSettingsRouter(env, user)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/app/settings", strings.NewReader("email_notifications=on")))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("статус = %d", rec.Code)
+	}
 }

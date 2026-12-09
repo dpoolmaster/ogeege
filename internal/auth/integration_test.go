@@ -262,7 +262,7 @@ func TestMandatoryEmailsIgnoreNotificationSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("регистрация: %v", err)
 	}
-	if _, err := profileService.SaveSettings(ctx, user.ID, false, false); err != nil {
+	if _, err := profileService.SaveSettings(ctx, user.ID, false, false, true); err != nil {
 		t.Fatalf("настройки: %v", err)
 	}
 	if err := authService.RequestPasswordReset(ctx, email); err != nil {

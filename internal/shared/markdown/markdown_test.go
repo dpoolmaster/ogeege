@@ -25,6 +25,48 @@ func TestRenderSanitizesHTML(t *testing.T) {
 			absent:   "onclick",
 		},
 		{
+			name:     "удаляет onerror",
+			source:   `<img src="x" onerror="alert(1)">`,
+			contains: "<img",
+			absent:   "onerror",
+		},
+		{
+			name:     "удаляет javascript-ссылку",
+			source:   `<a href="javascript:alert(1)">Текст</a>`,
+			contains: "Текст",
+			absent:   "javascript:",
+		},
+		{
+			name:     "удаляет iframe",
+			source:   `<iframe src="https://evil.example"></iframe>Текст`,
+			contains: "Текст",
+			absent:   "<iframe",
+		},
+		{
+			name:     "удаляет object",
+			source:   `<object data="evil.swf"></object>Текст`,
+			contains: "Текст",
+			absent:   "<object",
+		},
+		{
+			name:     "удаляет embed",
+			source:   `<embed src="evil.swf">Текст`,
+			contains: "Текст",
+			absent:   "<embed",
+		},
+		{
+			name:     "удаляет форму",
+			source:   `<form action="/steal"><input name="secret"></form>Текст`,
+			contains: "Текст",
+			absent:   "<form",
+		},
+		{
+			name:     "удаляет svg",
+			source:   `<svg onload="alert(1)"><circle r="10"/></svg>Текст`,
+			contains: "Текст",
+			absent:   "<svg",
+		},
+		{
 			name:     "сохраняет разметку",
 			source:   "**жирный** и *курсив*\n\n- один\n- два",
 			contains: "<strong>жирный</strong>",

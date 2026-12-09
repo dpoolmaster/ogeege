@@ -10,6 +10,7 @@ import { gfm } from '@joplin/turndown-plugin-gfm'
 import { marked } from 'marked'
 import renderMathInElement from 'katex/contrib/auto-render'
 import { api } from '../api'
+import { sanitizeHtml } from '../sanitize'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -113,7 +114,7 @@ function renderPreview(markdown) {
     if (!preview.value) {
       return
     }
-    preview.value.innerHTML = marked.parse(markdown || '')
+    preview.value.innerHTML = sanitizeHtml(marked.parse(markdown || ''))
     renderMathInElement(preview.value, {
       delimiters: [
         { left: '$$', right: '$$', display: true },

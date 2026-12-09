@@ -22,6 +22,9 @@ const (
 	processBatchSize = 20
 	initialBackoff   = 10 * time.Second
 	maxErrorLength   = 500
+	// InAppPageSize — размер страницы ленты по умолчанию.
+	InAppPageSize = 20
+	maxInAppLimit = 100
 )
 
 // TxManager выполняет функцию в транзакции.
@@ -61,7 +64,7 @@ func (s *Service) Enqueue(ctx context.Context, q db.Querier, msg Message) error 
 		msg.Channel = ChannelEmail
 	}
 
-	if _, err := s.repo.GetActiveTemplate(ctx, q, msg.Template); err != nil {
+	if _, err := s.repo.GetActiveTemplate(ctx, q, msg.Template, msg.Channel); err != nil {
 		return err
 	}
 
@@ -91,12 +94,123 @@ func (s *Service) Enqueue(ctx context.Context, q db.Querier, msg Message) error 
 	return nil
 }
 
-// ErasePII заменяет прямые идентификаторы писем пользователя в outbox.
+// EnqueueInApp рендерит in-app шаблон и сохраняет уведомление в ленту.
+// Повтор с тем же dedup_key не создаёт дубль.
+func (s *Service) EnqueueInApp(ctx context.Context, q db.Querier, msg InAppMessage) error {
+	if err := msg.Validate(); err != nil {
+		return err
+	}
+
+	title, body, err := s.renderInApp(ctx, q, msg.Template, msg.Payload)
+	if err != nil {
+		return err
+	}
+
+	id, err := ids.New()
+	if err != nil {
+		return err
+	}
+
+	now := s.clock.Now()
+	item := &InAppNotification{
+		ID:        id,
+		UserID:    msg.UserID,
+		Code:      msg.Template,
+		Title:     title,
+		Body:      body,
+		Link:      strings.TrimSpace(msg.Link),
+		DedupKey:  msg.DedupKey,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+
+	if err := s.repo.InsertInApp(ctx, q, item); err != nil {
+		return fmt.Errorf("поставить in-app уведомление: %w", err)
+	}
+
+	return nil
+}
+
+// CountPendingOutbox возвращает число писем, ожидающих отправки.
+func (s *Service) CountPendingOutbox(ctx context.Context) (int, error) {
+	var count int
+	err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		var err error
+		count, err = s.repo.CountPendingOutbox(ctx, q)
+		return err
+	})
+
+	return count, err
+}
+
+// ListInApp возвращает страницу ленты пользователя и курсор следующей страницы.
+func (s *Service) ListInApp(ctx context.Context, userID uuid.UUID, cursor *InAppCursor, limit int) ([]InAppNotification, *InAppCursor, error) {
+	if limit <= 0 {
+		limit = InAppPageSize
+	}
+	if limit > maxInAppLimit {
+		limit = maxInAppLimit
+	}
+
+	var items []InAppNotification
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		var err error
+		items, err = s.repo.ListInApp(ctx, q, userID, cursor, limit)
+		return err
+	}); err != nil {
+		return nil, nil, err
+	}
+
+	var next *InAppCursor
+	if len(items) == limit {
+		last := items[len(items)-1]
+		next = &InAppCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+
+	return items, next, nil
+}
+
+// UnreadInAppCount возвращает число непрочитанных уведомлений пользователя.
+func (s *Service) UnreadInAppCount(ctx context.Context, userID uuid.UUID) (int, error) {
+	var count int
+	err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		var err error
+		count, err = s.repo.CountUnreadInApp(ctx, q, userID)
+		return err
+	})
+
+	return count, err
+}
+
+// MarkInAppRead идемпотентно отмечает своё уведомление прочитанным.
+func (s *Service) MarkInAppRead(ctx context.Context, userID, id uuid.UUID) error {
+	return s.tx.WithTx(ctx, func(q db.Querier) error {
+		return s.repo.MarkInAppRead(ctx, q, userID, id, s.clock.Now())
+	})
+}
+
+// MarkAllInAppRead отмечает все уведомления пользователя прочитанными.
+func (s *Service) MarkAllInAppRead(ctx context.Context, userID uuid.UUID) (int, error) {
+	var count int
+	err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		var err error
+		count, err = s.repo.MarkAllInAppRead(ctx, q, userID, s.clock.Now())
+		return err
+	})
+
+	return count, err
+}
+
+// ErasePII заменяет прямые идентификаторы писем и удаляет in-app ленту.
 func (s *Service) ErasePII(ctx context.Context, userID uuid.UUID) error {
 	recipient := fmt.Sprintf("deleted+%s@anonymized.invalid", userID)
 
 	return s.tx.WithTx(ctx, func(q db.Querier) error {
-		return s.repo.EraseRecipient(ctx, q, userID, recipient)
+		if err := s.repo.EraseRecipient(ctx, q, userID, recipient); err != nil {
+			return err
+		}
+
+		return s.repo.DeleteInAppByUser(ctx, q, userID)
 	})
 }
 
@@ -131,7 +245,7 @@ func (s *Service) ProcessDue(ctx context.Context) (int, error) {
 func (s *Service) processItem(ctx context.Context, q db.Querier, item *OutboxItem) {
 	attempts := item.Attempts + 1
 
-	templateRecord, err := s.repo.GetActiveTemplate(ctx, q, item.Template)
+	templateRecord, err := s.repo.GetActiveTemplate(ctx, q, item.Template, item.Channel)
 	if err != nil {
 		s.fail(ctx, q, item, attempts, "шаблон письма недоступен")
 		return
@@ -180,6 +294,27 @@ func (s *Service) fail(ctx context.Context, q db.Querier, item *OutboxItem, atte
 	}
 
 	s.logger.Warn("отправка письма отложена", "outbox_id", item.ID, "template", item.Template, "attempts", attempts, "status", string(StatusPending))
+}
+
+// renderInApp рендерит активный in-app шаблон в заголовок и простой текст.
+// Markdown не применяется: тело хранится как есть после подстановки payload.
+func (s *Service) renderInApp(ctx context.Context, q db.Querier, code string, payload map[string]any) (string, string, error) {
+	record, err := s.repo.GetActiveTemplate(ctx, q, code, ChannelInApp)
+	if err != nil {
+		return "", "", err
+	}
+
+	title, err := renderString(record.Subject, payload)
+	if err != nil {
+		return "", "", err
+	}
+
+	body, err := renderString(record.BodyMD, payload)
+	if err != nil {
+		return "", "", err
+	}
+
+	return strings.TrimSpace(title), strings.TrimSpace(body), nil
 }
 
 func renderTemplate(record *Template, payload map[string]any) (string, string, error) {

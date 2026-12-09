@@ -18,8 +18,10 @@ import (
 type Repository interface {
 	CreatePlan(ctx context.Context, q db.Querier, plan *Plan) error
 	GetActivePlan(ctx context.Context, q db.Querier, userID uuid.UUID) (*Plan, error)
+	ListActivePlans(ctx context.Context, q db.Querier, limit int) ([]Plan, error)
 	SupersedeActivePlans(ctx context.Context, q db.Querier, userID uuid.UUID, now time.Time) error
 	UpdatePlanLastReplanned(ctx context.Context, q db.Querier, planID uuid.UUID, now time.Time) error
+	CountPendingPlanItems(ctx context.Context, q db.Querier, userID uuid.UUID, weekStart time.Time, dayOfWeek int) (int, error)
 
 	CreateWeeks(ctx context.Context, q db.Querier, weeks []Week) error
 	ListWeeks(ctx context.Context, q db.Querier, planID uuid.UUID) ([]Week, error)
@@ -76,6 +78,7 @@ type Repository interface {
 	CountKimPlanItems(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (int, error)
 	CountExamYearSessions(ctx context.Context, q db.Querier, examYearID uuid.UUID) (int, error)
 	CountExamSessions(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
+	CountSessions(ctx context.Context, q db.Querier, from, to time.Time) (int, error)
 	CountExamPlans(ctx context.Context, q db.Querier, examID uuid.UUID) (int, error)
 	CountTrialSessions(ctx context.Context, q db.Querier, userID, examID uuid.UUID) (int, error)
 	UnlockLockedAnswers(ctx context.Context, q db.Querier, userID, examID uuid.UUID) ([]uuid.UUID, error)
@@ -114,6 +117,26 @@ const getActivePlanQuery = `
 SELECT ` + planColumns + `
 FROM learning.study_plans
 WHERE user_id = $1 AND status = 'active'
+`
+
+const listActivePlansQuery = `
+SELECT ` + planColumns + `
+FROM learning.study_plans
+WHERE status = 'active'
+ORDER BY created_at
+LIMIT $1
+`
+
+const countPendingPlanItemsQuery = `
+SELECT count(*)::int
+FROM learning.plan_items pi
+JOIN learning.plan_weeks pw ON pw.id = pi.week_id
+JOIN learning.study_plans sp ON sp.id = pw.plan_id
+WHERE sp.user_id = $1
+  AND sp.status = 'active'
+  AND pw.week_start = $2
+  AND pi.day_of_week = $3
+  AND pi.status = 'pending'
 `
 
 const supersedeActivePlansQuery = `
@@ -611,6 +634,55 @@ func (r *PgRepository) CreatePlan(ctx context.Context, q db.Querier, plan *Plan)
 // GetActivePlan возвращает активный план ученика.
 func (r *PgRepository) GetActivePlan(ctx context.Context, q db.Querier, userID uuid.UUID) (*Plan, error) {
 	return scanPlan(q.QueryRow(ctx, getActivePlanQuery, userID))
+}
+
+const countSessionsQuery = `
+SELECT count(*)::int
+FROM learning.sessions
+WHERE created_at >= $1 AND created_at < $2
+`
+
+// CountSessions считает учебные сессии за период.
+func (r *PgRepository) CountSessions(ctx context.Context, q db.Querier, from, to time.Time) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countSessionsQuery, from, to).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать сессии за период: %w", err)
+	}
+
+	return count, nil
+}
+
+// ListActivePlans возвращает активные планы пачкой для фоновой обработки.
+func (r *PgRepository) ListActivePlans(ctx context.Context, q db.Querier, limit int) ([]Plan, error) {
+	rows, err := q.Query(ctx, listActivePlansQuery, limit)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать активные планы: %w", err)
+	}
+	defer rows.Close()
+
+	var plans []Plan
+	for rows.Next() {
+		plan, err := scanPlan(rows)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, *plan)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать активные планы: %w", err)
+	}
+
+	return plans, nil
+}
+
+// CountPendingPlanItems считает невыполненные пункты на дату плана.
+func (r *PgRepository) CountPendingPlanItems(ctx context.Context, q db.Querier, userID uuid.UUID, weekStart time.Time, dayOfWeek int) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countPendingPlanItemsQuery, userID, weekStart, dayOfWeek).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать невыполненные пункты плана: %w", err)
+	}
+
+	return count, nil
 }
 
 // SupersedeActivePlans переводит активные планы в историю.

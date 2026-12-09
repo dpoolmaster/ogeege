@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 	"oge-ege/internal/learning"
 	"oge-ege/internal/review"
 	"oge-ege/internal/shared/db"
+	"oge-ege/internal/shared/httpserver"
 	"oge-ege/internal/shared/storage"
 )
 
@@ -454,5 +456,107 @@ func TestAdminHandlerReassignTasks(t *testing.T) {
 	}
 	if contentAdmin.reassigned == nil || contentAdmin.reassigned.TargetTopicID != target {
 		t.Fatalf("запрос не передан в контент: %+v", contentAdmin.reassigned)
+	}
+}
+
+func TestAdminMetricsHandlerRoles(t *testing.T) {
+	from := "2026-12-01"
+	to := "2026-12-09"
+
+	tests := []struct {
+		name       string
+		user       *auth.User
+		wantStatus int
+	}{
+		{name: "администратор", user: &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleAdmin, Status: auth.StatusActive}, wantStatus: http.StatusOK},
+		{name: "методист", user: &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist, Status: auth.StatusActive}, wantStatus: http.StatusOK},
+		{name: "аноним", user: nil, wantStatus: http.StatusUnauthorized},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+			service.SetMetricsProviders(
+				fakeUserCounter{count: 4},
+				fakeSessionCounter{count: 6},
+				fakePendingCounter{count: 2},
+				fakeAIUsage{cost: 1.25},
+			)
+			handler := NewHandler(&fakeContent{}, service, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				if test.user != nil {
+					auth.WithUser(c, test.user)
+				}
+				c.Next()
+			})
+			group := router.Group("/api/admin", auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin))
+			handler.Register(group)
+
+			rec := perform(t, router, http.MethodGet, "/api/admin/metrics?from="+from+"&to="+to, "")
+			if rec.Code != test.wantStatus {
+				t.Fatalf("статус = %d, тело %s", rec.Code, rec.Body.String())
+			}
+			if test.wantStatus == http.StatusOK {
+				var body struct {
+					Metrics struct {
+						Users         int     `json:"users"`
+						Sessions      int     `json:"sessions"`
+						PendingReview int     `json:"pending_review"`
+						AICost        float64 `json:"ai_cost"`
+					} `json:"metrics"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("ответ не JSON: %v", err)
+				}
+				if body.Metrics.Users != 4 || body.Metrics.Sessions != 6 || body.Metrics.PendingReview != 2 || body.Metrics.AICost != 1.25 {
+					t.Fatalf("метрики = %+v", body.Metrics)
+				}
+			}
+		})
+	}
+}
+
+func TestAdminMetricsHandlerInvalidRange(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+	service.SetMetricsProviders(fakeUserCounter{}, fakeSessionCounter{}, fakePendingCounter{}, nil)
+	handler := NewHandler(&fakeContent{}, service, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.WithUser(c, &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleAdmin, Status: auth.StatusActive})
+		c.Next()
+	})
+	group := router.Group("/api/admin")
+	handler.Register(group)
+
+	rec := perform(t, router, http.MethodGet, "/api/admin/metrics?from=not-a-date", "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+}
+
+func TestAdminUsersSearchRateLimited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+	handler := NewHandler(&fakeContent{}, service, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	limiter := httpserver.NewRateLimiter(1, time.Minute)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		auth.WithUser(c, &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleAdmin, Status: auth.StatusActive})
+		c.Next()
+	})
+	group := router.Group("/api/admin", auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin))
+	handler.RegisterAdminOnly(group, limiter.Middleware(httpserver.ClientIPKey))
+
+	first := perform(t, router, http.MethodGet, "/api/admin/users?query=test", "")
+	if first.Code != http.StatusOK {
+		t.Fatalf("первый запрос: статус = %d, тело %s", first.Code, first.Body.String())
+	}
+	second := perform(t, router, http.MethodGet, "/api/admin/users?query=test", "")
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("второй запрос: статус = %d", second.Code)
 	}
 }

@@ -50,6 +50,7 @@ type Settings struct {
 	UserID             uuid.UUID
 	EmailNotifications bool
 	WeeklyReport       bool
+	SessionReminders   bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }

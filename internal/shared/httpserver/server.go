@@ -18,14 +18,18 @@ type Options struct {
 	Pinger           Pinger
 	MigrationChecker ReadinessChecker
 	CSRF             gin.HandlerFunc
+	Metrics          gin.HandlerFunc
 	Routes           func(*gin.Engine)
 }
 
 // NewRouter создаёт Gin-роутер с обязательным набором middleware.
 func NewRouter(opts Options) *gin.Engine {
 	router := gin.New()
+	router.Use(RequestID())
+	if opts.Metrics != nil {
+		router.Use(opts.Metrics)
+	}
 	router.Use(
-		RequestID(),
 		Recovery(opts.Logger),
 		RequestLogger(opts.Logger),
 		SecurityHeaders(opts.Env),

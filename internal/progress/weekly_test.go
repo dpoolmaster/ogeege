@@ -126,10 +126,17 @@ func (w weeklyAccount) GetUser(context.Context, uuid.UUID) (*auth.User, error) {
 
 type capturedNotifier struct {
 	messages []notify.Message
+	inApp    []notify.InAppMessage
 }
 
 func (n *capturedNotifier) Enqueue(_ context.Context, _ db.Querier, msg notify.Message) error {
 	n.messages = append(n.messages, msg)
+
+	return nil
+}
+
+func (n *capturedNotifier) EnqueueInApp(_ context.Context, _ db.Querier, msg notify.InAppMessage) error {
+	n.inApp = append(n.inApp, msg)
 
 	return nil
 }
@@ -269,6 +276,34 @@ func TestBuildWeeklyReportDisabledEmails(t *testing.T) {
 	}
 	if len(notifier.messages) != 0 {
 		t.Fatalf("при отключённых письмах отправлено %d писем", len(notifier.messages))
+	}
+	if len(notifier.inApp) != 1 {
+		t.Fatalf("in-app при отключённых письмах = %d, ожидалось одно", len(notifier.inApp))
+	}
+}
+
+func TestBuildWeeklyReportInAppIndependentOfEmail(t *testing.T) {
+	service, _, notifier, userID := weeklyFixture()
+	service.settings = weeklySettings{
+		settings: profile.Settings{UserID: userID, EmailNotifications: false, WeeklyReport: true},
+		goal:     profile.StudyGoal{UserID: userID, ExamID: uuid.New(), ExamDate: time.Now().UTC().AddDate(0, 6, 0)},
+		record:   profile.Profile{UserID: userID, Timezone: "UTC"},
+	}
+	examYearID := uuid.New()
+	examID := service.settings.(weeklySettings).goal.ExamID
+	service.content = weeklyContent{
+		year: content.ExamYear{ID: examYearID, ExamID: examID, Status: content.StatusPublished},
+		exam: content.Exam{ID: examID, Title: "Трек", Subject: "math"},
+	}
+
+	if _, err := service.BuildWeeklyReport(context.Background(), userID, startOfWeek(time.Now().UTC())); err != nil {
+		t.Fatalf("отчёт: %v", err)
+	}
+	if len(notifier.messages) != 0 {
+		t.Fatalf("при отключённом email отправлено %d писем", len(notifier.messages))
+	}
+	if len(notifier.inApp) != 1 {
+		t.Fatalf("in-app при отключённом email = %d, ожидалось одно", len(notifier.inApp))
 	}
 }
 

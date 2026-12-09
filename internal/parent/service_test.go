@@ -2,6 +2,7 @@ package parent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -206,6 +207,12 @@ func (f *fakeNotifier) Enqueue(context.Context, db.Querier, notify.Message) erro
 	return nil
 }
 
+func (f *fakeNotifier) EnqueueInApp(context.Context, db.Querier, notify.InAppMessage) error {
+	f.count++
+
+	return nil
+}
+
 type fakeProgressProvider struct {
 	overview *progress.Overview
 	weekly   *progress.WeeklySummary
@@ -404,4 +411,79 @@ func TestProcessWeeklyReportsSkipsRevokedLink(t *testing.T) {
 
 func ptrTime(value time.Time) *time.Time {
 	return &value
+}
+
+type fakeInAppFeed struct {
+	items  []notify.InAppNotification
+	next   *notify.InAppCursor
+	unread int
+	marked int
+	markID uuid.UUID
+	err    error
+}
+
+func (f *fakeInAppFeed) ListInApp(context.Context, uuid.UUID, *notify.InAppCursor, int) ([]notify.InAppNotification, *notify.InAppCursor, error) {
+	return f.items, f.next, f.err
+}
+
+func (f *fakeInAppFeed) UnreadInAppCount(context.Context, uuid.UUID) (int, error) {
+	return f.unread, f.err
+}
+
+func (f *fakeInAppFeed) MarkInAppRead(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	f.markID = id
+
+	return f.err
+}
+
+func (f *fakeInAppFeed) MarkAllInAppRead(context.Context, uuid.UUID) (int, error) {
+	return f.marked, f.err
+}
+
+func TestInAppFeedWithoutProvider(t *testing.T) {
+	service := newTestService(&fakeParentRepo{}, fakeAccount{}, &fakeNotifier{}, fakeProgressProvider{})
+	parentID := uuid.Must(uuid.NewV7())
+
+	if items, next, err := service.InAppNotifications(context.Background(), parentID, nil, 10); err != nil || items != nil || next != nil {
+		t.Fatalf("лента без провайдера: items=%v next=%v err=%v", items, next, err)
+	}
+	if count, err := service.UnreadInAppCount(context.Background(), parentID); err != nil || count != 0 {
+		t.Fatalf("непрочитанные без провайдера: %d %v", count, err)
+	}
+	if err := service.MarkInAppRead(context.Background(), parentID, uuid.Must(uuid.NewV7())); !errors.Is(err, notify.ErrInAppNotFound) {
+		t.Fatalf("отметка без провайдера: %v", err)
+	}
+	if marked, err := service.MarkAllInAppRead(context.Background(), parentID); err != nil || marked != 0 {
+		t.Fatalf("отметить все без провайдера: %d %v", marked, err)
+	}
+}
+
+func TestInAppFeedDelegates(t *testing.T) {
+	feed := &fakeInAppFeed{
+		items:  []notify.InAppNotification{{ID: uuid.Must(uuid.NewV7()), Title: "Отчёт"}},
+		unread: 2,
+		marked: 2,
+	}
+	service := newTestService(&fakeParentRepo{}, fakeAccount{}, &fakeNotifier{}, fakeProgressProvider{})
+	service.SetInAppFeed(feed)
+	parentID := uuid.Must(uuid.NewV7())
+
+	items, _, err := service.InAppNotifications(context.Background(), parentID, nil, 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("лента: %d %v", len(items), err)
+	}
+	if count, err := service.UnreadInAppCount(context.Background(), parentID); err != nil || count != 2 {
+		t.Fatalf("непрочитанные: %d %v", count, err)
+	}
+
+	notificationID := uuid.Must(uuid.NewV7())
+	if err := service.MarkInAppRead(context.Background(), parentID, notificationID); err != nil {
+		t.Fatalf("отметить одно: %v", err)
+	}
+	if feed.markID != notificationID {
+		t.Fatalf("отмечен чужой идентификатор: %s", feed.markID)
+	}
+	if marked, err := service.MarkAllInAppRead(context.Background(), parentID); err != nil || marked != 2 {
+		t.Fatalf("отметить все: %d %v", marked, err)
+	}
 }

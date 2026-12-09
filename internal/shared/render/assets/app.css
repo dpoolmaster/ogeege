@@ -1642,3 +1642,18 @@ table th {
 	margin: 0;
 	flex: none;
 }
+
+/* Длинные названия тем в бейджах переносятся, чтобы не расширять страницу. */
+.v-task-card__top,
+.v-tag-list,
+.v-tag-link {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.v-task-card__top .v-badge,
+.v-tag-list .v-badge {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}

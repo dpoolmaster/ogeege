@@ -1,25 +1,119 @@
 package profile
 
 import (
+	"bytes"
 	"errors"
 	"log/slog"
 	"net/http"
 
+	"github.com/a-h/templ"
 	"github.com/gin-gonic/gin"
 
 	"oge-ege/internal/auth"
 	"oge-ege/internal/shared/httpserver"
 )
 
-// Handler обслуживает маршруты /api/me.
+// Handler обслуживает маршруты /api/me и экран настроек.
 type Handler struct {
 	service *Service
+	csrf    *httpserver.CSRF
 	logger  *slog.Logger
+	brand   string
 }
 
 // NewHandler создаёт HTTP-обработчик profile.
-func NewHandler(service *Service, logger *slog.Logger) *Handler {
-	return &Handler{service: service, logger: logger}
+func NewHandler(service *Service, csrf *httpserver.CSRF, logger *slog.Logger, brand string) *Handler {
+	return &Handler{service: service, csrf: csrf, logger: logger, brand: brand}
+}
+
+// RegisterHTML регистрирует HTML-экран настроек уведомлений.
+func (h *Handler) RegisterHTML(router gin.IRoutes) {
+	router.GET("/app/settings", h.ShowSettings)
+	router.POST("/app/settings", h.SubmitSettings)
+}
+
+// ShowSettings обрабатывает GET /app/settings.
+func (h *Handler) ShowSettings(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+
+	settings, err := h.service.GetSettings(c.Request.Context(), user.ID)
+	if err != nil {
+		h.logger.Error("не удалось прочитать настройки", "error", err)
+		h.renderHTML(c, http.StatusInternalServerError, SettingsPage(settingsPageData{
+			Brand: h.brand,
+			CSRF:  h.csrfToken(c),
+			Error: "Не удалось загрузить настройки.",
+		}))
+		return
+	}
+
+	h.renderHTML(c, http.StatusOK, SettingsPage(settingsPageData{
+		Brand:    h.brand,
+		CSRF:     h.csrfToken(c),
+		Settings: settings,
+		Saved:    c.Query("saved") == "1",
+	}))
+}
+
+// SubmitSettings обрабатывает POST /app/settings.
+func (h *Handler) SubmitSettings(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+
+	_, err := h.service.SaveSettings(
+		c.Request.Context(),
+		user.ID,
+		formBool(c.PostForm("email_notifications")),
+		formBool(c.PostForm("weekly_report")),
+		formBool(c.PostForm("session_reminders")),
+	)
+	if err != nil {
+		h.logger.Error("не удалось сохранить настройки", "error", err)
+		h.renderHTML(c, http.StatusUnprocessableEntity, SettingsPage(settingsPageData{
+			Brand: h.brand,
+			CSRF:  h.csrfToken(c),
+			Error: "Не удалось сохранить настройки.",
+		}))
+		return
+	}
+
+	c.Redirect(http.StatusSeeOther, "/app/settings?saved=1")
+}
+
+func formBool(value string) bool {
+	switch value {
+	case "on", "true", "1":
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Handler) renderHTML(c *gin.Context, status int, component templ.Component) {
+	var buf bytes.Buffer
+	if err := component.Render(c.Request.Context(), &buf); err != nil {
+		h.logger.Error("не удалось отрендерить настройки", "error", err)
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.Data(status, "text/html; charset=utf-8", buf.Bytes())
+}
+
+func (h *Handler) csrfToken(c *gin.Context) string {
+	if h.csrf == nil {
+		return ""
+	}
+
+	return h.csrf.Token(c)
 }
 
 // Me обрабатывает GET /api/me.
@@ -183,8 +277,12 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	if req.WeeklyReport != nil {
 		weeklyReport = *req.WeeklyReport
 	}
+	sessionReminders := current.SessionReminders
+	if req.SessionReminders != nil {
+		sessionReminders = *req.SessionReminders
+	}
 
-	settings, err := h.service.SaveSettings(c.Request.Context(), user.ID, emailNotifications, weeklyReport)
+	settings, err := h.service.SaveSettings(c.Request.Context(), user.ID, emailNotifications, weeklyReport, sessionReminders)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -265,5 +363,6 @@ func settingsResponse(settings *Settings) gin.H {
 	return gin.H{
 		"email_notifications": settings.EmailNotifications,
 		"weekly_report":       settings.WeeklyReport,
+		"session_reminders":   settings.SessionReminders,
 	}
 }

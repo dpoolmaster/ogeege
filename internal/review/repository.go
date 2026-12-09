@@ -20,6 +20,7 @@ type Repository interface {
 	GetQueue(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error)
 	GetQueueForUpdate(ctx context.Context, q db.Querier, id uuid.UUID) (*QueueItem, error)
 	ListQueue(ctx context.Context, q db.Querier, filter ListFilter) ([]QueueItem, error)
+	CountPending(ctx context.Context, q db.Querier) (int, error)
 	ListByRef(ctx context.Context, q db.Querier, refID uuid.UUID) ([]QueueItem, error)
 	Assign(ctx context.Context, q db.Querier, id, reviewerID uuid.UUID, now time.Time) (*QueueItem, error)
 	MarkReturned(ctx context.Context, q db.Querier, id, reviewerID uuid.UUID, now time.Time) (*QueueItem, error)
@@ -137,12 +138,28 @@ func (r *PgRepository) ListQueue(ctx context.Context, q db.Querier, filter ListF
 	return collectQueue(rows)
 }
 
+const countPendingQuery = `
+SELECT count(*)::int
+FROM review.queue
+WHERE status = 'pending'
+`
+
 const listByRefQuery = `
 SELECT ` + queueColumns + `
 FROM review.queue
 WHERE ref_id = $1
 ORDER BY created_at
 `
+
+// CountPending считает работы, ожидающие ручной проверки.
+func (r *PgRepository) CountPending(ctx context.Context, q db.Querier) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countPendingQuery).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать очередь проверки: %w", err)
+	}
+
+	return count, nil
+}
 
 // ListByRef возвращает работы по ответу.
 func (r *PgRepository) ListByRef(ctx context.Context, q db.Querier, refID uuid.UUID) ([]QueueItem, error) {

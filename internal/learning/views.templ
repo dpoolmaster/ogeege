@@ -7,31 +7,8 @@ import (
 	"oge-ege/internal/shared/render/ui"
 )
 
-templ CabinetLayout(brand, title string) {
-	<!DOCTYPE html>
-	<html lang="ru">
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<title>{ render.DocumentTitle(title, brand) }</title>
-			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
-			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/>
-			<link rel="stylesheet" href={ render.StylesPath() }/>
-			<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-			<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-			<script defer src="/static/public/public.js"></script>
-		</head>
-		<body>
-			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
-			{ children... }
-		</body>
-	</html>
-}
-
 templ TodayPage(brand string, data TodayData) {
-	@CabinetLayout(brand, "Сегодня") {
+	@render.CabinetLayout(brand, "Сегодня", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Сегодня",
@@ -66,7 +43,7 @@ templ TodayPage(brand string, data TodayData) {
 }
 
 templ GoalPage(brand string, data GoalPageData, csrf string) {
-	@CabinetLayout(brand, "Учебная цель") {
+	@render.CabinetLayout(brand, "Учебная цель", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Учебная цель",
@@ -129,7 +106,7 @@ templ GoalPage(brand string, data GoalPageData, csrf string) {
 }
 
 templ DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) {
-	@CabinetLayout(brand, "Диагностика") {
+	@render.CabinetLayout(brand, "Диагностика", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Диагностика",
@@ -163,7 +140,7 @@ templ DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) {
 }
 
 templ PracticePage(brand string, data PracticeStartData, csrf string) {
-	@CabinetLayout(brand, "Практика") {
+	@render.CabinetLayout(brand, "Практика", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Практика",
@@ -212,7 +189,7 @@ templ PracticePage(brand string, data PracticeStartData, csrf string) {
 }
 
 templ ReviewPage(brand string, data ReviewStartData, csrf string) {
-	@CabinetLayout(brand, "Работа над ошибками") {
+	@render.CabinetLayout(brand, "Работа над ошибками", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Работа над ошибками",
@@ -244,7 +221,7 @@ templ ReviewPage(brand string, data ReviewStartData, csrf string) {
 }
 
 templ TrialPage(brand string, data TrialStartData, csrf string) {
-	@CabinetLayout(brand, "Пробник") {
+	@render.CabinetLayout(brand, "Пробник", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Пробник",
@@ -303,7 +280,7 @@ templ TrialPage(brand string, data TrialStartData, csrf string) {
 }
 
 templ SessionPage(brand string, view SessionView, csrf string) {
-	@CabinetLayout(brand, sessionTitle(view.Session.Kind)) {
+	@render.CabinetLayout(brand, sessionTitle(view.Session.Kind), true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: sessionTitle(view.Session.Kind),
@@ -380,7 +357,7 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 }
 
 templ TrialSessionPage(brand string, view SessionView, csrf string) {
-	@CabinetLayout(brand, "Пробник") {
+	@render.CabinetLayout(brand, "Пробник", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Пробник",
@@ -502,7 +479,7 @@ templ part2ReviewCard(view ResultView, base string, csrf string) {
 }
 
 templ ResultPage(brand string, view ResultView, csrf string) {
-	@CabinetLayout(brand, sessionResultTitle(view.Session.Kind)) {
+	@render.CabinetLayout(brand, sessionResultTitle(view.Session.Kind), true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: sessionResultTitle(view.Session.Kind),
@@ -557,7 +534,7 @@ templ ResultPage(brand string, view ResultView, csrf string) {
 }
 
 templ TrialResultPage(brand string, view ResultView, csrf string) {
-	@CabinetLayout(brand, "Результат: пробник") {
+	@render.CabinetLayout(brand, "Результат: пробник", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Результат: пробник",
@@ -620,7 +597,7 @@ templ TrialResultPage(brand string, view ResultView, csrf string) {
 }
 
 templ GapsPage(brand string, view GapMapView, hasGoal bool) {
-	@CabinetLayout(brand, "Карта пробелов") {
+	@render.CabinetLayout(brand, "Карта пробелов", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Карта пробелов",
@@ -667,7 +644,7 @@ templ GapsPage(brand string, view GapMapView, hasGoal bool) {
 }
 
 templ PlanPage(brand string, view PlanView, csrf string) {
-	@CabinetLayout(brand, "План подготовки") {
+	@render.CabinetLayout(brand, "План подготовки", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "План подготовки",
@@ -748,7 +725,7 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 }
 
 templ ErrorPage(brand string, status int, message string) {
-	@CabinetLayout(brand, "Ошибка") {
+	@render.CabinetLayout(brand, "Ошибка", true) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     brand,
 			PageTitle: "Ошибка " + strconv.Itoa(status),

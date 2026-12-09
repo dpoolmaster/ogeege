@@ -139,6 +139,11 @@ func (s *Service) GetTx(ctx context.Context, q db.Querier, id uuid.UUID) (*Queue
 	return s.repo.GetQueue(ctx, q, id)
 }
 
+// CountPending возвращает число работ, ожидающих ручной проверки.
+func (s *Service) CountPending(ctx context.Context) (int, error) {
+	return s.repo.CountPending(ctx, s.db)
+}
+
 // ListByRef возвращает работы по ответу.
 func (s *Service) ListByRef(ctx context.Context, refID uuid.UUID) ([]QueueItem, error) {
 	return s.repo.ListByRef(ctx, s.db, refID)

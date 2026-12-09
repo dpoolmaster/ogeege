@@ -268,3 +268,62 @@ func linearChannel(value float64) float64 {
 
 	return math.Pow((value+0.055)/1.055, 2.4)
 }
+
+func TestCabinetLayoutUsesSelfHostedAssets(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Component(context.Background(), &buf, CabinetLayout("Верно", "Тест", true)); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	html := buf.String()
+	for _, part := range []string{PicoStylesPath(), KaTeXStylesPath(), KaTeXScriptPath(), KaTeXAutoRenderPath()} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("страница не содержит %q: %s", part, html)
+		}
+	}
+	if strings.Contains(html, "cdn.jsdelivr") {
+		t.Fatalf("страница содержит CDN: %s", html)
+	}
+}
+
+func TestStaticAssetHandlers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/static/pico/:file", PicoHandler())
+	router.GET("/static/katex/*file", KaTeXHandler())
+
+	tests := []struct {
+		path        string
+		wantStatus  int
+		contentType string
+	}{
+		{path: PicoStylesPath(), wantStatus: http.StatusOK, contentType: "text/css"},
+		{path: KaTeXStylesPath(), wantStatus: http.StatusOK, contentType: "text/css"},
+		{path: KaTeXScriptPath(), wantStatus: http.StatusOK, contentType: "text/javascript"},
+		{path: KaTeXAutoRenderPath(), wantStatus: http.StatusOK, contentType: "text/javascript"},
+		{path: "/static/katex/fonts/KaTeX_Main-Regular.woff2", wantStatus: http.StatusOK, contentType: "font/woff2"},
+		{path: "/static/pico/missing.css", wantStatus: http.StatusNotFound},
+		{path: "/static/katex/missing.js", wantStatus: http.StatusNotFound},
+		{path: "/static/katex/..%2f..%2fapp.css", wantStatus: http.StatusNotFound},
+		{path: "/static/pico/..%2f..%2fapp.css", wantStatus: http.StatusNotFound},
+		{path: "/static/katex/%2e%2e/%2e%2e/go.mod", wantStatus: http.StatusNotFound},
+	}
+
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))
+			if rec.Code != test.wantStatus {
+				t.Fatalf("статус = %d, ожидался %d", rec.Code, test.wantStatus)
+			}
+			if test.wantStatus == http.StatusOK {
+				if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, test.contentType) {
+					t.Fatalf("Content-Type = %q, ожидался %q", got, test.contentType)
+				}
+				if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, "immutable") {
+					t.Fatalf("Cache-Control = %q", got)
+				}
+			}
+		})
+	}
+}

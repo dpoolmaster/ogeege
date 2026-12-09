@@ -1,0 +1,62 @@
+package notify
+
+import (
+	"strconv"
+
+	"oge-ege/internal/shared/render"
+	"oge-ege/internal/shared/render/ui"
+)
+
+templ NotificationsPage(data InAppPageData) {
+	@render.CabinetLayout(data.Brand, "Уведомления", false) {
+		@ui.AppShell(ui.AppShellProps{
+			Brand:     data.Brand,
+			PageTitle: "Уведомления",
+			Nav:       ui.CabinetNav("notifications"),
+		}) {
+			@NotificationsFeed(data)
+		}
+	}
+}
+
+templ NotificationsFeed(data InAppPageData) {
+	<div id="notifications-feed" class="v-stack">
+		<p role="status" aria-live="polite" class="v-muted">
+			Непрочитанных: <strong>{ strconv.Itoa(data.Unread) }</strong>
+		</p>
+		if data.Error != "" {
+			@ui.EmptyState(ui.EmptyStateProps{Title: "Не удалось загрузить уведомления", Text: data.Error, Error: true})
+		} else if len(data.Items) == 0 {
+			@ui.EmptyState(ui.EmptyStateProps{
+				Title: "Уведомлений пока нет",
+				Text:  "Здесь появятся напоминания о занятиях и сообщения о готовности результатов.",
+			})
+		} else {
+			if data.Unread > 0 {
+				<form method="post" action="/app/notifications/read-all" hx-post="/hx/notifications/read-all" hx-target="#notifications-feed" hx-swap="outerHTML" class="v-form">
+					<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+					@ui.Button(ui.ButtonProps{Label: "Отметить все прочитанными", Type: "submit", Variant: ui.ButtonSecondary})
+				</form>
+			}
+			<div class="v-card-grid">
+				for _, item := range data.Items {
+					@ui.Card(ui.CardProps{Title: item.Title, Meta: item.CreatedAt}) {
+						<p>{ item.Body }</p>
+						if item.Link != "" {
+							<a class="v-btn v-btn--ghost v-btn--md" href={ item.Link }>Открыть</a>
+						}
+						if item.Unread {
+							<form method="post" action={ "/app/notifications/" + item.ID.String() + "/read" } hx-post={ "/hx/notifications/" + item.ID.String() + "/read" } hx-target="#notifications-feed" hx-swap="outerHTML" class="v-form">
+								<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+								@ui.Button(ui.ButtonProps{Label: "Отметить прочитанным", Type: "submit", Variant: ui.ButtonSecondary})
+							</form>
+						}
+					}
+				}
+			</div>
+			if data.NextCursor != "" {
+				<a class="v-btn v-btn--secondary v-btn--md" href={ "/app/notifications?cursor=" + data.NextCursor }>Показать ещё</a>
+			}
+		}
+	</div>
+}

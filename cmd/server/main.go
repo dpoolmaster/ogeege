@@ -36,6 +36,7 @@ import (
 	"oge-ege/internal/shared/httpserver"
 	"oge-ege/internal/shared/logging"
 	"oge-ege/internal/shared/mailer"
+	"oge-ege/internal/shared/metrics"
 	"oge-ege/internal/shared/render"
 	"oge-ege/internal/shared/storage"
 	"oge-ege/migrations"
@@ -197,21 +198,36 @@ func run() error {
 	csrf := httpserver.NewCSRF(cfg.App.SessionSecret, cfg.App.Env == "production", auth.SessionTokenFromRequest).
 		ExemptPaths("/webhooks/yookassa")
 	authHandler := auth.NewHandler(authService, csrf, profileService, logger, cfg.App.BrandName)
-	profileHandler := profile.NewHandler(profileService, logger)
+	profileHandler := profile.NewHandler(profileService, csrf, logger, cfg.App.BrandName)
+	notifyHandler := notify.NewHandler(notifyService, csrf, func(c *gin.Context) (uuid.UUID, bool) {
+		user, ok := auth.CurrentUser(c)
+		if !ok {
+			return uuid.Nil, false
+		}
+
+		return user.ID, true
+	}, logger, cfg.App.BrandName)
 	learningService := learning.NewServiceWithProviders(
 		learning.NewPgRepository(), pool, txManager, clk, profileService, contentService,
 		aiService, reviewService, nil, logger,
 	)
 	learningService.ConfigureAI(cfg.AI.ConfidenceAutoApprove, cfg.AI.ConfidenceHuman, cfg.AI.AuditShare)
+	learningService.EnableNotifications(profileService, authService, notifyService, cfg.Notify.ReminderHour)
 	learningService.SetEntitlements(billingService)
 	contentService.SetUsageChecker(learningService, profileService)
 	contentService.SetBillingUsageChecker(billingService)
 	contentService.SetImageUsageChecker(learningService)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
+	var adminAIUsage admin.AIUsageCounter
+	if cfg.AI.Enabled {
+		adminAIUsage = aiService
+	}
+	adminService.SetMetricsProviders(authService, learningService, reviewService, adminAIUsage)
 	adminService.SetSessionInspector(learningService)
 	adminService.SetTextGenerator(aiService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
+	reminderWorker := learning.NewReminderWorker(learningService, cfg.Notify.ReminderInterval, logger)
 	billingService.SetUnlocker(learningService)
 	billingHandler := billing.NewHandler(billingService, logger, cfg.App.BrandName, cfg.Billing.Enabled, cfg.Billing.TestMode)
 
@@ -230,7 +246,8 @@ func run() error {
 		progressService, authService, profileService, notifyService, cfg.App.BaseURL, logger,
 	)
 	profileService.SetPIIErasers(notifyService, authService, parentService, billingService)
-	parentHandler := parent.NewHandler(parentService, logger, cfg.App.BrandName)
+	parentService.SetInAppFeed(notifyService)
+	parentHandler := parent.NewHandler(parentService, csrf, logger, cfg.App.BrandName)
 	parentWorker := parent.NewWorker(parentService, reportInterval, logger)
 
 	importWorker := fipi.NewWorker(contentService, func(job *content.ImportJob) *fipi.Pipeline {
@@ -302,6 +319,29 @@ func run() error {
 
 	loginLimiter := httpserver.NewRateLimiter(cfg.RateLimit.LoginPerMin, time.Minute)
 	apiLimiter := httpserver.NewRateLimiter(cfg.RateLimit.APIPerMin, time.Minute)
+	sensitiveLimiter := httpserver.NewRateLimiter(cfg.RateLimit.SensitivePerMin, time.Minute)
+	appMetrics := metrics.New(metrics.Options{
+		Logger: logger,
+		OutboxPending: func(ctx context.Context) (float64, error) {
+			count, err := notifyService.CountPendingOutbox(ctx)
+			return float64(count), err
+		},
+		ReviewPending: func(ctx context.Context) (float64, error) {
+			count, err := reviewService.CountPending(ctx)
+			return float64(count), err
+		},
+		AIDailyCost: func(ctx context.Context) (float64, error) {
+			if !cfg.AI.Enabled {
+				return 0, nil
+			}
+			usage, err := aiService.Usage(ctx)
+			if err != nil {
+				return 0, err
+			}
+			return usage.Cost, nil
+		},
+		AIDailyBudget: func() float64 { return cfg.AI.DailyBudget },
+	})
 
 	router := httpserver.NewRouter(httpserver.Options{
 		Env:          cfg.App.Env,
@@ -319,8 +359,9 @@ func run() error {
 		Pinger:           pool,
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
+		Metrics:          appMetrics.Middleware(),
 		Routes: func(router *gin.Engine) {
-			registerRoutes(router, cfg.App.BrandName, authService, authHandler, profileHandler, learningHandler, progressHandler, parentHandler, billingHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter)
+			registerRoutes(router, cfg, appMetrics, cfg.App.BrandName, authService, authHandler, profileHandler, notifyHandler, learningHandler, progressHandler, parentHandler, billingHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter, sensitiveLimiter)
 		},
 	})
 
@@ -335,6 +376,7 @@ func run() error {
 	defer stopWorker()
 	go notifyWorker.Run(workerCtx)
 	go sessionWorker.Run(workerCtx)
+	go reminderWorker.Run(workerCtx)
 	go reviewWorker.Run(workerCtx)
 	go importWorker.Run(workerCtx)
 	go maintenanceWorker.Run(workerCtx)
@@ -375,10 +417,13 @@ func run() error {
 
 func registerRoutes(
 	router *gin.Engine,
+	cfg *config.Config,
+	appMetrics *metrics.Metrics,
 	brand string,
 	authService *auth.Service,
 	authHandler *auth.Handler,
 	profileHandler *profile.Handler,
+	notifyHandler *notify.Handler,
 	learningHandler *learning.Handler,
 	progressHandler *progress.Handler,
 	parentHandler *parent.Handler,
@@ -390,8 +435,10 @@ func registerRoutes(
 	storageStore storage.Store,
 	loginLimiter *httpserver.RateLimiter,
 	apiLimiter *httpserver.RateLimiter,
+	sensitiveLimiter *httpserver.RateLimiter,
 ) {
 	loginLimit := loginLimiter.Middleware(httpserver.ClientIPKey)
+	sensitiveLimit := sensitiveLimiter.Middleware(httpserver.ClientIPKey)
 
 	api := router.Group("/api", apiLimiter.Middleware(httpserver.ClientIPKey))
 
@@ -399,6 +446,11 @@ func registerRoutes(
 	router.GET(render.TrialTimerPath(), render.TrialTimerHandler())
 	router.GET(render.FaviconPath(), render.FaviconHandler())
 	router.GET("/static/fonts/:file", render.FontsHandler())
+	router.GET("/static/pico/:file", render.PicoHandler())
+	router.GET("/static/katex/*file", render.KaTeXHandler())
+	if cfg.Metrics.Enabled {
+		router.GET("/metrics", gin.WrapH(appMetrics.Handler(cfg.Metrics.Token)))
+	}
 
 	router.GET("/account", auth.AuthPage(authService), authHandler.ShowAccount)
 	router.GET("/logout", auth.AuthPage(authService), authHandler.ShowLogout)
@@ -408,41 +460,43 @@ func registerRoutes(
 	router.POST("/login", loginLimit, authHandler.SubmitLogin)
 	router.GET("/register", authHandler.ShowRegister)
 	router.POST("/register", loginLimit, authHandler.SubmitRegister)
-	router.GET("/verify-email", authHandler.ShowVerifyEmail)
-	router.POST("/verify-email", loginLimit, authHandler.SubmitVerifyEmail)
-	router.POST("/resend-verification", loginLimit, authHandler.SubmitResendVerification)
-	router.GET("/password/reset", authHandler.ShowPasswordReset)
-	router.POST("/password/reset", loginLimit, authHandler.SubmitPasswordReset)
-	router.POST("/password/reset-request", loginLimit, authHandler.SubmitPasswordResetRequest)
+	router.GET("/verify-email", sensitiveLimit, authHandler.ShowVerifyEmail)
+	router.POST("/verify-email", sensitiveLimit, authHandler.SubmitVerifyEmail)
+	router.POST("/resend-verification", sensitiveLimit, authHandler.SubmitResendVerification)
+	router.GET("/password/reset", sensitiveLimit, authHandler.ShowPasswordReset)
+	router.POST("/password/reset", sensitiveLimit, authHandler.SubmitPasswordReset)
+	router.POST("/password/reset-request", sensitiveLimit, authHandler.SubmitPasswordResetRequest)
 
 	authRoutes := api.Group("/auth")
 	authRoutes.POST("/register", loginLimit, authHandler.Register)
 	authRoutes.POST("/login", loginLimit, authHandler.Login)
-	authRoutes.POST("/verify-email", loginLimit, authHandler.VerifyEmail)
-	authRoutes.POST("/resend-verification", loginLimit, authHandler.ResendVerification)
-	authRoutes.POST("/password/reset-request", loginLimit, authHandler.RequestPasswordReset)
-	authRoutes.POST("/password/reset", loginLimit, authHandler.ResetPassword)
+	authRoutes.POST("/verify-email", sensitiveLimit, authHandler.VerifyEmail)
+	authRoutes.POST("/resend-verification", sensitiveLimit, authHandler.ResendVerification)
+	authRoutes.POST("/password/reset-request", sensitiveLimit, authHandler.RequestPasswordReset)
+	authRoutes.POST("/password/reset", sensitiveLimit, authHandler.ResetPassword)
 
 	authRoutes.POST("/logout", auth.Auth(authService), authHandler.Logout)
-	authRoutes.POST("/password/change", auth.Auth(authService), authHandler.ChangePassword)
+	authRoutes.POST("/password/change", auth.Auth(authService), sensitiveLimit, authHandler.ChangePassword)
 
 	appPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleStudent))
 	learningHandler.RegisterHTML(appPages)
+	notifyHandler.RegisterHTML(appPages)
+	profileHandler.RegisterHTML(appPages)
 	progressHandler.RegisterHTML(appPages)
 	billingHandler.RegisterHTML(appPages)
-	parentHandler.RegisterStudentHTML(appPages)
+	parentHandler.RegisterStudentHTML(appPages, sensitiveLimit)
 
 	parentPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleParent))
-	parentHandler.RegisterHTML(parentPages)
+	parentHandler.RegisterHTML(parentPages, sensitiveLimit)
 
-	router.GET("/parent/invites/:token", auth.OptionalAuth(authService), parentHandler.ShowInvite)
+	router.GET("/parent/invites/:token", auth.OptionalAuth(authService), sensitiveLimit, parentHandler.ShowInvite)
 
 	learningAPI := api.Group("", auth.Auth(authService), auth.RequireRole(auth.RoleStudent))
 	learningHandler.RegisterJSON(learningAPI)
 	progressHandler.RegisterJSON(learningAPI)
 	billingHandler.RegisterJSON(learningAPI)
 
-	parentHandler.RegisterJSON(api.Group("", auth.Auth(authService)))
+	parentHandler.RegisterJSON(api.Group("", auth.Auth(authService)), sensitiveLimit)
 
 	me := api.Group("/me", auth.Auth(authService))
 	me.GET("", profileHandler.Me)
@@ -457,7 +511,7 @@ func registerRoutes(
 	adminGroup := api.Group("/admin", auth.Auth(authService), auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin))
 	adminHandler.Register(adminGroup)
 	adminOnly := adminGroup.Group("", auth.RequireRole(auth.RoleAdmin))
-	adminHandler.RegisterAdminOnly(adminOnly)
+	adminHandler.RegisterAdminOnly(adminOnly, sensitiveLimit)
 	billingHandler.RegisterAdmin(adminOnly)
 	maintenanceHandler.Register(adminOnly)
 

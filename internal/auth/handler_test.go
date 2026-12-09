@@ -6,8 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"oge-ege/internal/shared/httpserver"
 )
 
 func newTestRouter(env *testEnv) *gin.Engine {
@@ -214,4 +217,23 @@ func performJSONWithSession(t *testing.T, router *gin.Engine, method, path, body
 	router.ServeHTTP(rec, req)
 
 	return rec
+}
+
+func TestVerifyEmailRateLimited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	env := newTestEnv()
+	handler := NewHandler(env.service, nil, nil, discardLogger(), "")
+	limiter := httpserver.NewRateLimiter(1, time.Minute)
+
+	router := gin.New()
+	router.POST("/api/auth/verify-email", limiter.Middleware(httpserver.ClientIPKey), handler.VerifyEmail)
+
+	first := performJSON(t, router, http.MethodPost, "/api/auth/verify-email", `{"token":"invalid"}`)
+	if first.Code == http.StatusTooManyRequests {
+		t.Fatal("первый запрос не должен ограничиваться")
+	}
+	second := performJSON(t, router, http.MethodPost, "/api/auth/verify-email", `{"token":"invalid"}`)
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("статус = %d, ожидался 429", second.Code)
+	}
 }

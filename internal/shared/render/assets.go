@@ -16,6 +16,8 @@ const (
 	fontsPrefix    = "/static/fonts/"
 	faviconPath    = "/favicon.svg"
 	fontsDirName   = "fonts"
+	picoPrefix     = "/static/pico/"
+	katexPrefix    = "/static/katex/"
 )
 
 //go:embed assets
@@ -82,6 +84,78 @@ func FaviconHandler() gin.HandlerFunc {
 		c.Header("Cache-Control", "public, max-age=86400")
 		c.Data(http.StatusOK, "image/svg+xml", data)
 	}
+}
+
+// PicoHandler отдаёт self-host Pico CSS.
+func PicoHandler() gin.HandlerFunc {
+	return staticHandler("assets/pico")
+}
+
+// KaTeXHandler отдаёт self-host KaTeX (стили, скрипты и шрифты).
+func KaTeXHandler() gin.HandlerFunc {
+	return staticHandler("assets/katex")
+}
+
+func staticHandler(root string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		name := strings.TrimPrefix(c.Param("file"), "/")
+		cleaned := path.Clean("/" + name)
+		if cleaned == "/" || strings.Contains(cleaned, "..") {
+			c.Status(http.StatusNotFound)
+			return
+		}
+
+		relative := strings.TrimPrefix(cleaned, "/")
+		data, err := assetsFS.ReadFile(root + "/" + relative)
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+
+		contentType := mime.TypeByExtension(path.Ext(relative))
+		if contentType == "" {
+			contentType = fallbackContentType(relative)
+		}
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		c.Data(http.StatusOK, contentType, data)
+	}
+}
+
+func fallbackContentType(name string) string {
+	switch path.Ext(name) {
+	case ".woff2":
+		return "font/woff2"
+	case ".woff":
+		return "font/woff"
+	case ".ttf":
+		return "font/ttf"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "text/javascript; charset=utf-8"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+// PicoStylesPath возвращает путь к self-host Pico CSS.
+func PicoStylesPath() string {
+	return picoPrefix + "pico.min.css"
+}
+
+// KaTeXStylesPath возвращает путь к self-host стилям KaTeX.
+func KaTeXStylesPath() string {
+	return katexPrefix + "katex.min.css"
+}
+
+// KaTeXScriptPath возвращает путь к self-host скрипту KaTeX.
+func KaTeXScriptPath() string {
+	return katexPrefix + "katex.min.js"
+}
+
+// KaTeXAutoRenderPath возвращает путь к скрипту авторазметки KaTeX.
+func KaTeXAutoRenderPath() string {
+	return katexPrefix + "contrib/auto-render.min.js"
 }
 
 // StylesPath возвращает путь к общему CSS для подключения в layout.

@@ -149,11 +149,66 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/reviews/:id/decide", h.decideReview)
 
 	group.GET("/sessions/:id", h.getSession)
+
+	group.GET("/metrics", h.platformMetrics)
+}
+
+// platformMetrics возвращает показатели платформы за период.
+func (h *Handler) platformMetrics(c *gin.Context) {
+	from, to, err := parseMetricsRange(c)
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте период: даты в формате ГГГГ-ММ-ДД")
+		return
+	}
+
+	metrics, err := h.service.Metrics(c.Request.Context(), from, to)
+	if err != nil {
+		h.logger.Error("не удалось собрать метрики платформы", "error", err)
+		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Не удалось получить метрики")
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"metrics": gin.H{
+			"users":          metrics.Users,
+			"sessions":       metrics.Sessions,
+			"pending_review": metrics.PendingReview,
+			"ai_cost":        metrics.AICost,
+			"from":           metrics.From.Format("2006-01-02"),
+			"to":             metrics.To.AddDate(0, 0, -1).Format("2006-01-02"),
+		},
+	})
+}
+
+func parseMetricsRange(c *gin.Context) (time.Time, time.Time, error) {
+	now := time.Now().UTC()
+	from := now.AddDate(0, 0, -29)
+	to := now
+	if value := strings.TrimSpace(c.Query("from")); value != "" {
+		parsed, err := time.Parse("2006-01-02", value)
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+		from = parsed
+	}
+	if value := strings.TrimSpace(c.Query("to")); value != "" {
+		parsed, err := time.Parse("2006-01-02", value)
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+		to = parsed
+	}
+	if to.Before(from) {
+		return time.Time{}, time.Time{}, errors.New("конец периода раньше начала")
+	}
+
+	return from, to.AddDate(0, 0, 1), nil
 }
 
 // RegisterAdminOnly регистрирует маршруты, доступные только администратору.
-func (h *Handler) RegisterAdminOnly(group *gin.RouterGroup) {
-	group.GET("/users", h.listUsers)
+// searchLimit ограничивает поиск пользователей.
+func (h *Handler) RegisterAdminOnly(group *gin.RouterGroup, searchLimit ...gin.HandlerFunc) {
+	group.GET("/users", append(append([]gin.HandlerFunc{}, searchLimit...), h.listUsers)...)
 	group.PATCH("/users/:id", h.patchUser)
 	group.GET("/users/:id/sessions", h.listUserSessions)
 	group.GET("/audit", h.listAudit)

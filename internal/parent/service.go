@@ -38,9 +38,18 @@ type ProfileProvider interface {
 	GetProfile(ctx context.Context, userID uuid.UUID) (*profile.Profile, error)
 }
 
-// Notifier ставит письмо в outbox модуля notify.
+// Notifier ставит email и in-app уведомления модуля notify.
 type Notifier interface {
 	Enqueue(ctx context.Context, q db.Querier, msg notify.Message) error
+	EnqueueInApp(ctx context.Context, q db.Querier, msg notify.InAppMessage) error
+}
+
+// InAppFeed читает и отмечает in-app уведомления модуля notify.
+type InAppFeed interface {
+	ListInApp(ctx context.Context, userID uuid.UUID, cursor *notify.InAppCursor, limit int) ([]notify.InAppNotification, *notify.InAppCursor, error)
+	UnreadInAppCount(ctx context.Context, userID uuid.UUID) (int, error)
+	MarkInAppRead(ctx context.Context, userID, id uuid.UUID) error
+	MarkAllInAppRead(ctx context.Context, userID uuid.UUID) (int, error)
 }
 
 // TxManager выполняет функцию в транзакции.
@@ -58,6 +67,7 @@ type Service struct {
 	account  AccountProvider
 	profile  ProfileProvider
 	notifier Notifier
+	feed     InAppFeed
 	baseURL  string
 	logger   *slog.Logger
 }
@@ -87,6 +97,47 @@ func NewService(
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		logger:   logger,
 	}
+}
+
+// SetInAppFeed подключает чтение in-app ленты.
+func (s *Service) SetInAppFeed(feed InAppFeed) {
+	s.feed = feed
+}
+
+// InAppNotifications возвращает страницу ленты родителя.
+func (s *Service) InAppNotifications(ctx context.Context, parentID uuid.UUID, cursor *notify.InAppCursor, limit int) ([]notify.InAppNotification, *notify.InAppCursor, error) {
+	if s.feed == nil {
+		return nil, nil, nil
+	}
+
+	return s.feed.ListInApp(ctx, parentID, cursor, limit)
+}
+
+// UnreadInAppCount возвращает число непрочитанных уведомлений родителя.
+func (s *Service) UnreadInAppCount(ctx context.Context, parentID uuid.UUID) (int, error) {
+	if s.feed == nil {
+		return 0, nil
+	}
+
+	return s.feed.UnreadInAppCount(ctx, parentID)
+}
+
+// MarkInAppRead отмечает уведомление родителя прочитанным.
+func (s *Service) MarkInAppRead(ctx context.Context, parentID, id uuid.UUID) error {
+	if s.feed == nil {
+		return notify.ErrInAppNotFound
+	}
+
+	return s.feed.MarkInAppRead(ctx, parentID, id)
+}
+
+// MarkAllInAppRead отмечает все уведомления родителя прочитанными.
+func (s *Service) MarkAllInAppRead(ctx context.Context, parentID uuid.UUID) (int, error) {
+	if s.feed == nil {
+		return 0, nil
+	}
+
+	return s.feed.MarkAllInAppRead(ctx, parentID)
 }
 
 // CreateInvite создаёт одноразовое приглашение родителя от имени ученика.
@@ -445,25 +496,40 @@ func (s *Service) buildWeeklyReport(ctx context.Context, link Link, weekStart ti
 			return insertErr
 		}
 
+		linkPath := "/parent/children/" + link.StudentUserID.String()
+		payload := map[string]any{
+			"tasks":    fmt.Sprintf("%d", summary.Tasks),
+			"correct":  fmt.Sprintf("%d", summary.Correct),
+			"minutes":  fmt.Sprintf("%d", summary.Seconds/60),
+			"sessions": fmt.Sprintf("%d", summary.Sessions),
+			"summary":  parentReportSummary(summary),
+			"link":     linkPath,
+		}
+		dedupKey := fmt.Sprintf("parent_weekly:%s:%s:%s", link.ParentUserID, link.StudentUserID, weekStart.Format("2006-01-02"))
+
+		if err := s.notifier.EnqueueInApp(ctx, q, notify.InAppMessage{
+			UserID:   link.ParentUserID,
+			Template: notify.TemplateCodeWeeklyReport,
+			Payload:  payload,
+			Link:     linkPath,
+			DedupKey: dedupKey,
+		}); err != nil {
+			return err
+		}
+
 		parent, err := s.account.GetUser(ctx, link.ParentUserID)
 		if err != nil || parent == nil || parent.Email == "" {
 			return err
 		}
 
+		payload["link"] = s.baseURL + linkPath
 		return s.notifier.Enqueue(ctx, q, notify.Message{
 			UserID:    link.ParentUserID,
 			Channel:   notify.ChannelEmail,
 			Recipient: parent.Email,
 			Template:  notify.TemplateCodeWeeklyReport,
-			Payload: map[string]any{
-				"tasks":    fmt.Sprintf("%d", summary.Tasks),
-				"correct":  fmt.Sprintf("%d", summary.Correct),
-				"minutes":  fmt.Sprintf("%d", summary.Seconds/60),
-				"sessions": fmt.Sprintf("%d", summary.Sessions),
-				"summary":  parentReportSummary(summary),
-				"link":     s.baseURL + "/parent/children/" + link.StudentUserID.String(),
-			},
-			DedupKey: fmt.Sprintf("parent_weekly:%s:%s:%s", link.ParentUserID, link.StudentUserID, weekStart.Format("2006-01-02")),
+			Payload:   payload,
+			DedupKey:  dedupKey,
 		})
 	})
 	if err != nil {

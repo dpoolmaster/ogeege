@@ -13,16 +13,24 @@ import (
 	"oge-ege/internal/shared/db"
 )
 
-// Repository описывает хранилище outbox и шаблонов.
+// Repository описывает хранилище outbox, in-app ленты и шаблонов.
 type Repository interface {
 	InsertOutbox(ctx context.Context, q db.Querier, item *OutboxItem) error
-	GetActiveTemplate(ctx context.Context, q db.Querier, code string) (*Template, error)
+	GetActiveTemplate(ctx context.Context, q db.Querier, code string, channel Channel) (*Template, error)
 	FetchDue(ctx context.Context, q db.Querier, now time.Time, limit int) ([]OutboxItem, error)
 	MarkSent(ctx context.Context, q db.Querier, id uuid.UUID, now time.Time, attempts int) error
 	Reschedule(ctx context.Context, q db.Querier, id uuid.UUID, attempts int, scheduledAt time.Time, lastError string) error
 	MarkFailed(ctx context.Context, q db.Querier, id uuid.UUID, attempts int, lastError string) error
 	GetOutbox(ctx context.Context, q db.Querier, id uuid.UUID) (*OutboxItem, error)
 	EraseRecipient(ctx context.Context, q db.Querier, userID uuid.UUID, recipient string) error
+
+	CountPendingOutbox(ctx context.Context, q db.Querier) (int, error)
+	InsertInApp(ctx context.Context, q db.Querier, item *InAppNotification) error
+	ListInApp(ctx context.Context, q db.Querier, userID uuid.UUID, cursor *InAppCursor, limit int) ([]InAppNotification, error)
+	CountUnreadInApp(ctx context.Context, q db.Querier, userID uuid.UUID) (int, error)
+	MarkInAppRead(ctx context.Context, q db.Querier, userID, id uuid.UUID, now time.Time) error
+	MarkAllInAppRead(ctx context.Context, q db.Querier, userID uuid.UUID, now time.Time) (int, error)
+	DeleteInAppByUser(ctx context.Context, q db.Querier, userID uuid.UUID) error
 }
 
 const insertOutboxQuery = `
@@ -51,7 +59,7 @@ SELECT
     version,
     status
 FROM notify.templates
-WHERE code = $1 AND status = 'active' AND channel = 'email'
+WHERE code = $1 AND channel = $2 AND status = 'active'
 ORDER BY version DESC
 LIMIT 1
 `
@@ -123,6 +131,67 @@ SET recipient = $2, payload_json = '{}'::jsonb, dedup_key = NULL, updated_at = n
 WHERE user_id = $1
 `
 
+const countPendingOutboxQuery = `
+SELECT count(*)::int
+FROM notify.outbox
+WHERE status = 'pending'
+`
+
+const insertInAppQuery = `
+INSERT INTO notify.inapp (
+    id,
+    user_id,
+    code,
+    title,
+    body,
+    link,
+    dedup_key,
+    created_at,
+    updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+ON CONFLICT (dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING
+`
+
+const listInAppQuery = `
+SELECT
+    id,
+    user_id,
+    code,
+    title,
+    body,
+    link,
+    COALESCE(dedup_key, ''),
+    read_at,
+    created_at,
+    updated_at
+FROM notify.inapp
+WHERE user_id = $1
+  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $4
+`
+
+const countUnreadInAppQuery = `
+SELECT count(*)::int
+FROM notify.inapp
+WHERE user_id = $1 AND read_at IS NULL
+`
+
+const markInAppReadQuery = `
+UPDATE notify.inapp
+SET read_at = COALESCE(read_at, $3), updated_at = now()
+WHERE id = $1 AND user_id = $2
+RETURNING id
+`
+
+const markAllInAppReadQuery = `
+UPDATE notify.inapp
+SET read_at = $2, updated_at = now()
+WHERE user_id = $1 AND read_at IS NULL
+`
+
+const deleteInAppByUserQuery = `DELETE FROM notify.inapp WHERE user_id = $1`
+
 // PgRepository работает с PostgreSQL.
 type PgRepository struct{}
 
@@ -166,10 +235,10 @@ func (r *PgRepository) InsertOutbox(ctx context.Context, q db.Querier, item *Out
 	return nil
 }
 
-// GetActiveTemplate возвращает активную версию шаблона по коду.
-func (r *PgRepository) GetActiveTemplate(ctx context.Context, q db.Querier, code string) (*Template, error) {
+// GetActiveTemplate возвращает активную версию шаблона по коду и каналу.
+func (r *PgRepository) GetActiveTemplate(ctx context.Context, q db.Querier, code string, channel Channel) (*Template, error) {
 	var template Template
-	err := q.QueryRow(ctx, getActiveTemplateQuery, code).Scan(
+	err := q.QueryRow(ctx, getActiveTemplateQuery, code, string(channel)).Scan(
 		&template.ID,
 		&template.Code,
 		&template.Subject,
@@ -179,7 +248,7 @@ func (r *PgRepository) GetActiveTemplate(ctx context.Context, q db.Querier, code
 		&template.Status,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("активный шаблон %q не найден", code)
+		return nil, fmt.Errorf("активный шаблон %q для канала %q не найден", code, channel)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("прочитать шаблон %q: %w", code, err)
@@ -256,6 +325,123 @@ func (r *PgRepository) GetOutbox(ctx context.Context, q db.Querier, id uuid.UUID
 func (r *PgRepository) EraseRecipient(ctx context.Context, q db.Querier, userID uuid.UUID, recipient string) error {
 	if _, err := q.Exec(ctx, eraseRecipientQuery, userID, recipient); err != nil {
 		return fmt.Errorf("обезличить письма пользователя: %w", err)
+	}
+
+	return nil
+}
+
+// CountPendingOutbox считает письма, ожидающие отправки.
+func (r *PgRepository) CountPendingOutbox(ctx context.Context, q db.Querier) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countPendingOutboxQuery).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать письма в outbox: %w", err)
+	}
+
+	return count, nil
+}
+
+// InsertInApp сохраняет уведомление в ленте; дубликат по dedup_key игнорируется.
+func (r *PgRepository) InsertInApp(ctx context.Context, q db.Querier, item *InAppNotification) error {
+	var dedupKey *string
+	if item.DedupKey != "" {
+		dedupKey = &item.DedupKey
+	}
+
+	if _, err := q.Exec(ctx, insertInAppQuery,
+		item.ID,
+		item.UserID,
+		item.Code,
+		item.Title,
+		item.Body,
+		item.Link,
+		dedupKey,
+		item.CreatedAt,
+	); err != nil {
+		return fmt.Errorf("сохранить in-app уведомление: %w", err)
+	}
+
+	return nil
+}
+
+// ListInApp возвращает ленту пользователя в обратном хронологическом порядке.
+func (r *PgRepository) ListInApp(ctx context.Context, q db.Querier, userID uuid.UUID, cursor *InAppCursor, limit int) ([]InAppNotification, error) {
+	var cursorAt *time.Time
+	var cursorID uuid.UUID
+	if cursor != nil {
+		cursorAt = &cursor.CreatedAt
+		cursorID = cursor.ID
+	}
+
+	rows, err := q.Query(ctx, listInAppQuery, userID, cursorAt, cursorID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать in-app уведомления: %w", err)
+	}
+	defer rows.Close()
+
+	var items []InAppNotification
+	for rows.Next() {
+		var item InAppNotification
+		if err := rows.Scan(
+			&item.ID,
+			&item.UserID,
+			&item.Code,
+			&item.Title,
+			&item.Body,
+			&item.Link,
+			&item.DedupKey,
+			&item.ReadAt,
+			&item.CreatedAt,
+			&item.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать in-app уведомление: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать in-app уведомления: %w", err)
+	}
+
+	return items, nil
+}
+
+// CountUnreadInApp считает непрочитанные уведомления пользователя.
+func (r *PgRepository) CountUnreadInApp(ctx context.Context, q db.Querier, userID uuid.UUID) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countUnreadInAppQuery, userID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать непрочитанные уведомления: %w", err)
+	}
+
+	return count, nil
+}
+
+// MarkInAppRead идемпотентно отмечает одно уведомление прочитанным.
+func (r *PgRepository) MarkInAppRead(ctx context.Context, q db.Querier, userID, id uuid.UUID, now time.Time) error {
+	var found uuid.UUID
+	err := q.QueryRow(ctx, markInAppReadQuery, id, userID, now).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInAppNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("отметить уведомление прочитанным: %w", err)
+	}
+
+	return nil
+}
+
+// MarkAllInAppRead отмечает все непрочитанные уведомления пользователя.
+func (r *PgRepository) MarkAllInAppRead(ctx context.Context, q db.Querier, userID uuid.UUID, now time.Time) (int, error) {
+	tag, err := q.Exec(ctx, markAllInAppReadQuery, userID, now)
+	if err != nil {
+		return 0, fmt.Errorf("отметить все уведомления прочитанными: %w", err)
+	}
+
+	return int(tag.RowsAffected()), nil
+}
+
+// DeleteInAppByUser удаляет ленту пользователя при обезличивании.
+func (r *PgRepository) DeleteInAppByUser(ctx context.Context, q db.Querier, userID uuid.UUID) error {
+	if _, err := q.Exec(ctx, deleteInAppByUserQuery, userID); err != nil {
+		return fmt.Errorf("удалить in-app уведомления пользователя: %w", err)
 	}
 
 	return nil

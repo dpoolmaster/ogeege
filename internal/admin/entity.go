@@ -11,6 +11,16 @@ import (
 	"oge-ege/internal/auth"
 )
 
+// PlatformMetrics содержит показатели платформы без персональных данных.
+type PlatformMetrics struct {
+	Users         int
+	Sessions      int
+	PendingReview int
+	AICost        float64
+	From          time.Time
+	To            time.Time
+}
+
 // ErrForbidden возвращается при недостаточных правах.
 var ErrForbidden = errors.New("недостаточно прав")
 

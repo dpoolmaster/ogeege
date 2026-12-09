@@ -624,3 +624,18 @@ func (s *Service) ListRequests(ctx context.Context, filter RequestFilter) ([]Req
 func (s *Service) UsageHistory(ctx context.Context, filter UsageFilter) ([]UsageDaily, error) {
 	return s.repo.ListUsage(ctx, s.db, filter)
 }
+
+// UsageTotal возвращает суммарную стоимость AI за период.
+func (s *Service) UsageTotal(ctx context.Context, from, to time.Time) (float64, error) {
+	rows, err := s.UsageHistory(ctx, UsageFilter{From: from, To: to})
+	if err != nil {
+		return 0, err
+	}
+
+	total := 0.0
+	for _, row := range rows {
+		total += row.Cost
+	}
+
+	return total, nil
+}

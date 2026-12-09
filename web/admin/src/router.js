@@ -20,6 +20,7 @@ import MaintenanceView from './views/MaintenanceView.vue'
 import PlansView from './views/PlansView.vue'
 import SubscriptionsView from './views/SubscriptionsView.vue'
 import PaymentsView from './views/PaymentsView.vue'
+import MetricsView from './views/MetricsView.vue'
 
 const routes = [
   { path: '/', redirect: '/exams' },
@@ -43,7 +44,8 @@ const routes = [
   { path: '/maintenance', component: MaintenanceView },
   { path: '/plans', component: PlansView },
   { path: '/subscriptions', component: SubscriptionsView },
-  { path: '/payments', component: PaymentsView }
+  { path: '/payments', component: PaymentsView },
+  { path: '/metrics', component: MetricsView }
 ]
 
 export default createRouter({

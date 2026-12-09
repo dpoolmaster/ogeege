@@ -104,17 +104,18 @@ WHERE exam_id = $1
 `
 
 const getSettingsQuery = `
-SELECT id, user_id, email_notifications, weekly_report, created_at, updated_at
+SELECT id, user_id, email_notifications, weekly_report, session_reminders, created_at, updated_at
 FROM profile.settings
 WHERE user_id = $1
 `
 
 const upsertSettingsQuery = `
-INSERT INTO profile.settings (id, user_id, email_notifications, weekly_report, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $5)
+INSERT INTO profile.settings (id, user_id, email_notifications, weekly_report, session_reminders, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $6)
 ON CONFLICT (user_id) DO UPDATE SET
     email_notifications = EXCLUDED.email_notifications,
     weekly_report = EXCLUDED.weekly_report,
+    session_reminders = EXCLUDED.session_reminders,
     updated_at = EXCLUDED.updated_at
 `
 
@@ -298,6 +299,7 @@ func (r *PgRepository) GetSettings(ctx context.Context, q db.Querier, userID uui
 		&settings.UserID,
 		&settings.EmailNotifications,
 		&settings.WeeklyReport,
+		&settings.SessionReminders,
 		&settings.CreatedAt,
 		&settings.UpdatedAt,
 	)
@@ -314,7 +316,7 @@ func (r *PgRepository) GetSettings(ctx context.Context, q db.Querier, userID uui
 // UpsertSettings создаёт или обновляет настройки.
 func (r *PgRepository) UpsertSettings(ctx context.Context, q db.Querier, settings *Settings) error {
 	if _, err := q.Exec(ctx, upsertSettingsQuery,
-		settings.ID, settings.UserID, settings.EmailNotifications, settings.WeeklyReport, settings.UpdatedAt,
+		settings.ID, settings.UserID, settings.EmailNotifications, settings.WeeklyReport, settings.SessionReminders, settings.UpdatedAt,
 	); err != nil {
 		return fmt.Errorf("сохранить настройки: %w", err)
 	}

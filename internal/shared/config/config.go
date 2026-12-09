@@ -28,6 +28,20 @@ type Config struct {
 	Import    ImportConfig
 	Backup    BackupConfig
 	Billing   BillingConfig
+	Metrics   MetricsConfig
+	Notify    NotifyConfig
+}
+
+// MetricsConfig содержит настройки служебного маршрута Prometheus.
+type MetricsConfig struct {
+	Enabled bool
+	Token   string
+}
+
+// NotifyConfig содержит настройки фоновых напоминаний о сессиях.
+type NotifyConfig struct {
+	ReminderHour     int
+	ReminderInterval time.Duration
 }
 
 // BillingConfig содержит настройки платежей через YooKassa.
@@ -130,8 +144,9 @@ type S3Config struct {
 
 // RateLimitConfig содержит лимиты запросов в минуту.
 type RateLimitConfig struct {
-	LoginPerMin int
-	APIPerMin   int
+	LoginPerMin     int
+	APIPerMin       int
+	SensitivePerMin int
 }
 
 // Load читает конфигурацию из окружения и локального .env и валидирует её.
@@ -196,62 +211,67 @@ func loadDotEnv() error {
 }
 
 type rawConfig struct {
-	AppEnv                  string `env:"APP_ENV"`
-	AppBaseURL              string `env:"APP_BASE_URL"`
-	AppSessionSecret        string `env:"SESSION_SECRET"`
-	AppMigrationsDir        string `env:"MIGRATIONS_DIR"`
-	AppBrandName            string `env:"BRAND_NAME" env-default:"Верно"`
-	HTTPAddr                string `env:"HTTP_ADDR"`
-	HTTPReadTimeoutSeconds  string `env:"HTTP_READ_TIMEOUT_SECONDS" env-default:"10"`
-	HTTPWriteTimeoutSeconds string `env:"HTTP_WRITE_TIMEOUT_SECONDS" env-default:"15"`
-	HTTPShutdownTimeoutSecs string `env:"HTTP_SHUTDOWN_TIMEOUT_SECONDS" env-default:"10"`
-	HTTPMaxBodyBytes        string `env:"HTTP_MAX_BODY_BYTES" env-default:"1048576"`
-	DBURL                   string `env:"DATABASE_URL"`
-	DBMaxConns              string `env:"DB_MAX_CONNS"`
-	DBMinConns              string `env:"DB_MIN_CONNS"`
-	LogLevel                string `env:"LOG_LEVEL"`
-	SMTPHost                string `env:"SMTP_HOST"`
-	SMTPPort                string `env:"SMTP_PORT"`
-	SMTPUser                string `env:"SMTP_USER"`
-	SMTPPassword            string `env:"SMTP_PASSWORD"`
-	SMTPFrom                string `env:"SMTP_FROM"`
-	SMTPTLS                 string `env:"SMTP_TLS"`
-	S3Endpoint              string `env:"S3_ENDPOINT"`
-	S3Bucket                string `env:"S3_BUCKET"`
-	S3AccessKey             string `env:"S3_ACCESS_KEY"`
-	S3SecretKey             string `env:"S3_SECRET_KEY"`
-	S3Region                string `env:"S3_REGION"`
-	RateLimitLoginPerMin    string `env:"RATE_LIMIT_LOGIN_PER_MIN"`
-	RateLimitAPIPerMin      string `env:"RATE_LIMIT_API_PER_MIN"`
-	AIEnabled               string `env:"AI_ENABLED" env-default:"false"`
-	AIBaseURL               string `env:"AI_BASE_URL"`
-	AIAPIKey                string `env:"AI_API_KEY"`
-	AIModel                 string `env:"AI_MODEL"`
-	AITimeoutSeconds        string `env:"AI_TIMEOUT_SECONDS" env-default:"30"`
-	AIMaxRetries            string `env:"AI_MAX_RETRIES" env-default:"2"`
-	AITemperature           string `env:"AI_TEMPERATURE" env-default:"0"`
-	AIMaxTokens             string `env:"AI_MAX_TOKENS" env-default:"100000"`
-	AIDailyBudget           string `env:"AI_DAILY_BUDGET" env-default:"0"`
-	AIConfidenceAutoApprove string `env:"AI_CONFIDENCE_AUTO_APPROVE" env-default:"0.85"`
-	AIConfidenceHuman       string `env:"AI_CONFIDENCE_HUMAN" env-default:"0.6"`
-	AIAuditShare            string `env:"AI_AUDIT_SHARE" env-default:"0.1"`
-	AICostPer1KTokens       string `env:"AI_COST_PER_1K_TOKENS" env-default:"0"`
-	ReviewSLAHours          string `env:"REVIEW_SLA_HOURS" env-default:"48"`
-	ImportFipiBaseURL       string `env:"IMPORT_FIPI_BASE_URL" env-default:"https://ege.fipi.ru"`
-	ImportFipiOgeBaseURL    string `env:"IMPORT_FIPI_OGE_BASE_URL" env-default:"https://oge.fipi.ru"`
-	ImportSdamgiaBaseURL    string `env:"IMPORT_SDAMGIA_BASE_URL" env-default:"https://sdamgia.ru"`
-	ImportUserAgent         string `env:"IMPORT_USER_AGENT" env-default:"oge-ege-import/1.0"`
-	ImportWorkerInterval    string `env:"IMPORT_WORKER_INTERVAL_SECONDS" env-default:"30"`
-	BackupDir               string `env:"BACKUP_DIR" env-default:"/var/backups/oge-ege"`
-	BackupPgDumpPath        string `env:"BACKUP_PG_DUMP_PATH" env-default:"pg_dump"`
-	BackupTimeoutSeconds    string `env:"BACKUP_TIMEOUT_SECONDS" env-default:"3600"`
-	BackupWorkerInterval    string `env:"BACKUP_WORKER_INTERVAL_SECONDS" env-default:"30"`
-	BillingEnabled          string `env:"BILLING_ENABLED" env-default:"false"`
-	YooKassaShopID          string `env:"YOOKASSA_SHOP_ID"`
-	YooKassaSecretKey       string `env:"YOOKASSA_SECRET_KEY"`
-	YooKassaReturnURL       string `env:"YOOKASSA_RETURN_URL"`
-	YooKassaTestMode        string `env:"YOOKASSA_TEST_MODE" env-default:"true"`
-	YooKassaTimeoutSeconds  string `env:"YOOKASSA_TIMEOUT_SECONDS" env-default:"30"`
+	AppEnv                   string `env:"APP_ENV"`
+	AppBaseURL               string `env:"APP_BASE_URL"`
+	AppSessionSecret         string `env:"SESSION_SECRET"`
+	AppMigrationsDir         string `env:"MIGRATIONS_DIR"`
+	AppBrandName             string `env:"BRAND_NAME" env-default:"Верно"`
+	HTTPAddr                 string `env:"HTTP_ADDR"`
+	HTTPReadTimeoutSeconds   string `env:"HTTP_READ_TIMEOUT_SECONDS" env-default:"10"`
+	HTTPWriteTimeoutSeconds  string `env:"HTTP_WRITE_TIMEOUT_SECONDS" env-default:"15"`
+	HTTPShutdownTimeoutSecs  string `env:"HTTP_SHUTDOWN_TIMEOUT_SECONDS" env-default:"10"`
+	HTTPMaxBodyBytes         string `env:"HTTP_MAX_BODY_BYTES" env-default:"1048576"`
+	DBURL                    string `env:"DATABASE_URL"`
+	DBMaxConns               string `env:"DB_MAX_CONNS"`
+	DBMinConns               string `env:"DB_MIN_CONNS"`
+	LogLevel                 string `env:"LOG_LEVEL"`
+	SMTPHost                 string `env:"SMTP_HOST"`
+	SMTPPort                 string `env:"SMTP_PORT"`
+	SMTPUser                 string `env:"SMTP_USER"`
+	SMTPPassword             string `env:"SMTP_PASSWORD"`
+	SMTPFrom                 string `env:"SMTP_FROM"`
+	SMTPTLS                  string `env:"SMTP_TLS"`
+	S3Endpoint               string `env:"S3_ENDPOINT"`
+	S3Bucket                 string `env:"S3_BUCKET"`
+	S3AccessKey              string `env:"S3_ACCESS_KEY"`
+	S3SecretKey              string `env:"S3_SECRET_KEY"`
+	S3Region                 string `env:"S3_REGION"`
+	RateLimitLoginPerMin     string `env:"RATE_LIMIT_LOGIN_PER_MIN"`
+	RateLimitAPIPerMin       string `env:"RATE_LIMIT_API_PER_MIN"`
+	RateLimitSensitivePerMin string `env:"RATE_LIMIT_SENSITIVE_PER_MIN" env-default:"30"`
+	MetricsEnabled           string `env:"METRICS_ENABLED" env-default:"false"`
+	MetricsToken             string `env:"METRICS_TOKEN"`
+	NotifyReminderHour       string `env:"NOTIFY_REMINDER_HOUR" env-default:"18"`
+	NotifyReminderInterval   string `env:"NOTIFY_REMINDER_INTERVAL_SECONDS" env-default:"600"`
+	AIEnabled                string `env:"AI_ENABLED" env-default:"false"`
+	AIBaseURL                string `env:"AI_BASE_URL"`
+	AIAPIKey                 string `env:"AI_API_KEY"`
+	AIModel                  string `env:"AI_MODEL"`
+	AITimeoutSeconds         string `env:"AI_TIMEOUT_SECONDS" env-default:"30"`
+	AIMaxRetries             string `env:"AI_MAX_RETRIES" env-default:"2"`
+	AITemperature            string `env:"AI_TEMPERATURE" env-default:"0"`
+	AIMaxTokens              string `env:"AI_MAX_TOKENS" env-default:"100000"`
+	AIDailyBudget            string `env:"AI_DAILY_BUDGET" env-default:"0"`
+	AIConfidenceAutoApprove  string `env:"AI_CONFIDENCE_AUTO_APPROVE" env-default:"0.85"`
+	AIConfidenceHuman        string `env:"AI_CONFIDENCE_HUMAN" env-default:"0.6"`
+	AIAuditShare             string `env:"AI_AUDIT_SHARE" env-default:"0.1"`
+	AICostPer1KTokens        string `env:"AI_COST_PER_1K_TOKENS" env-default:"0"`
+	ReviewSLAHours           string `env:"REVIEW_SLA_HOURS" env-default:"48"`
+	ImportFipiBaseURL        string `env:"IMPORT_FIPI_BASE_URL" env-default:"https://ege.fipi.ru"`
+	ImportFipiOgeBaseURL     string `env:"IMPORT_FIPI_OGE_BASE_URL" env-default:"https://oge.fipi.ru"`
+	ImportSdamgiaBaseURL     string `env:"IMPORT_SDAMGIA_BASE_URL" env-default:"https://sdamgia.ru"`
+	ImportUserAgent          string `env:"IMPORT_USER_AGENT" env-default:"oge-ege-import/1.0"`
+	ImportWorkerInterval     string `env:"IMPORT_WORKER_INTERVAL_SECONDS" env-default:"30"`
+	BackupDir                string `env:"BACKUP_DIR" env-default:"/var/backups/oge-ege"`
+	BackupPgDumpPath         string `env:"BACKUP_PG_DUMP_PATH" env-default:"pg_dump"`
+	BackupTimeoutSeconds     string `env:"BACKUP_TIMEOUT_SECONDS" env-default:"3600"`
+	BackupWorkerInterval     string `env:"BACKUP_WORKER_INTERVAL_SECONDS" env-default:"30"`
+	BillingEnabled           string `env:"BILLING_ENABLED" env-default:"false"`
+	YooKassaShopID           string `env:"YOOKASSA_SHOP_ID"`
+	YooKassaSecretKey        string `env:"YOOKASSA_SECRET_KEY"`
+	YooKassaReturnURL        string `env:"YOOKASSA_RETURN_URL"`
+	YooKassaTestMode         string `env:"YOOKASSA_TEST_MODE" env-default:"true"`
+	YooKassaTimeoutSeconds   string `env:"YOOKASSA_TIMEOUT_SECONDS" env-default:"30"`
 }
 
 type validationErrors []string
@@ -319,6 +339,14 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 
 	rateLimitLogin := parseRequiredInt(&errs, "RATE_LIMIT_LOGIN_PER_MIN", raw.RateLimitLoginPerMin, 1, 100000)
 	rateLimitAPI := parseRequiredInt(&errs, "RATE_LIMIT_API_PER_MIN", raw.RateLimitAPIPerMin, 1, 100000)
+	rateLimitSensitive := parseInt(&errs, "RATE_LIMIT_SENSITIVE_PER_MIN", raw.RateLimitSensitivePerMin, 1, 100000)
+	metricsEnabled := parseBool(&errs, "METRICS_ENABLED", raw.MetricsEnabled)
+	metricsToken := strings.TrimSpace(raw.MetricsToken)
+	if metricsEnabled && appEnv == "production" && metricsToken == "" {
+		errs.addf("переменная METRICS_TOKEN обязательна при METRICS_ENABLED=true в production")
+	}
+	notifyReminderHour := parseInt(&errs, "NOTIFY_REMINDER_HOUR", raw.NotifyReminderHour, 0, 23)
+	notifyReminderInterval := parseInt(&errs, "NOTIFY_REMINDER_INTERVAL_SECONDS", raw.NotifyReminderInterval, 1, 86400)
 
 	aiEnabled := parseBool(&errs, "AI_ENABLED", raw.AIEnabled)
 	aiBaseURL := optionalString(raw.AIBaseURL, "")
@@ -421,8 +449,9 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 			Region:    s3Region,
 		},
 		RateLimit: RateLimitConfig{
-			LoginPerMin: rateLimitLogin,
-			APIPerMin:   rateLimitAPI,
+			LoginPerMin:     rateLimitLogin,
+			APIPerMin:       rateLimitAPI,
+			SensitivePerMin: rateLimitSensitive,
 		},
 		AI: AIConfig{
 			Enabled:               aiEnabled,
@@ -462,6 +491,14 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 			ReturnURL: yooKassaReturnURL,
 			TestMode:  yooKassaTestMode,
 			Timeout:   time.Duration(yooKassaTimeout) * time.Second,
+		},
+		Metrics: MetricsConfig{
+			Enabled: metricsEnabled,
+			Token:   metricsToken,
+		},
+		Notify: NotifyConfig{
+			ReminderHour:     notifyReminderHour,
+			ReminderInterval: time.Duration(notifyReminderInterval) * time.Second,
 		},
 	}, nil
 }

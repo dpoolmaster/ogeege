@@ -33,8 +33,14 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.SMTP.TLS {
 					t.Fatal("SMTP_TLS должен быть false")
 				}
-				if cfg.RateLimit.LoginPerMin != 10 || cfg.RateLimit.APIPerMin != 120 {
-					t.Fatalf("лимиты = %d/%d", cfg.RateLimit.LoginPerMin, cfg.RateLimit.APIPerMin)
+				if cfg.RateLimit.LoginPerMin != 10 || cfg.RateLimit.APIPerMin != 120 || cfg.RateLimit.SensitivePerMin != 30 {
+					t.Fatalf("лимиты = %d/%d/%d", cfg.RateLimit.LoginPerMin, cfg.RateLimit.APIPerMin, cfg.RateLimit.SensitivePerMin)
+				}
+				if cfg.Metrics.Enabled || cfg.Metrics.Token != "" {
+					t.Fatalf("метрики по умолчанию выключены, получено %+v", cfg.Metrics)
+				}
+				if cfg.Notify.ReminderHour != 18 || cfg.Notify.ReminderInterval.String() != "10m0s" {
+					t.Fatalf("напоминания по умолчанию = %d/%s", cfg.Notify.ReminderHour, cfg.Notify.ReminderInterval)
 				}
 				if cfg.App.BrandName != "Верно" {
 					t.Fatalf("BRAND_NAME = %q", cfg.App.BrandName)
@@ -87,6 +93,62 @@ func TestLoadFromEnv(t *testing.T) {
 			override:    map[string]string{"RATE_LIMIT_API_PER_MIN": "many"},
 			wantErr:     true,
 			errContains: []string{"RATE_LIMIT_API_PER_MIN", "целым числом"},
+		},
+		{
+			name:        "нулевой RATE_LIMIT_SENSITIVE_PER_MIN",
+			override:    map[string]string{"RATE_LIMIT_SENSITIVE_PER_MIN": "0"},
+			wantErr:     true,
+			errContains: []string{"RATE_LIMIT_SENSITIVE_PER_MIN", "диапазоне"},
+		},
+		{
+			name:     "свои настройки метрик и напоминаний",
+			override: map[string]string{"METRICS_ENABLED": "true", "METRICS_TOKEN": "secret", "NOTIFY_REMINDER_HOUR": "9", "NOTIFY_REMINDER_INTERVAL_SECONDS": "120", "RATE_LIMIT_SENSITIVE_PER_MIN": "5"},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if !cfg.Metrics.Enabled || cfg.Metrics.Token != "secret" {
+					t.Fatalf("метрики = %+v", cfg.Metrics)
+				}
+				if cfg.Notify.ReminderHour != 9 || cfg.Notify.ReminderInterval.String() != "2m0s" {
+					t.Fatalf("напоминания = %d/%s", cfg.Notify.ReminderHour, cfg.Notify.ReminderInterval)
+				}
+				if cfg.RateLimit.SensitivePerMin != 5 {
+					t.Fatalf("чувствительный лимит = %d", cfg.RateLimit.SensitivePerMin)
+				}
+			},
+		},
+		{
+			name:        "некорректный METRICS_ENABLED",
+			override:    map[string]string{"METRICS_ENABLED": "on"},
+			wantErr:     true,
+			errContains: []string{"METRICS_ENABLED", "true или false"},
+		},
+		{
+			name:        "час напоминания вне диапазона",
+			override:    map[string]string{"NOTIFY_REMINDER_HOUR": "24"},
+			wantErr:     true,
+			errContains: []string{"NOTIFY_REMINDER_HOUR", "диапазоне"},
+		},
+		{
+			name:        "нулевой интервал напоминаний",
+			override:    map[string]string{"NOTIFY_REMINDER_INTERVAL_SECONDS": "0"},
+			wantErr:     true,
+			errContains: []string{"NOTIFY_REMINDER_INTERVAL_SECONDS", "диапазоне"},
+		},
+		{
+			name:        "production метрики без токена",
+			override:    map[string]string{"APP_ENV": "production", "METRICS_ENABLED": "true", "METRICS_TOKEN": ""},
+			wantErr:     true,
+			errContains: []string{"METRICS_TOKEN", "production"},
+		},
+		{
+			name:     "production метрики с токеном",
+			override: map[string]string{"APP_ENV": "production", "METRICS_ENABLED": "true", "METRICS_TOKEN": "secret"},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if !cfg.Metrics.Enabled || cfg.Metrics.Token != "secret" {
+					t.Fatalf("метрики = %+v", cfg.Metrics)
+				}
+			},
 		},
 		{
 			name:        "нулевой RATE_LIMIT_LOGIN_PER_MIN",
@@ -284,33 +346,38 @@ func setFullEnv(t *testing.T, override map[string]string) {
 	t.Helper()
 
 	values := map[string]string{
-		"APP_ENV":                       "local",
-		"APP_BASE_URL":                  "http://localhost:8080",
-		"SESSION_SECRET":                "test-session-secret",
-		"MIGRATIONS_DIR":                "migrations",
-		"HTTP_ADDR":                     ":8080",
-		"HTTP_READ_TIMEOUT_SECONDS":     "10",
-		"HTTP_WRITE_TIMEOUT_SECONDS":    "15",
-		"HTTP_SHUTDOWN_TIMEOUT_SECONDS": "10",
-		"HTTP_MAX_BODY_BYTES":           "1048576",
-		"DATABASE_URL":                  "postgres://user:pass@localhost:5432/db",
-		"DB_MAX_CONNS":                  "20",
-		"DB_MIN_CONNS":                  "2",
-		"LOG_LEVEL":                     "info",
-		"SMTP_HOST":                     "localhost",
-		"SMTP_PORT":                     "1025",
-		"SMTP_USER":                     "",
-		"SMTP_PASSWORD":                 "",
-		"SMTP_FROM":                     "no-reply@example.ru",
-		"SMTP_TLS":                      "false",
-		"S3_ENDPOINT":                   "http://localhost:9000",
-		"S3_BUCKET":                     "oge-ege",
-		"S3_ACCESS_KEY":                 "minio",
-		"S3_SECRET_KEY":                 "minio123",
-		"S3_REGION":                     "us-east-1",
-		"RATE_LIMIT_LOGIN_PER_MIN":      "10",
-		"RATE_LIMIT_API_PER_MIN":        "120",
-		"BRAND_NAME":                    "Верно",
+		"APP_ENV":                          "local",
+		"APP_BASE_URL":                     "http://localhost:8080",
+		"SESSION_SECRET":                   "test-session-secret",
+		"MIGRATIONS_DIR":                   "migrations",
+		"HTTP_ADDR":                        ":8080",
+		"HTTP_READ_TIMEOUT_SECONDS":        "10",
+		"HTTP_WRITE_TIMEOUT_SECONDS":       "15",
+		"HTTP_SHUTDOWN_TIMEOUT_SECONDS":    "10",
+		"HTTP_MAX_BODY_BYTES":              "1048576",
+		"DATABASE_URL":                     "postgres://user:pass@localhost:5432/db",
+		"DB_MAX_CONNS":                     "20",
+		"DB_MIN_CONNS":                     "2",
+		"LOG_LEVEL":                        "info",
+		"SMTP_HOST":                        "localhost",
+		"SMTP_PORT":                        "1025",
+		"SMTP_USER":                        "",
+		"SMTP_PASSWORD":                    "",
+		"SMTP_FROM":                        "no-reply@example.ru",
+		"SMTP_TLS":                         "false",
+		"S3_ENDPOINT":                      "http://localhost:9000",
+		"S3_BUCKET":                        "oge-ege",
+		"S3_ACCESS_KEY":                    "minio",
+		"S3_SECRET_KEY":                    "minio123",
+		"S3_REGION":                        "us-east-1",
+		"RATE_LIMIT_LOGIN_PER_MIN":         "10",
+		"RATE_LIMIT_API_PER_MIN":           "120",
+		"RATE_LIMIT_SENSITIVE_PER_MIN":     "30",
+		"METRICS_ENABLED":                  "false",
+		"METRICS_TOKEN":                    "",
+		"NOTIFY_REMINDER_HOUR":             "18",
+		"NOTIFY_REMINDER_INTERVAL_SECONDS": "600",
+		"BRAND_NAME":                       "Верно",
 	}
 
 	for name, value := range values {

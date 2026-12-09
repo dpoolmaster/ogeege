@@ -36,12 +36,13 @@ templ pageLayout(seo SEOMetadata, crumbs []Breadcrumb, brand string, viewer View
 			<meta property="og:type" content="website"/>
 			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
 			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"/>
+			<link rel="stylesheet" href={ render.PicoStylesPath() }/>
+			<link rel="stylesheet" href={ render.KaTeXStylesPath() }/>
 			<link rel="stylesheet" href={ render.StylesPath() }/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false}'/>
 			<script defer src="/static/public/htmx.min.js"></script>
-			<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-			<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+			<script defer src={ render.KaTeXScriptPath() }></script>
+			<script defer src={ render.KaTeXAutoRenderPath() }></script>
 			<script defer src="/static/public/public.js"></script>
 		</head>
 		<body class="v-site">

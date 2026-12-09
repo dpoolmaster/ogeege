@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -143,6 +144,26 @@ type AccountDeleter interface {
 	DeleteAccount(ctx context.Context, userID uuid.UUID) error
 }
 
+// UserCounter считает учётные записи.
+type UserCounter interface {
+	CountUsers(ctx context.Context) (int, error)
+}
+
+// SessionCounter считает учебные сессии за период.
+type SessionCounter interface {
+	CountSessions(ctx context.Context, from, to time.Time) (int, error)
+}
+
+// PendingCounter считает работы в очереди ручной проверки.
+type PendingCounter interface {
+	CountPending(ctx context.Context) (int, error)
+}
+
+// AIUsageCounter считает стоимость AI за период.
+type AIUsageCounter interface {
+	UsageTotal(ctx context.Context, from, to time.Time) (float64, error)
+}
+
 // PromptAdmin описывает управление шаблонами промптов.
 type PromptAdmin interface {
 	ListTemplates(ctx context.Context, filter ai.TemplateFilter) ([]ai.Template, error)
@@ -199,6 +220,11 @@ type Service struct {
 	tx       TxManager
 	clock    clock.Clock
 	logger   *slog.Logger
+
+	userCounter    UserCounter
+	sessionCounter SessionCounter
+	pendingCounter PendingCounter
+	aiUsage        AIUsageCounter
 }
 
 // NewService создаёт сервис admin.
@@ -229,6 +255,52 @@ func (s *Service) SetSessionInspector(inspector SessionInspector) {
 // SetTextGenerator подключает генерацию текста по готовому промпту.
 func (s *Service) SetTextGenerator(generator TextGenerator) {
 	s.text = generator
+}
+
+// SetMetricsProviders подключает счётчики платформы для раздела метрик.
+// aiUsage может быть nil, если AI отключён: стоимость тогда равна нулю.
+func (s *Service) SetMetricsProviders(users UserCounter, sessions SessionCounter, pending PendingCounter, aiUsage AIUsageCounter) {
+	s.userCounter = users
+	s.sessionCounter = sessions
+	s.pendingCounter = pending
+	s.aiUsage = aiUsage
+}
+
+// Metrics собирает показатели платформы за период [from, to).
+func (s *Service) Metrics(ctx context.Context, from, to time.Time) (*PlatformMetrics, error) {
+	if s.userCounter == nil || s.sessionCounter == nil || s.pendingCounter == nil {
+		return nil, errors.New("метрики платформы не настроены")
+	}
+
+	users, err := s.userCounter.CountUsers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("посчитать пользователей: %w", err)
+	}
+	sessions, err := s.sessionCounter.CountSessions(ctx, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("посчитать сессии: %w", err)
+	}
+	pending, err := s.pendingCounter.CountPending(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("посчитать очередь проверки: %w", err)
+	}
+
+	cost := 0.0
+	if s.aiUsage != nil {
+		cost, err = s.aiUsage.UsageTotal(ctx, from, to)
+		if err != nil {
+			return nil, fmt.Errorf("посчитать стоимость AI: %w", err)
+		}
+	}
+
+	return &PlatformMetrics{
+		Users:         users,
+		Sessions:      sessions,
+		PendingReview: pending,
+		AICost:        cost,
+		From:          from,
+		To:            to,
+	}, nil
 }
 
 // SetAccountDeleter подключает сценарий полного обезличивания учётной записи.

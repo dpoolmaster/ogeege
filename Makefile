@@ -1,6 +1,6 @@
 COMPOSE = docker compose --project-directory . -f docker/docker-compose.yml
 
-.PHONY: up upd down run migrate-up migrate-down db-reset seed test lint build templ
+.PHONY: up upd down run migrate-up migrate-down db-reset seed test lint build templ verify-restore
 
 up:
 	$(COMPOSE) up
@@ -42,3 +42,6 @@ templ:
 	else \
 		echo "Нет .templ-файлов — генерация пропущена"; \
 	fi
+
+verify-restore:
+	./scripts/verify-restore.sh $(ARGS)

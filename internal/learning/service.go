@@ -15,9 +15,11 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/ai"
+	"oge-ege/internal/auth"
 	"oge-ege/internal/billing"
 	"oge-ege/internal/content"
 	"oge-ege/internal/grading"
+	"oge-ege/internal/notify"
 	"oge-ege/internal/profile"
 	"oge-ege/internal/review"
 	"oge-ege/internal/shared/clock"
@@ -58,6 +60,23 @@ func isFinalAnswerStatus(status AnswerStatus) bool {
 type GoalProvider interface {
 	GetCurrentGoal(ctx context.Context, userID uuid.UUID) (*profile.StudyGoal, error)
 	SaveGoal(ctx context.Context, userID uuid.UUID, in profile.GoalInput) (*profile.StudyGoal, error)
+}
+
+// ProfileProvider возвращает профиль и настройки ученика.
+type ProfileProvider interface {
+	GetProfile(ctx context.Context, userID uuid.UUID) (*profile.Profile, error)
+	GetSettings(ctx context.Context, userID uuid.UUID) (*profile.Settings, error)
+}
+
+// AccountProvider возвращает учётную запись для email-напоминания.
+type AccountProvider interface {
+	GetUser(ctx context.Context, id uuid.UUID) (*auth.User, error)
+}
+
+// Notifier ставит email и in-app уведомления.
+type Notifier interface {
+	Enqueue(ctx context.Context, q db.Querier, msg notify.Message) error
+	EnqueueInApp(ctx context.Context, q db.Querier, msg notify.InAppMessage) error
 }
 
 // ContentProvider предоставляет опубликованный контент из модуля content.
@@ -142,6 +161,11 @@ type Service struct {
 	shuffler     Shuffler
 	logger       *slog.Logger
 
+	profiles     ProfileProvider
+	accounts     AccountProvider
+	notifier     Notifier
+	reminderHour int
+
 	aiAutoApprove float64
 	aiHuman       float64
 	auditShare    float64
@@ -173,6 +197,19 @@ func NewServiceWithProviders(repo Repository, database db.Querier, tx TxManager,
 		aiHuman:       0.6,
 		auditShare:    0.1,
 	}
+}
+
+// CountSessions возвращает число учебных сессий за период.
+func (s *Service) CountSessions(ctx context.Context, from, to time.Time) (int, error) {
+	return s.repo.CountSessions(ctx, s.db, from, to)
+}
+
+// EnableNotifications подключает фоновые напоминания о сессиях.
+func (s *Service) EnableNotifications(profiles ProfileProvider, accounts AccountProvider, notifier Notifier, reminderHour int) {
+	s.profiles = profiles
+	s.accounts = accounts
+	s.notifier = notifier
+	s.reminderHour = reminderHour
 }
 
 // ConfigureAI задаёт пороги уверенности и долю выборочного аудита.

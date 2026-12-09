@@ -22,10 +22,23 @@ func TestSecurityHeadersCSP(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	policy := rec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(policy, "font-src 'self' data: https://cdn.jsdelivr.net") {
-		t.Fatalf("в CSP нет font-src для KaTeX: %q", policy)
+	for _, part := range []string{
+		"default-src 'self'",
+		"font-src 'self' data:",
+		"style-src 'self'",
+		"style-src-attr 'unsafe-inline'",
+		"script-src 'self'",
+		"connect-src 'self'",
+		"object-src 'none'",
+		"frame-src 'none'",
+	} {
+		if !strings.Contains(policy, part) {
+			t.Fatalf("в CSP нет %q: %q", part, policy)
+		}
 	}
-	if !strings.Contains(policy, "script-src 'self' https://cdn.jsdelivr.net") {
-		t.Fatalf("в CSP нет script-src для KaTeX: %q", policy)
+	for _, external := range []string{"cdn.jsdelivr.net", "http://", "https://"} {
+		if strings.Contains(policy, external) {
+			t.Fatalf("CSP содержит внешний источник %q: %q", external, policy)
+		}
 	}
 }

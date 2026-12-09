@@ -1,0 +1,42 @@
+groups:
+  - name: oge-ege
+    rules:
+      - alert: OgeEgeHigh5xxRate
+        expr: |
+          sum(rate(http_requests_total{status="5xx"}[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+          > 0.02
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Доля ответов 5xx выше 2%"
+          description: "Проверьте журналы приложения, базу данных и последние релизы. Рост 5xx может означать сбой зависимости."
+
+      - alert: OgeEgeReviewQueueBacklog
+        expr: review_queue_pending > 50
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Очередь ручной проверки больше 50 работ"
+          description: "Назначьте методистов на проверку или проверьте, не выросла ли доля ответов с низкой уверенностью AI."
+
+      - alert: OgeEgeOutboxBacklog
+        expr: notify_outbox_pending > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Очередь outbox больше 100 писем"
+          description: "Проверьте SMTP, журналы воркера отправки и ошибки в notify.outbox. Письма с исчерпанными попытками требуют ручного разбора."
+
+      - alert: OgeEgeAIDailyBudgetExceeded
+        expr: ai_daily_cost > ai_daily_budget and ai_daily_budget > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Суточный бюджет AI превышен"
+          description: "Проверьте журнал AI и стоимость запросов. При необходимости ограничьте AI или снизьте суточный бюджет."

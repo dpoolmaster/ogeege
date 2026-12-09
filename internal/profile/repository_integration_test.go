@@ -111,6 +111,7 @@ func TestPgRepositoryIntegration(t *testing.T) {
 		UserID:             userID,
 		EmailNotifications: false,
 		WeeklyReport:       true,
+		SessionReminders:   true,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}

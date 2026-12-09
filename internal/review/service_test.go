@@ -57,6 +57,10 @@ func (f *fakeRepo) ListQueue(_ context.Context, _ db.Querier, filter ListFilter)
 	}
 	return result, nil
 }
+func (f *fakeRepo) CountPending(_ context.Context, _ db.Querier) (int, error) {
+	return 0, nil
+}
+
 func (f *fakeRepo) ListByRef(_ context.Context, _ db.Querier, refID uuid.UUID) ([]QueueItem, error) {
 	var result []QueueItem
 	for _, item := range f.items {

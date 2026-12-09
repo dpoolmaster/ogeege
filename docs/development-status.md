@@ -27,17 +27,18 @@
 | 6.1  | История пробников и разбор ошибок    | `stage-6-trial-history-review`            | реализован |
 | 7    | AI-контур и проверка части 2         | `stage-7-ai-extended-answers`             | реализован |
 | 8    | Прогресс, прогноз, родитель          | `stage-8-progress-forecast-parent`        | реализован |
-| 9    | Freemium, подписки, YooKassa         | `stage-9-freemium-subscriptions-yookassa` | готов к архивации |
-| 10   | Уведомления, безопасность, полировка | `stage-10-notifications-hardening`        | не начат   |
+| 9    | Freemium, подписки, YooKassa         | `stage-9-freemium-subscriptions-yookassa` | реализован |
+| 10   | Уведомления, безопасность, полировка | `stage-10-notifications-hardening`        | готов к архивации |
 
 ## Следующий шаг
 
-**Реализовать этап 10 — «Уведомления, безопасность, полировка».**
+**Заархивировать этап 10 — «Уведомления, безопасность, полировка».**
 
-- Этап 9 реализован и готов к архивации: все 73 задачи выполнены, миграции `000036`–`000038` применены, `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные на PostgreSQL), `golangci-lint run ./...` и сборка SPA зелёные.
-- Этап 10 не создан: change `stage-10-notifications-hardening`, capabilities `notify` (in-app, напоминания) и `platform-foundation` (метрики, security headers). Следующий шаг — создать change и спланировать артефакты.
-- После реализации этапа 9 следующий по порядку зависимостей — этап 10 «Уведомления, безопасность, полировка».
-- Вне этапа 9 остаются: автопродление и рекуррентные платежи, оплата подписки родителем, ограничение открытого банка для гостей, промокоды и скидки, подключение AI-разбора ошибок (существующий пробел), in-app уведомления, напоминания и метрики (этап 10).
+- Change `stage-10-notifications-hardening` реализован: 84/84 задачи выполнены, миграции `000039_notify_inapp`, `000040_notify_templates_channels`, `000041_profile_session_reminders` применены и проверены `up → down 1 → up`.
+- In-app лента и настройки напоминаний, напоминания о сессиях, уведомление о результате части 2, недельные in-app уведомления, метрики Prometheus и `/metrics`, алерты, метрики в админке, self-host Pico/KaTeX и строгий CSP, расширенный rate limit, `cmd/loadtest`, `scripts/verify-restore.sh`, трассировка требований.
+- `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные на PostgreSQL), `golangci-lint run ./...`, сборка SPA и миграции — зелёные. Нагрузочный профиль и restore-check выполнены на локальном стенде, результаты в `docs/operations.md`.
+- После архивации статус этапа переводится в `реализован`, выполняется финальная приёмка MVP по разделу 18.8 ТЗ.
+- Вне этапа 10 остаются: отдельная страница уведомлений родителя, отключение in-app ленты, горизонтальное масштабирование rate limit, промокоды и скидки, автоматизация restore-check и нагрузочного профиля в CI, развёртывание Prometheus/Alertmanager.
 
 ## Детали по этапам
 
@@ -231,7 +232,7 @@ Change: `stage-8-progress-forecast-parent` (заархивирован как `2
 
 ### Этап 9. Freemium, подписки, YooKassa — L
 
-Change: `stage-9-freemium-subscriptions-yookassa` (готов к архивации).
+Change: `stage-9-freemium-subscriptions-yookassa` (заархивирован как `2026-12-09-stage-9-freemium-subscriptions-yookassa`). Статус: `реализован`.
 
 - Capability: `billing` (новая, 12 требований), `learning` (4 изменённых и 1 новое требование), `progress` (1 изменённое), `parent` (2 изменённых), `admin` (3 новых), `notify` (1 изменённое), `profile` (1 изменённое), `content` (1 изменённое).
 - Ключевые требования ТЗ: FR-BILL-01…11, SEC-PAY-01…05, FR-ADM-08, FR-ADM-12, SEC-AUD-01…04, FR-LEARN-05, 06, 08, FR-PROG-04, FR-PAR-03, разделы 4.8, 5.11, 7.7, 8.8, 12.4, 18.7.
@@ -248,14 +249,20 @@ Change: `stage-9-freemium-subscriptions-yookassa` (готов к архивац�
 
 ### Этап 10. Уведомления, безопасность, полировка — M
 
-Change: `stage-10-notifications-hardening` (не создан).
+Change: `stage-10-notifications-hardening` (спланирован).
 
-- Capability: `notify` (in-app, напоминания), `platform-foundation` (метрики, security headers).
-- Ключевые требования ТЗ: FR-NOTIF-01…07, SEC-WEB-01…08, NFR-20…24, NFR-40…43.
-- Зависимости: все предыдущие.
-- Из этапа 1: перенести rate limit на общее хранилище при горизонтальном масштабировании; добавить метрики по auth и outbox.
-- Из этапа 2: FR-ADM-10 (метрики) добавляется в `admin`; при требовании строгой гарантии аудита перейти с записи после операции на рекордер в транзакции изменения; сборка SPA входит в CI.
-- Из этапа 8: rate limit и метрики распространить на маршруты родителя и отчётов, а in-app уведомления использовать для готовности недельного отчёта; доставка отчётов остаётся в `notify`-outbox.
+- Capability: `notify` (4 новых требования: in-app лента, напоминания, уведомление о результате проверки, учёт настроек), `platform-foundation` (4 новых и 1 изменённое: метрики Prometheus, алерты, rate limit чувствительных маршрутов, нагрузочные цели, строгий CSP и заголовки), `admin` (1 новое: FR-ADM-10), `maintenance` (1 новое: NFR-41), `profile` (1 изменённое: настройка напоминаний). Итого 10 новых и 2 изменённых требования.
+- Ключевые требования ТЗ: FR-NOTIF-01…07, SEC-WEB-01…08, NFR-20…24, NFR-40…43, FR-ADM-10, разделы 5.12–5.14, 6.7, 7.9, 8.10, 12.3, 13.3, 13.6, 15.6, 16.
+- Зависимости: все предыдущие; этап 9 заархивирован. Дополнительно используются контракты этапов 1, 2, 5, 7 и 8: настройки профиля, сессии, очередь review, стоимость AI и недельные отчёты.
+- Артефакты: `proposal.md`, `specs/{notify,platform-foundation,admin,maintenance,profile}/spec.md`, `design.md`, `tasks.md` — готовы, `openspec validate --strict` проходит.
+- Задачи: 17 групп, 84 задачи.
+- Решения дизайна: `notify.inapp` как отдельная таблица с `dedup_key`; канал `inapp` в `notify.templates` с активной версией по паре «код + канал»; лента ученика на `/app/notifications`, лента родителя блоком на `/parent`; напоминания формирует `learning` отдельным воркером по локальной дате и часу с дедупликацией; уведомление о результате части 2 ставится при переходе `pending_review -> final`; настройки расширяются `session_reminders` и экраном `/app/settings`; метрики — `prometheus/client_golang`, `/metrics` с токеном в production, бизнес-метрики outbox, review и AI; алерты — `docker/prometheus/alerts.yml` и `docs/operations.md`; Pico CSS и KaTeX переводятся в self-host, пять каркасов сводятся в `shared/render`, CSP становится строгим; санитизация усиливается тестами, admin-preview защищается CSP; rate limit расширяется на token-маршруты и поиск; нагрузочный профиль — `cmd/loadtest` на стандартной библиотеке; restore-check — `scripts/verify-restore.sh` с временной БД; метрики админки собираются через интерфейсы `auth`, `learning`, `review`, `ai`.
+- Миграции: `000039_notify_inapp`, `000040_notify_templates_channels`, `000041_profile_session_reminders`; все с UP и DOWN, межсхемных FK и JOIN нет.
+- Конфликты ТЗ: TZ 6.7 не перечисляет воркер напоминаний — добавлен `session_reminder` в `learning`; NFR-24 интерпретируется как поставка метрик и правил, доставка остаётся Prometheus/Alertmanager; NFR-41 реализуется скриптом и ежемесячной процедурой, а не планировщиком; SEC-WEB-05 не включает промокоды, потому что их нет в MVP.
+- Вне этапа: отдельная страница уведомлений родителя, отключение in-app ленты, горизонтальное масштабирование rate limit, промокоды и скидки, автоматизация restore-check и нагрузочного профиля в CI, развёртывание Prometheus/Alertmanager.
+- Из этапа 1: rate limit остаётся in-memory; перенос на общее хранилище — при горизонтальном масштабировании после MVP. Метрики по auth и outbox входят в этап.
+- Из этапа 2: FR-ADM-10 (метрики) добавляется в `admin`; сборка SPA уже входит в CI; переход аудита в транзакцию изменения не входит в этап.
+- Из этапа 8: rate limit и метрики распространяются на маршруты родителя и отчётов, а in-app уведомления используются для готовности недельного отчёта; доставка отчётов остаётся в `notify`-outbox.
 
 ## Порядок зависимостей
 
@@ -296,3 +303,7 @@ Change: `stage-10-notifications-hardening` (не создан).
 | 2026-12-08 | Этап 8 реализован: задачи 57/57, миграции `000033_progress`, `000034_parent`, `000035_notify_report_templates`; модули `internal/progress` и `internal/parent`, `learning.ProgressSnapshot`, `ai.ForecastComment`, учёт прогнозов в `content`, ролевая изоляция кабинетов и безопасный `next` в `auth`, воркеры недельных отчётов, экраны `/app/progress` и `/parent`, JSON-маршруты, `parent.ErasePII`. `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные на PostgreSQL), `golangci-lint run ./...`, миграции `up → down 1 → up` — зелёные. Change готов к архивации. Следующий шаг — архивировать этап 8 и перейти к этапу 9. |
 | 2026-12-08 | Этап 8 заархивирован как `2026-12-08-stage-8-progress-forecast-parent`; спеки `progress`, `parent`, `notify`, `ai`, `content`, `auth` синхронизированы в `openspec/specs`. Этап 9 спланирован: change `stage-9-freemium-subscriptions-yookassa`, capabilities `billing` (12 требований, 38 сценариев, новая), изменены `learning` (4 изменённых и 1 новое), `progress` (1), `parent` (2), `admin` (3 новых), `notify` (1), `profile` (1), `content` (1); 17 групп и 73 задачи. Артефакты готовы, `openspec validate --strict` проходит. Зафиксированы решения: модуль `internal/billing` со схемой `billing`; граф зависимостей расширен до `billing -> content, auth, profile, notify` и `learning/progress/parent -> billing`; единая проверка прав `HasFeature`/`Consume`/`Entitlements` с кодами возможностей как данными; лимит пробников считается в `learning`, суточный лимит практики — в `billing.usage_daily`; план рассчитывается целиком, бесплатному показывается текущая неделя; заблокированная часть 2 получает состояния `locked` и `partial` с разблокировкой после оплаты; вебхук подтверждает платёж через API провайдера и идемпотентен по `(provider, event_id)`; клиент YooKassa без SDK; добавлена таблица `billing.refunds`; миграции `000036`–`000038`. Матрица бесплатного доступа зафиксирована в деталях этапа. Следующий шаг — реализовать этап 9, затем этап 10. |
 | 2026-12-09 | Этап 9 реализован: задачи 73/73, миграции `000036_billing`, `000037_learning_billing_lock`, `000038_notify_payment_template`; модуль `internal/billing` (entity, dto, repository, service, handler, views, seed, клиент `yookassa`), `BillingConfig` и переменные `BILLING_ENABLED`/`YOOKASSA_*`, единая проверка прав и суточные лимиты, заказы и платежи с идемпотентностью, вебхук с подтверждением через API и `webhook_events`, активация/продление/истечение подписки, возвраты, аудит, письмо `payment_succeeded`, обезличивание платёжных записей, лимиты пробников и практики, полный план по праву, `locked`/`partial` и разблокировка после оплаты, право на прогноз в `progress` и `parent`, учёт тарифов и подписок в `content`, административные маршруты и разделы SPA «Тарифы», «Подписки», «Платежи» со справкой, seed тарифов. `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные на PostgreSQL), `golangci-lint run ./...`, сборка SPA и миграции `up → down 1 → up` — зелёные. Change готов к архивации. Следующий шаг — архивировать этап 9 и перейти к этапу 10. |
+| 2026-12-09 | Этап 9 переведён в `реализован`: change уже заархивирован как `2026-12-09-stage-9-freemium-subscriptions-yookassa`, задачи 73/73 выполнены, спека `billing` (12 требований) синхронизирована в `openspec/specs`. Исправлено расхождение таблицы статусов, где этап 9 оставался `готов к архивации`. |
+| 2026-12-09 | Этап 10 спланирован: change `stage-10-notifications-hardening`, изменяемые capability `notify` (4 требования: in-app лента, напоминания, уведомление о результате проверки, учёт настроек), `platform-foundation` (4 новых и 1 изменённое: метрики Prometheus, алерты, rate limit, нагрузочные цели, строгий CSP), `admin` (1: FR-ADM-10), `maintenance` (1: NFR-41), `profile` (1 изменённое: настройка напоминаний); 10 новых и 2 изменённых требования, 17 групп и 84 задачи. Артефакты `proposal.md`, `specs/{notify,platform-foundation,admin,maintenance,profile}/spec.md`, `design.md`, `tasks.md` готовы, `openspec validate --strict` проходит. Зафиксированы решения: `notify.inapp` и канал `inapp` в шаблонах; напоминания в `learning`; уведомление при переходе `pending_review -> final`; `session_reminders` и экран `/app/settings`; метрики на `prometheus/client_golang` с токеном в production; self-host Pico/KaTeX и общий каркас `shared/render`; расширение rate limit; `cmd/loadtest`; `scripts/verify-restore.sh`; метрики админки через интерфейсы модулей; миграции `000039`–`000041`. Следующий шаг — реализовать этап 10. |
+| 2026-12-09 | Этап 10 реализован: задачи 84/84, миграции `000039_notify_inapp`, `000040_notify_templates_channels`, `000041_profile_session_reminders`; in-app лента и отметка прочтения, настройка `session_reminders` и экран `/app/settings`, напоминания о сессиях в `learning`, уведомление `review_result` при переходе `pending_review -> final`, in-app уведомления о недельном отчёте ученику и родителю, метрики Prometheus с токеном, алерты, раздел метрик админки и справка, self-host Pico/KaTeX, строгий CSP, rate limit чувствительных маршрутов, `cmd/loadtest`, `scripts/verify-restore.sh`, `docs/operations.md`, `docs/requirements-traceability.md`. `templ generate`, `go build ./...`, `go test ./...` (включая интеграционные), `golangci-lint run ./...`, сборка SPA и миграции `up → down 1 → up` — зелёные. Change готов к архивации. |
+| 2026-12-09 | Этап 10, аудит задач: добавлены недостающие тесты (`CountUsers`, `CountSessions`, `CountPending`, `ErasePII`, rate limit сброса пароля и приглашения родителя, публичные GET без лимита, обход каталога статики, `parent.InAppFeed`, независимость in-app от email), чек-лист аудита маршрутов в `docs/operations.md` и полная трассировка `API-01…API-08`, `UI-01…UI-22` (228 требований). JSON-маршруты приглашения родителя переведены под лимитер чувствительных маршрутов. `go test ./...`, `golangci-lint run ./...`, `make verify-restore` — зелёные. |

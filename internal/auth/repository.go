@@ -21,6 +21,7 @@ type Repository interface {
 	UpdatePasswordHash(ctx context.Context, q db.Querier, id uuid.UUID, hash string, now time.Time) error
 	AnonymizeUser(ctx context.Context, q db.Querier, id uuid.UUID, now time.Time) error
 	SearchUsers(ctx context.Context, q db.Querier, query string, cursor uuid.UUID, limit int) ([]User, error)
+	CountUsers(ctx context.Context, q db.Querier) (int, error)
 	ListActiveAdminEmails(ctx context.Context, q db.Querier) ([]string, error)
 	UpdateUserRole(ctx context.Context, q db.Querier, id uuid.UUID, role Role, now time.Time) error
 	UpdateUserStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error
@@ -103,6 +104,11 @@ WHERE ($1::uuid IS NULL OR id > $1)
   AND ($2::text = '' OR email ILIKE '%' || $2 || '%' OR id::text = $2)
 ORDER BY id
 LIMIT $3
+`
+
+const countUsersQuery = `
+SELECT count(*)::int
+FROM auth.users
 `
 
 const listActiveAdminEmailsQuery = `
@@ -335,6 +341,16 @@ func (r *PgRepository) SearchUsers(ctx context.Context, q db.Querier, query stri
 	}
 
 	return users, nil
+}
+
+// CountUsers возвращает общее число учётных записей.
+func (r *PgRepository) CountUsers(ctx context.Context, q db.Querier) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, countUsersQuery).Scan(&count); err != nil {
+		return 0, fmt.Errorf("посчитать пользователей: %w", err)
+	}
+
+	return count, nil
 }
 
 // ListActiveAdminEmails возвращает email активных администраторов.

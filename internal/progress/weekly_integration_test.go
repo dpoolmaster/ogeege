@@ -78,10 +78,12 @@ func TestWeeklyReportsIntegration(t *testing.T) {
 
 	enabledUser := uuid.New()
 	disabledUser := uuid.New()
-	users := []uuid.UUID{enabledUser, disabledUser}
+	noEmailUser := uuid.New()
+	users := []uuid.UUID{enabledUser, disabledUser, noEmailUser}
 	t.Cleanup(func() {
 		background := context.Background()
 		_, _ = pool.Exec(background, `DELETE FROM notify.outbox WHERE user_id = ANY($1)`, users)
+		_, _ = pool.Exec(background, `DELETE FROM notify.inapp WHERE user_id = ANY($1)`, users)
 		_, _ = pool.Exec(background, `DELETE FROM progress.weekly_reports WHERE user_id = ANY($1)`, users)
 		_, _ = pool.Exec(background, `DELETE FROM progress.daily_stats WHERE user_id = ANY($1)`, users)
 	})
@@ -97,7 +99,7 @@ VALUES ($1, $2, $3, 5, 4, 600, 1)
 		}
 	}
 
-	build := func(userID uuid.UUID, weekly bool) *Service {
+	build := func(userID uuid.UUID, settings profile.Settings) *Service {
 		examYearID := uuid.New()
 		examID := uuid.New()
 		sessionID := uuid.New()
@@ -113,7 +115,7 @@ VALUES ($1, $2, $3, 5, 4, 600, 1)
 				scales: nil,
 			},
 			settings: weeklySettings{
-				settings: profileSettings(userID, weekly),
+				settings: settings,
 				goal:     profileGoal(userID, examID),
 				record:   profileRecord(userID),
 			},
@@ -124,7 +126,7 @@ VALUES ($1, $2, $3, 5, 4, 600, 1)
 		}
 	}
 
-	enabled := build(enabledUser, true)
+	enabled := build(enabledUser, profileSettings(enabledUser, true))
 	if _, err := enabled.BuildWeeklyReport(ctx, enabledUser, lastWeek); err != nil {
 		t.Fatalf("первый отчёт: %v", err)
 	}
@@ -145,8 +147,15 @@ VALUES ($1, $2, $3, 5, 4, 600, 1)
 	if messages != 1 {
 		t.Fatalf("писем = %d, ожидалось одно", messages)
 	}
+	var inApp int
+	if err := pool.QueryRow(ctx, `SELECT count(*)::int FROM notify.inapp WHERE user_id = $1 AND code = $2`, enabledUser, notify.TemplateCodeWeeklyReport).Scan(&inApp); err != nil {
+		t.Fatalf("посчитать in-app: %v", err)
+	}
+	if inApp != 1 {
+		t.Fatalf("in-app = %d, ожидалось одно", inApp)
+	}
 
-	disabled := build(disabledUser, false)
+	disabled := build(disabledUser, profileSettings(disabledUser, false))
 	if _, err := disabled.BuildWeeklyReport(ctx, disabledUser, lastWeek); err != nil {
 		t.Fatalf("отчёт при выключенных письмах: %v", err)
 	}
@@ -156,5 +165,30 @@ VALUES ($1, $2, $3, 5, 4, 600, 1)
 	}
 	if disabledMessages != 0 {
 		t.Fatalf("при отключённых письмах отправлено %d", disabledMessages)
+	}
+	var disabledInApp int
+	if err := pool.QueryRow(ctx, `SELECT count(*)::int FROM notify.inapp WHERE user_id = $1`, disabledUser).Scan(&disabledInApp); err != nil {
+		t.Fatalf("посчитать in-app: %v", err)
+	}
+	if disabledInApp != 1 {
+		t.Fatalf("in-app при отключённом отчёте = %d, ожидалось одно", disabledInApp)
+	}
+
+	noEmail := build(noEmailUser, profile.Settings{UserID: noEmailUser, EmailNotifications: false, WeeklyReport: true})
+	if _, err := noEmail.BuildWeeklyReport(ctx, noEmailUser, lastWeek); err != nil {
+		t.Fatalf("отчёт при отключённом email: %v", err)
+	}
+	var noEmailMessages, noEmailInApp int
+	if err := pool.QueryRow(ctx, `SELECT count(*)::int FROM notify.outbox WHERE user_id = $1`, noEmailUser).Scan(&noEmailMessages); err != nil {
+		t.Fatalf("посчитать письма: %v", err)
+	}
+	if noEmailMessages != 0 {
+		t.Fatalf("при отключённом email отправлено %d писем", noEmailMessages)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*)::int FROM notify.inapp WHERE user_id = $1`, noEmailUser).Scan(&noEmailInApp); err != nil {
+		t.Fatalf("посчитать in-app: %v", err)
+	}
+	if noEmailInApp != 1 {
+		t.Fatalf("in-app при отключённом email = %d, ожидалось одно", noEmailInApp)
 	}
 }

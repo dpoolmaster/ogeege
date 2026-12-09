@@ -426,3 +426,91 @@ func TestTransferKimTopicsWritesAudit(t *testing.T) {
 		t.Fatalf("аудит = %+v", audit.entries)
 	}
 }
+
+type fakeUserCounter struct {
+	count int
+	err   error
+}
+
+func (f fakeUserCounter) CountUsers(context.Context) (int, error) { return f.count, f.err }
+
+type fakeSessionCounter struct {
+	count int
+	err   error
+}
+
+func (f fakeSessionCounter) CountSessions(context.Context, time.Time, time.Time) (int, error) {
+	return f.count, f.err
+}
+
+type fakePendingCounter struct {
+	count int
+	err   error
+}
+
+func (f fakePendingCounter) CountPending(context.Context) (int, error) { return f.count, f.err }
+
+type fakeAIUsage struct {
+	cost float64
+	err  error
+}
+
+func (f fakeAIUsage) UsageTotal(context.Context, time.Time, time.Time) (float64, error) {
+	return f.cost, f.err
+}
+
+func TestPlatformMetrics(t *testing.T) {
+	from := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 30)
+
+	service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+	service.SetMetricsProviders(
+		fakeUserCounter{count: 12},
+		fakeSessionCounter{count: 5},
+		fakePendingCounter{count: 3},
+		fakeAIUsage{cost: 2.5},
+	)
+
+	metrics, err := service.Metrics(context.Background(), from, to)
+	if err != nil {
+		t.Fatalf("метрики: %v", err)
+	}
+	if metrics.Users != 12 || metrics.Sessions != 5 || metrics.PendingReview != 3 || metrics.AICost != 2.5 {
+		t.Fatalf("метрики = %+v", metrics)
+	}
+	if !metrics.From.Equal(from) || !metrics.To.Equal(to) {
+		t.Fatalf("период = %s..%s", metrics.From, metrics.To)
+	}
+}
+
+func TestPlatformMetricsAIDisabled(t *testing.T) {
+	service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+	service.SetMetricsProviders(
+		fakeUserCounter{count: 1},
+		fakeSessionCounter{count: 2},
+		fakePendingCounter{count: 0},
+		nil,
+	)
+
+	metrics, err := service.Metrics(context.Background(), time.Now(), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("метрики: %v", err)
+	}
+	if metrics.AICost != 0 {
+		t.Fatalf("стоимость AI = %v, ожидался ноль", metrics.AICost)
+	}
+}
+
+func TestPlatformMetricsProviderError(t *testing.T) {
+	service := newAdminService(&fakeContent{}, newFakeUsers(), &fakeAuditRepo{})
+	service.SetMetricsProviders(
+		fakeUserCounter{err: errors.New("сбой")},
+		fakeSessionCounter{count: 1},
+		fakePendingCounter{count: 1},
+		nil,
+	)
+
+	if _, err := service.Metrics(context.Background(), time.Now(), time.Now()); err == nil {
+		t.Fatal("ожидалась ошибка источника")
+	}
+}

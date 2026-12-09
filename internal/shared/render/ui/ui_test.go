@@ -182,6 +182,18 @@ func TestGapHeatmapHasTextState(t *testing.T) {
 	}
 }
 
+func TestCabinetPageHasSingleH1(t *testing.T) {
+	html := renderComponent(t, AppShell(AppShellProps{
+		Brand:     "Верно",
+		PageTitle: "Уведомления",
+		Nav:       CabinetNav("notifications"),
+	}))
+
+	if count := strings.Count(html, "<h1"); count != 1 {
+		t.Fatalf("на экране %d заголовков h1, ожидался один", count)
+	}
+}
+
 func TestAppShellUsesGroups(t *testing.T) {
 	html := renderComponent(t, AppShell(AppShellProps{
 		Brand:     "Верно",
@@ -250,6 +262,38 @@ func TestCabinetNavIncludesBilling(t *testing.T) {
 			if got[label] != href {
 				t.Fatalf("активный раздел %q: пункт %q = %q, ожидалось %q", active, label, got[label], href)
 			}
+		}
+	}
+}
+
+// TestCabinetNavIncludesNotificationsAndSettings проверяет пункты уведомлений и настроек.
+func TestCabinetNavIncludesNotificationsAndSettings(t *testing.T) {
+	want := map[string]string{
+		"Уведомления": "/app/notifications",
+		"Настройки":   "/app/settings",
+	}
+
+	for _, active := range []string{"today", "notifications", "settings"} {
+		got := make(map[string]string)
+		var activeHref string
+		for _, group := range CabinetNav(active) {
+			for _, item := range group.Items {
+				got[item.Label] = item.Href
+				if item.Active {
+					activeHref = item.Href
+				}
+			}
+		}
+		for label, href := range want {
+			if got[label] != href {
+				t.Fatalf("активный раздел %q: пункт %q = %q, ожидалось %q", active, label, got[label], href)
+			}
+		}
+		if active == "notifications" && activeHref != "/app/notifications" {
+			t.Fatalf("пункт уведомлений не подсвечен: %q", activeHref)
+		}
+		if active == "settings" && activeHref != "/app/settings" {
+			t.Fatalf("пункт настроек не подсвечен: %q", activeHref)
 		}
 	}
 }

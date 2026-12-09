@@ -59,9 +59,10 @@ type AccountProvider interface {
 	GetUser(ctx context.Context, id uuid.UUID) (*auth.User, error)
 }
 
-// Notifier ставит письмо в outbox модуля notify.
+// Notifier ставит email и in-app уведомления модуля notify.
 type Notifier interface {
 	Enqueue(ctx context.Context, q db.Querier, msg notify.Message) error
+	EnqueueInApp(ctx context.Context, q db.Querier, msg notify.InAppMessage) error
 }
 
 // EntitlementsProvider проверяет платные права ученика.
@@ -320,6 +321,27 @@ func (s *Service) BuildWeeklyReport(ctx context.Context, userID uuid.UUID, weekS
 			return nil
 		}
 
+		payload := map[string]any{
+			"tasks":    fmt.Sprintf("%d", period.Tasks),
+			"correct":  fmt.Sprintf("%d", period.Correct),
+			"minutes":  fmt.Sprintf("%d", period.Seconds/60),
+			"sessions": fmt.Sprintf("%d", period.Sessions),
+			"summary":  reportSummary(forecast),
+			"link":     "/app/progress",
+		}
+		dedupKey := fmt.Sprintf("weekly_report:%s:%s", userID, weekStart.Format("2006-01-02"))
+
+		// In-app лента не зависит от email-настроек.
+		if err := s.notifier.EnqueueInApp(ctx, q, notify.InAppMessage{
+			UserID:   userID,
+			Template: notify.TemplateCodeWeeklyReport,
+			Payload:  payload,
+			Link:     "/app/progress",
+			DedupKey: dedupKey,
+		}); err != nil {
+			return err
+		}
+
 		settings, err := s.settings.GetSettings(ctx, userID)
 		if err != nil {
 			return err
@@ -332,20 +354,14 @@ func (s *Service) BuildWeeklyReport(ctx context.Context, userID uuid.UUID, weekS
 			return err
 		}
 
+		payload["link"] = s.baseURL + "/app/progress"
 		return s.notifier.Enqueue(ctx, q, notify.Message{
 			UserID:    userID,
 			Channel:   notify.ChannelEmail,
 			Recipient: accountEmail,
 			Template:  notify.TemplateCodeWeeklyReport,
-			Payload: map[string]any{
-				"tasks":    fmt.Sprintf("%d", period.Tasks),
-				"correct":  fmt.Sprintf("%d", period.Correct),
-				"minutes":  fmt.Sprintf("%d", period.Seconds/60),
-				"sessions": fmt.Sprintf("%d", period.Sessions),
-				"summary":  reportSummary(forecast),
-				"link":     s.baseURL + "/app/progress",
-			},
-			DedupKey: fmt.Sprintf("weekly_report:%s:%s", userID, weekStart.Format("2006-01-02")),
+			Payload:   payload,
+			DedupKey:  dedupKey,
 		})
 	}); err != nil {
 		return nil, err

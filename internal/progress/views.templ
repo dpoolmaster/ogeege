@@ -5,27 +5,8 @@ import (
 	"oge-ege/internal/shared/render/ui"
 )
 
-templ progressLayout(brand, title string) {
-	<!DOCTYPE html>
-	<html lang="ru">
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<title>{ render.DocumentTitle(title, brand) }</title>
-			<link rel="icon" href={ render.FaviconPath() } type="image/svg+xml"/>
-			<link rel="preload" href={ render.FontsPath("golos-text-cyrillic.woff2") } as="font" type="font/woff2" crossorigin/>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"/>
-			<link rel="stylesheet" href={ render.StylesPath() }/>
-		</head>
-		<body>
-			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
-			{ children... }
-		</body>
-	</html>
-}
-
 templ ProgressPage(data PageData) {
-	@progressLayout(data.Brand, "Прогресс") {
+	@render.CabinetLayout(data.Brand, "Прогресс", false) {
 		@ui.AppShell(ui.AppShellProps{
 			Brand:     data.Brand,
 			PageTitle: "Прогресс",

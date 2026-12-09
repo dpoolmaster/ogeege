@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/notify"
 	"oge-ege/internal/shared/httpserver"
 )
 
@@ -26,38 +27,47 @@ type ServiceAPI interface {
 	RevokeLink(ctx context.Context, actorID, linkID uuid.UUID) error
 	GetReportSettings(ctx context.Context, parentID, linkID uuid.UUID) (*ReportSettings, error)
 	UpdateReportSettings(ctx context.Context, parentID, linkID uuid.UUID, weeklyEmail bool) (*ReportSettings, error)
+	InAppNotifications(ctx context.Context, parentID uuid.UUID, cursor *notify.InAppCursor, limit int) ([]notify.InAppNotification, *notify.InAppCursor, error)
+	UnreadInAppCount(ctx context.Context, parentID uuid.UUID) (int, error)
+	MarkInAppRead(ctx context.Context, parentID, id uuid.UUID) error
+	MarkAllInAppRead(ctx context.Context, parentID uuid.UUID) (int, error)
 }
 
 // Handler обслуживает кабинет родителя и API привязок.
 type Handler struct {
 	service ServiceAPI
+	csrf    *httpserver.CSRF
 	logger  *slog.Logger
 	brand   string
 }
 
 // NewHandler создаёт HTTP-обработчик parent.
-func NewHandler(service ServiceAPI, logger *slog.Logger, brand string) *Handler {
-	return &Handler{service: service, logger: logger, brand: brand}
+func NewHandler(service ServiceAPI, csrf *httpserver.CSRF, logger *slog.Logger, brand string) *Handler {
+	return &Handler{service: service, csrf: csrf, logger: logger, brand: brand}
 }
 
 // RegisterHTML регистрирует HTML-маршруты кабинета родителя.
-func (h *Handler) RegisterHTML(router gin.IRoutes) {
+// inviteLimit применяется к маршрутам приглашения.
+func (h *Handler) RegisterHTML(router gin.IRoutes, inviteLimit ...gin.HandlerFunc) {
 	router.GET("/parent", h.ShowCabinet)
-	router.POST("/parent/invites/:token/accept", h.SubmitAccept)
+	router.POST("/parent/invites/:token/accept", append(append([]gin.HandlerFunc{}, inviteLimit...), h.SubmitAccept)...)
 	router.POST("/parent/links/:id/revoke", h.SubmitRevoke)
 	router.GET("/parent/children/:id", h.ShowChild)
 	router.POST("/parent/reports", h.SubmitReports)
+	router.POST("/parent/notifications/read-all", h.SubmitMarkAllNotifications)
+	router.POST("/parent/notifications/:id/read", h.SubmitMarkNotification)
 }
 
 // RegisterStudentHTML регистрирует HTML-маршрут приглашения, доступный ученику.
-func (h *Handler) RegisterStudentHTML(router gin.IRoutes) {
-	router.POST("/app/parent-invites", h.SubmitInvite)
+func (h *Handler) RegisterStudentHTML(router gin.IRoutes, inviteLimit ...gin.HandlerFunc) {
+	router.POST("/app/parent-invites", append(append([]gin.HandlerFunc{}, inviteLimit...), h.SubmitInvite)...)
 }
 
 // RegisterJSON регистрирует JSON-маршруты привязок.
-func (h *Handler) RegisterJSON(router gin.IRoutes) {
-	router.POST("/parent/invites", h.APICreateInvite)
-	router.POST("/parent/invites/:token/accept", h.APIAcceptInvite)
+// inviteLimit применяется к маршрутам приглашения.
+func (h *Handler) RegisterJSON(router gin.IRoutes, inviteLimit ...gin.HandlerFunc) {
+	router.POST("/parent/invites", append(append([]gin.HandlerFunc{}, inviteLimit...), h.APICreateInvite)...)
+	router.POST("/parent/invites/:token/accept", append(append([]gin.HandlerFunc{}, inviteLimit...), h.APIAcceptInvite)...)
 	router.GET("/parent/children", h.APIChildren)
 	router.GET("/parent/children/:id/progress", h.APIChildProgress)
 	router.DELETE("/parent/links/:id", h.APIDeleteLink)
@@ -72,17 +82,98 @@ func (h *Handler) ShowCabinet(c *gin.Context) {
 		return
 	}
 	if user.Role != auth.RoleParent {
-		h.render(c, http.StatusForbidden, ParentPage(CabinetPageData{Brand: h.brand, Error: "Раздел доступен только родителю."}))
+		h.render(c, http.StatusForbidden, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Раздел доступен только родителю."}))
 		return
 	}
 
-	children, err := h.service.ListChildren(c.Request.Context(), user.ID)
+	ctx := c.Request.Context()
+	children, err := h.service.ListChildren(ctx, user.ID)
 	if err != nil {
 		h.logger.Error("ошибка кабинета родителя", "error", err)
-		h.render(c, http.StatusInternalServerError, ParentPage(CabinetPageData{Brand: h.brand, Error: "Не удалось загрузить список детей."}))
+		h.render(c, http.StatusInternalServerError, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Не удалось загрузить список детей."}))
 		return
 	}
-	h.render(c, http.StatusOK, ParentPage(CabinetPageData{Brand: h.brand, Children: children}))
+
+	notifications, _, err := h.service.InAppNotifications(ctx, user.ID, nil, notify.InAppPageSize)
+	if err != nil {
+		h.logger.Error("ошибка ленты родителя", "error", err)
+	}
+	unread, err := h.service.UnreadInAppCount(ctx, user.ID)
+	if err != nil {
+		h.logger.Error("ошибка счётчика родителя", "error", err)
+	}
+
+	h.render(c, http.StatusOK, ParentPage(CabinetPageData{
+		Brand:         h.brand,
+		CSRF:          h.csrfToken(c),
+		Children:      children,
+		Notifications: notificationViews(notifications),
+		Unread:        unread,
+	}))
+}
+
+// SubmitMarkNotification отмечает уведомление родителя прочитанным.
+func (h *Handler) SubmitMarkNotification(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.render(c, http.StatusNotFound, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Уведомление не найдено."}))
+		return
+	}
+
+	switch err := h.service.MarkInAppRead(c.Request.Context(), user.ID, id); {
+	case err == nil:
+		c.Redirect(http.StatusSeeOther, "/parent")
+	case errors.Is(err, notify.ErrInAppNotFound):
+		h.render(c, http.StatusNotFound, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Уведомление не найдено."}))
+	default:
+		h.logger.Error("не удалось отметить уведомление родителя", "error", err)
+		h.render(c, http.StatusInternalServerError, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Не удалось обновить уведомление."}))
+	}
+}
+
+// SubmitMarkAllNotifications отмечает все уведомления родителя прочитанными.
+func (h *Handler) SubmitMarkAllNotifications(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+
+	if _, err := h.service.MarkAllInAppRead(c.Request.Context(), user.ID); err != nil {
+		h.logger.Error("не удалось отметить уведомления родителя", "error", err)
+	}
+
+	c.Redirect(http.StatusSeeOther, "/parent")
+}
+
+func (h *Handler) csrfToken(c *gin.Context) string {
+	if h.csrf == nil {
+		return ""
+	}
+
+	return h.csrf.Token(c)
+}
+
+func notificationViews(items []notify.InAppNotification) []NotificationView {
+	views := make([]NotificationView, 0, len(items))
+	for _, item := range items {
+		views = append(views, NotificationView{
+			ID:        item.ID.String(),
+			Title:     item.Title,
+			Body:      item.Body,
+			Link:      item.Link,
+			CreatedAt: item.CreatedAt.Local().Format("02.01.2006 15:04"),
+			Unread:    item.ReadAt == nil,
+		})
+	}
+
+	return views
 }
 
 // SubmitInvite обрабатывает POST /app/parent-invites: ученик приглашает родителя.
@@ -113,7 +204,7 @@ func (h *Handler) SubmitInvite(c *gin.Context) {
 // ShowInvite обрабатывает GET /parent/invites/:token.
 func (h *Handler) ShowInvite(c *gin.Context) {
 	token := c.Param("token")
-	data := InvitePageData{Brand: h.brand, Token: token}
+	data := InvitePageData{Brand: h.brand, CSRF: h.csrfToken(c), Token: token}
 	state, err := h.service.InviteState(c.Request.Context(), token)
 	if err != nil {
 		data.State = string(InviteExpired)
@@ -138,7 +229,7 @@ func (h *Handler) SubmitAccept(c *gin.Context) {
 	}
 	link, err := h.service.AcceptInvite(c.Request.Context(), user.ID, user.Role, c.Param("token"))
 	if err != nil {
-		data := InvitePageData{Brand: h.brand, Token: c.Param("token"), Authenticated: true, State: string(InviteExpired)}
+		data := InvitePageData{Brand: h.brand, CSRF: h.csrfToken(c), Token: c.Param("token"), Authenticated: true, State: string(InviteExpired)}
 		switch {
 		case errors.Is(err, ErrInviteUsed):
 			data.Message = "Приглашение уже использовано."
@@ -168,12 +259,12 @@ func (h *Handler) SubmitRevoke(c *gin.Context) {
 	}
 	linkID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		h.render(c, http.StatusNotFound, ParentPage(CabinetPageData{Brand: h.brand, Error: "Привязка не найдена."}))
+		h.render(c, http.StatusNotFound, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Привязка не найдена."}))
 		return
 	}
 	if err := h.service.RevokeLink(c.Request.Context(), user.ID, linkID); err != nil {
 		h.logger.Error("не удалось отозвать привязку", "error", err)
-		h.render(c, http.StatusUnprocessableEntity, ParentPage(CabinetPageData{Brand: h.brand, Error: "Не удалось отозвать привязку."}))
+		h.render(c, http.StatusUnprocessableEntity, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Не удалось отозвать привязку."}))
 		return
 	}
 
@@ -189,7 +280,7 @@ func (h *Handler) ShowChild(c *gin.Context) {
 	}
 	studentID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		h.render(c, http.StatusNotFound, ChildPage(ChildPageData{Brand: h.brand, State: "error", Message: "Ученик не найден."}))
+		h.render(c, http.StatusNotFound, ChildPage(ChildPageData{Brand: h.brand, CSRF: h.csrfToken(c), State: "error", Message: "Ученик не найден."}))
 		return
 	}
 	child, err := h.service.ChildProgress(c.Request.Context(), user.ID, studentID)
@@ -198,7 +289,7 @@ func (h *Handler) ShowChild(c *gin.Context) {
 		if errors.Is(err, ErrForbidden) {
 			status = http.StatusForbidden
 		}
-		h.render(c, status, ChildPage(ChildPageData{Brand: h.brand, State: "error", Message: "Нет доступа к прогрессу ребёнка."}))
+		h.render(c, status, ChildPage(ChildPageData{Brand: h.brand, CSRF: h.csrfToken(c), State: "error", Message: "Нет доступа к прогрессу ребёнка."}))
 		return
 	}
 
@@ -210,7 +301,7 @@ func (h *Handler) ShowChild(c *gin.Context) {
 	if !child.HasData {
 		state = "empty"
 	}
-	h.render(c, http.StatusOK, ChildPage(ChildPageData{Brand: h.brand, Child: child, Settings: settings, State: state}))
+	h.render(c, http.StatusOK, ChildPage(ChildPageData{Brand: h.brand, CSRF: h.csrfToken(c), Child: child, Settings: settings, State: state}))
 }
 
 // SubmitReports обрабатывает POST /parent/reports.
@@ -222,13 +313,13 @@ func (h *Handler) SubmitReports(c *gin.Context) {
 	}
 	linkID, err := uuid.Parse(c.PostForm("link_id"))
 	if err != nil {
-		h.render(c, http.StatusNotFound, ParentPage(CabinetPageData{Brand: h.brand, Error: "Привязка не найдена."}))
+		h.render(c, http.StatusNotFound, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Привязка не найдена."}))
 		return
 	}
 	weekly := c.PostForm("weekly_email") == "on" || c.PostForm("weekly_email") == "true"
 	if _, err := h.service.UpdateReportSettings(c.Request.Context(), user.ID, linkID, weekly); err != nil {
 		h.logger.Error("не удалось сохранить настройки отчётов", "error", err)
-		h.render(c, http.StatusUnprocessableEntity, ParentPage(CabinetPageData{Brand: h.brand, Error: "Не удалось сохранить настройки."}))
+		h.render(c, http.StatusUnprocessableEntity, ParentPage(CabinetPageData{Brand: h.brand, CSRF: h.csrfToken(c), Error: "Не удалось сохранить настройки."}))
 		return
 	}
 

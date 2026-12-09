@@ -19,4 +19,14 @@ type goalRequest struct {
 type settingsRequest struct {
 	EmailNotifications *bool `json:"email_notifications" form:"email_notifications"`
 	WeeklyReport       *bool `json:"weekly_report" form:"weekly_report"`
+	SessionReminders   *bool `json:"session_reminders" form:"session_reminders"`
+}
+
+// settingsPageData содержит данные HTML-экрана настроек.
+type settingsPageData struct {
+	Brand    string
+	CSRF     string
+	Settings *Settings
+	Saved    bool
+	Error    string
 }

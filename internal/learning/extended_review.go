@@ -356,6 +356,16 @@ func (s *Service) recalculateTrialResult(ctx context.Context, q db.Querier, sess
 		answerByItem[answer.SessionItemID] = answer
 	}
 
+	previousStatus := ResultStatus("")
+	existing, err := s.repo.GetSessionResult(ctx, q, sessionID)
+	switch {
+	case err == nil:
+		previousStatus = existing.Status
+	case errors.Is(err, ErrNotFound):
+	default:
+		return err
+	}
+
 	pending := hasPendingExtendedAnswers(items, answerByItem)
 	locked := hasLockedExtendedAnswers(items, answerByItem)
 	result, payload := buildResult(sessionID, items, answerByItem)
@@ -387,8 +397,17 @@ func (s *Service) recalculateTrialResult(ctx context.Context, q db.Querier, sess
 	if err := s.repo.UpdateSessionScore(ctx, q, sessionID, result.PrimaryScore); err != nil {
 		return err
 	}
+	if err := s.repo.UpsertSessionResult(ctx, q, result); err != nil {
+		return err
+	}
 
-	return s.repo.UpsertSessionResult(ctx, q, result)
+	if shouldNotifyReviewResult(previousStatus, result.Status) {
+		if err := s.notifyReviewResult(ctx, q, session); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (s *Service) shouldAudit(share float64) bool {

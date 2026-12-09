@@ -638,6 +638,11 @@ func (s *Service) SearchUsers(ctx context.Context, query string, cursor uuid.UUI
 	return s.repo.SearchUsers(ctx, s.db, strings.TrimSpace(query), cursor, limit)
 }
 
+// CountUsers возвращает общее число учётных записей.
+func (s *Service) CountUsers(ctx context.Context) (int, error) {
+	return s.repo.CountUsers(ctx, s.db)
+}
+
 // ListActiveAdminEmails возвращает email активных администраторов.
 func (s *Service) ListActiveAdminEmails(ctx context.Context) ([]string, error) {
 	return s.repo.ListActiveAdminEmails(ctx, s.db)

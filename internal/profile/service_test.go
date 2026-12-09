@@ -406,7 +406,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal("некорректные значения по умолчанию")
 	}
 
-	saved, err := env.service.SaveSettings(context.Background(), userID, false, true)
+	saved, err := env.service.SaveSettings(context.Background(), userID, false, true, true)
 	if err != nil {
 		t.Fatalf("сохранение настроек: %v", err)
 	}
@@ -439,7 +439,7 @@ func TestDeleteAccount(t *testing.T) {
 	}, "127.0.0.1"); err != nil {
 		t.Fatalf("согласия: %v", err)
 	}
-	if _, err := env.service.SaveSettings(context.Background(), userID, true, true); err != nil {
+	if _, err := env.service.SaveSettings(context.Background(), userID, true, true, true); err != nil {
 		t.Fatalf("настройки: %v", err)
 	}
 

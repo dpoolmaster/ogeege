@@ -7,19 +7,24 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/notify"
 	"oge-ege/internal/progress"
+	"oge-ege/internal/shared/httpserver"
 )
 
 type fakeParentService struct {
-	children []ChildSummary
-	child    *ChildProgress
-	settings *ReportSettings
-	err      error
+	children      []ChildSummary
+	child         *ChildProgress
+	settings      *ReportSettings
+	notifications []notify.InAppNotification
+	unread        int
+	err           error
 }
 
 func (f *fakeParentService) CreateInvite(context.Context, uuid.UUID, auth.Role, string) (*Invite, error) {
@@ -46,6 +51,18 @@ func (f *fakeParentService) GetReportSettings(context.Context, uuid.UUID, uuid.U
 func (f *fakeParentService) UpdateReportSettings(context.Context, uuid.UUID, uuid.UUID, bool) (*ReportSettings, error) {
 	return f.settings, f.err
 }
+func (f *fakeParentService) InAppNotifications(context.Context, uuid.UUID, *notify.InAppCursor, int) ([]notify.InAppNotification, *notify.InAppCursor, error) {
+	return f.notifications, nil, f.err
+}
+func (f *fakeParentService) UnreadInAppCount(context.Context, uuid.UUID) (int, error) {
+	return f.unread, f.err
+}
+func (f *fakeParentService) MarkInAppRead(context.Context, uuid.UUID, uuid.UUID) error {
+	return f.err
+}
+func (f *fakeParentService) MarkAllInAppRead(context.Context, uuid.UUID) (int, error) {
+	return f.unread, f.err
+}
 
 func parentTestRouter(service ServiceAPI, role string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
@@ -56,7 +73,10 @@ func parentTestRouter(service ServiceAPI, role string) *gin.Engine {
 		}
 		c.Next()
 	})
-	handler := NewHandler(service, parentTestLogger(), "Верно")
+	csrf := httpserver.NewCSRF("test-secret", false, func(*gin.Context) string { return "parent" })
+	router.Use(csrf.Middleware())
+	router.GET("/token", func(c *gin.Context) { c.String(http.StatusOK, csrf.Token(c)) })
+	handler := NewHandler(service, csrf, parentTestLogger(), "Верно")
 	handler.RegisterHTML(router)
 	handler.RegisterJSON(router.Group("/api"))
 	return router
@@ -232,5 +252,73 @@ func TestChildPageForecastUnavailable(t *testing.T) {
 	}
 	if strings.Contains(body, "Оплачен") || strings.Contains(body, "платеж") {
 		t.Fatal("кабинет родителя не должен раскрывать сведения о платежах")
+	}
+}
+
+func TestParentCabinetRendersNotifications(t *testing.T) {
+	now := time.Now()
+	service := &fakeParentService{
+		children: []ChildSummary{},
+		notifications: []notify.InAppNotification{{
+			ID:        uuid.Must(uuid.NewV7()),
+			UserID:    uuid.Must(uuid.NewV7()),
+			Code:      notify.TemplateCodeWeeklyReport,
+			Title:     "Недельный отчёт готов",
+			Body:      "Отчёт доступен в кабинете.",
+			Link:      "/parent",
+			CreatedAt: now,
+			UpdatedAt: now,
+		}},
+		unread: 1,
+	}
+	router := parentTestRouter(service, string(auth.RoleParent))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/parent", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	for _, part := range []string{"Уведомления", "Недельный отчёт готов", `role="status"`, "Отметить все прочитанными"} {
+		if !strings.Contains(body, part) {
+			t.Fatalf("страница не содержит %q", part)
+		}
+	}
+}
+
+func TestParentMarkNotificationRequiresCSRF(t *testing.T) {
+	service := &fakeParentService{}
+	router := parentTestRouter(service, string(auth.RoleParent))
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/parent/notifications/"+uuid.Must(uuid.NewV7()).String()+"/read", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+}
+
+func TestParentMarkNotification(t *testing.T) {
+	service := &fakeParentService{}
+	router := parentTestRouter(service, string(auth.RoleParent))
+
+	tokenRec := httptest.NewRecorder()
+	router.ServeHTTP(tokenRec, httptest.NewRequest(http.MethodGet, "/token", nil))
+	token := strings.TrimSpace(tokenRec.Body.String())
+	var cookie *http.Cookie
+	for _, item := range tokenRec.Result().Cookies() {
+		if item.Name == "csrf_token" {
+			cookie = item
+		}
+	}
+	if token == "" || cookie == nil {
+		t.Fatal("не получен CSRF-токен")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/parent/notifications/"+uuid.Must(uuid.NewV7()).String()+"/read", nil)
+	req.Header.Set("X-CSRF-Token", token)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("статус = %d, тело %s", rec.Code, rec.Body.String())
 	}
 }

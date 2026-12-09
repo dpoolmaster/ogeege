@@ -26,33 +26,37 @@ func TestReportTemplatesRenderIntegration(t *testing.T) {
 	t.Cleanup(pool.Close)
 
 	repo := NewPgRepository()
+	weeklyPayload := map[string]any{
+		"tasks":    "10",
+		"correct":  "7",
+		"minutes":  "30",
+		"sessions": "3",
+		"summary":  "Прогноз первичного балла: 10.0 из 32.0.",
+		"link":     "/app/progress",
+	}
+	reminderPayload := map[string]any{"count": 2, "link": "/app/plan"}
+	reviewPayload := map[string]any{"link": "/app/sessions/00000000-0000-7000-8000-000000000000/result"}
+
 	tests := []struct {
 		code    string
+		channel Channel
 		payload map[string]any
 	}{
-		{
-			code: TemplateCodeParentInvite,
-			payload: map[string]any{
-				"student_name": "Иван Петров",
-				"link":         "https://example.test/parent/invites/token",
-			},
-		},
-		{
-			code: TemplateCodeWeeklyReport,
-			payload: map[string]any{
-				"tasks":    "10",
-				"correct":  "7",
-				"minutes":  "30",
-				"sessions": "3",
-				"summary":  "Прогноз первичного балла: 10.0 из 32.0.",
-				"link":     "https://example.test/app/progress",
-			},
-		},
+		{code: TemplateCodeParentInvite, channel: ChannelEmail, payload: map[string]any{
+			"student_name": "Иван Петров",
+			"link":         "https://example.test/parent/invites/token",
+		}},
+		{code: TemplateCodeWeeklyReport, channel: ChannelEmail, payload: weeklyPayload},
+		{code: TemplateCodeWeeklyReport, channel: ChannelInApp, payload: weeklyPayload},
+		{code: TemplateCodeSessionReminder, channel: ChannelEmail, payload: reminderPayload},
+		{code: TemplateCodeSessionReminder, channel: ChannelInApp, payload: reminderPayload},
+		{code: TemplateCodeReviewResult, channel: ChannelEmail, payload: reviewPayload},
+		{code: TemplateCodeReviewResult, channel: ChannelInApp, payload: reviewPayload},
 	}
 
 	for _, test := range tests {
-		t.Run(test.code, func(t *testing.T) {
-			template, err := repo.GetActiveTemplate(ctx, pool, test.code)
+		t.Run(test.code+"/"+string(test.channel), func(t *testing.T) {
+			template, err := repo.GetActiveTemplate(ctx, pool, test.code, test.channel)
 			if err != nil {
 				t.Fatalf("активный шаблон %q не найден: %v", test.code, err)
 			}

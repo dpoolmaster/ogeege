@@ -13,14 +13,27 @@ type updateReportsRequest struct {
 	WeeklyEmail bool   `json:"weekly_email" form:"weekly_email"`
 }
 
+// NotificationView содержит данные уведомления для шаблона родителя.
+type NotificationView struct {
+	ID        string
+	Title     string
+	Body      string
+	Link      string
+	CreatedAt string
+	Unread    bool
+}
+
 // CabinetPageData содержит данные кабинета родителя.
 type CabinetPageData struct {
-	Brand    string
-	Children []ChildSummary
-	Email    string
-	Message  string
-	Error    string
-	FieldErr string
+	Brand         string
+	Children      []ChildSummary
+	Notifications []NotificationView
+	Unread        int
+	CSRF          string
+	Email         string
+	Message       string
+	Error         string
+	FieldErr      string
 }
 
 // ChildPageData содержит данные страницы прогресса ребёнка.
@@ -30,6 +43,7 @@ type ChildPageData struct {
 	Settings *ReportSettings
 	State    string
 	Message  string
+	CSRF     string
 }
 
 // InvitePageData содержит данные публичной страницы приглашения.
@@ -38,6 +52,7 @@ type InvitePageData struct {
 	Token         string
 	State         string
 	Message       string
+	CSRF          string
 	Authenticated bool
 	CanAccept     bool
 }
