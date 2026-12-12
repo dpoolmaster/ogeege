@@ -16,7 +16,7 @@
 
 ### Критично — блокирует целые разделы
 
-1. **Нет методиста.** В `auth.users` только admin и student. Очередь `review.queue` — 27 записей `pending` (21 `appeal` + 6 `ai_unavailable`), решать их некому. Результаты части 2 у студента висят в `pending_review`. Нужен пользователь с ролью `methodist`.
+1. **Очередь проверки разбирается администратором, отдельный методист не обязателен.** Роль `admin` — надмножество `methodist`: `requireContent` (`internal/admin/service.go`) пропускает обе роли, маршруты `/api/admin` и `/admin` закрыты `RequireRole(methodist, admin)` (`cmd/server/main.go`), SPA и встроенная справка тоже открыты обеим ролям. В очереди `review.queue` 27 записей `pending` (21 `appeal` + 6 `ai_unavailable`), результаты части 2 у студента в `pending_review` — всё это можно закрыть под `ddaemon@mail.ru` (admin). Отдельный пользователь `methodist` нужен только чтобы проверить разделение ролей (подпись роли в аудите, доступ без админских разделов), а не для самого функционала.
 2. **Нет родителя и привязки.** `auth.users` без `parent`. Пусты `parent.links`, `parent.invites`, `parent.report_settings`, `parent.weekly_reports`. Кабинет родителя и приглашения проверить нельзя.
 3. **Платные тарифы в `draft` и с ценой 0.** `billing.plans`: `track_month`/`track_year` для всех треков `draft`, `price_kopecks=0`. `billing.orders`, `payments`, `subscriptions` пусты, `BILLING_ENABLED=false`. Не проверить оплату YooKassa, freemium-лимиты, апгрейд.
 4. **Нет теории.** `content.theory` — 0 строк. Раздел «Теория» пуст по всем трекам.
@@ -42,7 +42,7 @@
 
 ## Минимальный набор для полного прогона
 
-- Добавить пользователя `methodist` и `parent`.
+- Добавить пользователя `parent` (для методиста достаточно существующего admin, отдельный `methodist` — по желанию, чтобы проверить разделение ролей).
 - Поставить цену > 0 и `published` для тарифов, включить `BILLING_ENABLED` (или мок).
 - Заполнить `content.theory` для каждой темы.
 - Догрузить задания в безымянные темы и КЭС для ЕГЭ-треков.

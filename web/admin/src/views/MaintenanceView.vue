@@ -50,5 +50,5 @@ const activeTab = computed(() => tabs.find((tab) => tab.id === active.value) || 
       {{ tab.title }}
     </button>
   </div>
-  <component :is="activeTab.component" v-bind="activeTab.props" />
+  <component :is="activeTab.component" :key="activeTab.id" v-bind="activeTab.props" />
 </template>
