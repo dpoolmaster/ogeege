@@ -31,6 +31,17 @@ const (
 // outputformat, поэтому оба оператора обязательны.
 const runPreamble = `outputformat := "svg";
 filenametemplate "%j.svg";
+
+% TeX Live ставит MetaPost без mpboxes, поэтому операторов setbounds,
+% boundingbox и enlarged в plain.mp нет: модель их использует, и mpost
+% отвечает Improper 'clip'. Объявления повторяют mpboxes и plain.mp, чтобы
+% такой код рисовался, а не отвергался.
+vardef boundingbox primary p = bbox p enddef;
+primarydef p enlarged d =
+  (llcorner p - (d,d)) -- (lrcorner p + (d,-d)) --
+  (urcorner p + (d,d)) -- (ulcorner p + (-d,d)) -- cycle
+enddef;
+
 input body.mp;
 `
 
