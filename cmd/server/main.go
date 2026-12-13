@@ -39,6 +39,7 @@ import (
 	"oge-ege/internal/shared/metrics"
 	"oge-ege/internal/shared/render"
 	"oge-ege/internal/shared/storage"
+	"oge-ege/internal/tools"
 	"oge-ege/migrations"
 	webadmin "oge-ege/web/admin"
 )
@@ -192,6 +193,17 @@ func run() error {
 	maintenanceHandler := maintenance.NewHandler(maintenanceService, logger)
 	maintenanceWorker := maintenance.NewWorker(maintenanceService, cfg.Backup.WorkerInterval, logger)
 
+	toolsService := tools.NewService(tools.Options{
+		Repository: tools.NewPgDrawingRepository(),
+		DB:         pool,
+		Store:      storageStore,
+		AI:         aiService,
+		Renderer:   tools.NewMPost(tools.MPostOptions{Path: cfg.MPost.Path, Timeout: cfg.MPost.Timeout}),
+		Clock:      clk,
+		Logger:     logger,
+	})
+	toolsHandler := tools.NewHandler(toolsService, logger)
+
 	helpService := help.NewService()
 	helpHandler := help.NewHandler(helpService)
 
@@ -245,7 +257,7 @@ func run() error {
 		parent.NewPgRepository(), pool, txManager, clk,
 		progressService, authService, profileService, notifyService, cfg.App.BaseURL, logger,
 	)
-	profileService.SetPIIErasers(notifyService, authService, parentService, billingService)
+	profileService.SetPIIErasers(notifyService, authService, parentService, billingService, toolsService)
 	parentService.SetInAppFeed(notifyService)
 	parentHandler := parent.NewHandler(parentService, csrf, logger, cfg.App.BrandName)
 	parentWorker := parent.NewWorker(parentService, reportInterval, logger)
@@ -355,13 +367,16 @@ func run() error {
 			// Генерация подтем ждёт модель, а серверный WriteTimeout рассчитан
 			// на обычные запросы. Лимит покрывает все попытки клиента AI.
 			"/api/admin/topics/:id/subtopics/generate": aiWriteLimit(cfg.AI),
+			// Генерация рисунка синхронно ждёт модель и MetaPost: без
+			// продления ответ обрывался бы после успешной работы.
+			"/api/admin/tools/drawings": drawingWriteLimit(cfg.AI, cfg.MPost),
 		},
 		Pinger:           pool,
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
 		Metrics:          appMetrics.Middleware(),
 		Routes: func(router *gin.Engine) {
-			registerRoutes(router, cfg, appMetrics, cfg.App.BrandName, authService, authHandler, profileHandler, notifyHandler, learningHandler, progressHandler, parentHandler, billingHandler, adminHandler, maintenanceHandler, helpHandler, publicHandler, storageStore, loginLimiter, apiLimiter, sensitiveLimiter)
+			registerRoutes(router, cfg, appMetrics, cfg.App.BrandName, authService, authHandler, profileHandler, notifyHandler, learningHandler, progressHandler, parentHandler, billingHandler, adminHandler, maintenanceHandler, helpHandler, toolsHandler, publicHandler, storageStore, loginLimiter, apiLimiter, sensitiveLimiter)
 		},
 	})
 
@@ -431,6 +446,7 @@ func registerRoutes(
 	adminHandler *admin.Handler,
 	maintenanceHandler *maintenance.Handler,
 	helpHandler *help.Handler,
+	toolsHandler *tools.Handler,
 	publicHandler *publicsite.Handler,
 	storageStore storage.Store,
 	loginLimiter *httpserver.RateLimiter,
@@ -510,6 +526,7 @@ func registerRoutes(
 
 	adminGroup := api.Group("/admin", auth.Auth(authService), auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin))
 	adminHandler.Register(adminGroup)
+	toolsHandler.Register(adminGroup)
 	adminOnly := adminGroup.Group("", auth.RequireRole(auth.RoleAdmin))
 	adminHandler.RegisterAdminOnly(adminOnly, sensitiveLimit)
 	billingHandler.RegisterAdmin(adminOnly)
@@ -519,6 +536,7 @@ func registerRoutes(
 	helpHandler.Register(helpGroup)
 
 	router.GET("/media/*key", apiLimiter.Middleware(httpserver.ClientIPKey), storage.MediaHandler(storageStore))
+	toolsHandler.RegisterPublic(router)
 	billingHandler.RegisterWebhook(router)
 	adminPages := router.Group("/admin", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleMethodist, auth.RoleAdmin))
 	adminPages.GET("", webadmin.Handler())
@@ -582,6 +600,14 @@ func (a billingAudit) RecordAudit(ctx context.Context, actor billing.AuditActor,
 // записи равен ему плюс запас на журналирование и запись ответа.
 func aiWriteLimit(cfg config.AIConfig) time.Duration {
 	return cfg.Timeout + 10*time.Second
+}
+
+// drawingWriteLimit возвращает срок записи ответа для генерации рисунка.
+//
+// Сценарий последовательно ждёт модель и MetaPost, поэтому лимит покрывает
+// сумму их таймаутов плюс запас на санитизацию SVG и запись в хранилище.
+func drawingWriteLimit(aiCfg config.AIConfig, mpostCfg config.MPostConfig) time.Duration {
+	return aiCfg.Timeout + mpostCfg.Timeout + 10*time.Second
 }
 
 func (s storageObjectSource) ListObjects(ctx context.Context) ([]maintenance.ObjectInfo, error) {

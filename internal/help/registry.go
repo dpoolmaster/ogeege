@@ -43,6 +43,7 @@ var sections = []Section{
 	{ID: "admin-payments", Title: "Платежи", File: "docs/admin-payments.md", Roles: adminRoles()},
 	{ID: "admin-audit", Title: "Аудит", File: "docs/admin-audit.md", Roles: adminRoles()},
 	{ID: "admin-maintenance", Title: "Служебные действия", File: "docs/admin-maintenance.md", Roles: adminRoles()},
+	{ID: "admin-tools-picturess", Title: "Инструменты: рисунки", File: "docs/admin-tools-picturess.md", Roles: contentRoles()},
 }
 
 // Sections возвращает копию реестра разделов в порядке объявления.

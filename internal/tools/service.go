@@ -1,0 +1,303 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"oge-ege/internal/ai"
+	"oge-ege/internal/shared/clock"
+	"oge-ege/internal/shared/db"
+	"oge-ege/internal/shared/ids"
+	"oge-ege/prompts"
+)
+
+const (
+	// promptPath — встроенный шаблон промпта генерации рисунка.
+	promptPath = "prompts/geometric_picture.md"
+	// promptPlaceholder — плейсхолдер условия задачи в шаблоне.
+	promptPlaceholder = "{{task_text}}"
+	// drawingPrefix — префикс ключей рисунков в объектном хранилище.
+	drawingPrefix = "drawings/"
+	// maxTaskText ограничивает условие задачи: длинный текст не улучшает
+	// рисунок, но раздувает промпт и журнал AI.
+	maxTaskText = 4000
+	// SVGContentType — тип содержимого сохранённого рисунка.
+	SVGContentType = "image/svg+xml"
+	// MarkdownPrefix — подпись рисунка в коде для вставки в Markdown.
+	MarkdownPrefix = "![Рисунок к задаче]"
+)
+
+// TextGenerator описывает генерацию свободного текста по готовому промпту.
+// Интерфейс объявляет потребитель, реализацию предоставляет модуль ai.
+type TextGenerator interface {
+	GenerateText(ctx context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
+}
+
+// ObjectStore описывает операции объектного хранилища, нужные инструменту.
+// Интерфейс объявляет потребитель, реализацию предоставляет storage.Store.
+type ObjectStore interface {
+	Put(ctx context.Context, key, contentType string, r io.Reader, size int64) error
+	Get(ctx context.Context, key string) (io.ReadCloser, string, error)
+	Delete(ctx context.Context, key string) error
+}
+
+// PromptLoader читает встроенный файл промпта.
+type PromptLoader func(path string) ([]byte, error)
+
+// Options содержит зависимости сервиса инструмента рисунков.
+type Options struct {
+	Repository DrawingRepository
+	DB         db.Querier
+	Store      ObjectStore
+	AI         TextGenerator
+	Renderer   Renderer
+	Clock      clock.Clock
+	Prompts    PromptLoader
+	Logger     *slog.Logger
+}
+
+// Service содержит сценарии инструмента рисунков.
+type Service struct {
+	repo     DrawingRepository
+	db       db.Querier
+	store    ObjectStore
+	ai       TextGenerator
+	renderer Renderer
+	clock    clock.Clock
+	prompts  PromptLoader
+	logger   *slog.Logger
+}
+
+// NewService создаёт сервис инструмента рисунков.
+func NewService(opts Options) *Service {
+	loader := opts.Prompts
+	if loader == nil {
+		loader = prompts.Resolve
+	}
+
+	return &Service{
+		repo:     opts.Repository,
+		db:       opts.DB,
+		store:    opts.Store,
+		ai:       opts.AI,
+		renderer: opts.Renderer,
+		clock:    opts.Clock,
+		prompts:  loader,
+		logger:   opts.Logger,
+	}
+}
+
+// DrawingResult описывает готовый рисунок для интерфейса администратора.
+type DrawingResult struct {
+	ID       uuid.UUID
+	URL      string
+	Markdown string
+}
+
+// Generate превращает условие задачи в сохранённый SVG-рисунок.
+//
+// Сценарий синхронный: модель получает подставленный промпт, ответ очищается
+// от markdown-ограждений, mpost строит SVG во временном каталоге, результат
+// проходит allowlist-очистку и только после этого попадает в хранилище.
+func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUID) (*DrawingResult, error) {
+	taskText = strings.TrimSpace(taskText)
+	if taskText == "" {
+		return nil, fmt.Errorf("%w: заполните условие задачи", ErrInvalid)
+	}
+	if len([]rune(taskText)) > maxTaskText {
+		return nil, fmt.Errorf("%w: условие задачи длиннее %d символов", ErrInvalid, maxTaskText)
+	}
+	if s.ai == nil {
+		return nil, fmt.Errorf("%w: генерация недоступна", ErrAIUnavailable)
+	}
+	if s.store == nil || s.renderer == nil {
+		return nil, errors.New("инструмент рисунков не настроен")
+	}
+
+	template, err := s.prompts(promptPath)
+	if err != nil {
+		return nil, fmt.Errorf("прочитать промпт рисунка: %w", err)
+	}
+	promptText := strings.ReplaceAll(string(template), promptPlaceholder, taskText)
+
+	generated, err := s.ai.GenerateText(ctx, promptText, userID)
+	if err != nil {
+		return nil, mapAIError(err)
+	}
+
+	source, err := CleanMetaPostSource(generated.Content)
+	if err != nil {
+		return nil, err
+	}
+
+	raw, err := s.renderer.Render(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+
+	svg, err := SanitizeSVG(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	id, err := ids.New()
+	if err != nil {
+		return nil, err
+	}
+	key := DrawingKey(id)
+
+	if err := s.store.Put(ctx, key, SVGContentType, bytes.NewReader(svg), int64(len(svg))); err != nil {
+		s.logError("сохранить рисунок в хранилище", err)
+		return nil, fmt.Errorf("%w: не удалось сохранить рисунок", ErrStorage)
+	}
+
+	author := userID
+	drawing := &Drawing{
+		ID:         id,
+		StorageKey: key,
+		TaskText:   taskText,
+		SourceMP:   source,
+		SVGSize:    int64(len(svg)),
+		CreatedBy:  &author,
+		CreatedAt:  s.clock.Now(),
+	}
+	if err := s.repo.CreateDrawing(ctx, s.db, drawing); err != nil {
+		// Компенсирующее удаление: без записи в базе объект никто не найдёт,
+		// поэтому он удаляется, чтобы не копить сирот в бакете.
+		if deleteErr := s.store.Delete(ctx, key); deleteErr != nil {
+			s.logError("удалить осиротевший рисунок", deleteErr)
+		}
+		s.logError("сохранить сведения о рисунке", err)
+		return nil, fmt.Errorf("сохранить сведения о рисунке: %w", err)
+	}
+
+	return resultFor(id), nil
+}
+
+// Delete удаляет рисунок по идентификатору из адреса запроса.
+//
+// Строка проверяется как UUID и превращается в ключ хранилища по строгому
+// формату drawings/<uuid>.svg: клиентский ввод в ключ не попадает. Объект
+// удаляется до записи, поэтому повторный вызов после частичного сбоя не
+// оставляет ни файла, ни строки в базе; отсутствие объекта или записи
+// ошибкой не считается.
+func (s *Service) Delete(ctx context.Context, rawID string) error {
+	id, err := uuid.Parse(strings.TrimSpace(rawID))
+	if err != nil {
+		return fmt.Errorf("%w: некорректный идентификатор рисунка", ErrInvalid)
+	}
+	key := DrawingKey(id)
+	if !ValidDrawingKey(key) {
+		return fmt.Errorf("%w: некорректный ключ рисунка", ErrInvalid)
+	}
+	if s.store == nil {
+		return errors.New("инструмент рисунков не настроен")
+	}
+
+	if err := s.store.Delete(ctx, key); err != nil {
+		s.logError("удалить рисунок из хранилища", err)
+		return fmt.Errorf("%w: не удалось удалить рисунок", ErrStorage)
+	}
+	if err := s.repo.DeleteDrawing(ctx, s.db, id); err != nil {
+		return fmt.Errorf("удалить сведения о рисунке: %w", err)
+	}
+
+	return nil
+}
+
+// OpenDrawing открывает объект рисунка для публичной выдачи.
+//
+// Принимается только имя вида `<uuid>.svg`: остальные значения отклоняются
+// до обращения к хранилищу, поэтому перебрать чужие ключи через маршрут
+// нельзя.
+func (s *Service) OpenDrawing(ctx context.Context, file string) (io.ReadCloser, error) {
+	key := drawingPrefix + file
+	if !ValidDrawingKey(key) {
+		return nil, fmt.Errorf("%w: некорректный ключ рисунка", ErrInvalid)
+	}
+	if s.store == nil {
+		return nil, errors.New("инструмент рисунков не настроен")
+	}
+
+	object, _, err := s.store.Get(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: рисунок не найден", ErrNotFound)
+	}
+
+	return object, nil
+}
+
+// DrawingKey формирует ключ объекта по идентификатору рисунка.
+func DrawingKey(id uuid.UUID) string {
+	return drawingPrefix + id.String() + ".svg"
+}
+
+// ValidDrawingKey сообщает, соответствует ли ключ формату drawings/<uuid>.svg.
+//
+// Проверка строгая: расширение только .svg, UUID обязателен, клиентский ввод
+// в ключе не допускается, вложенные сегменты запрещены.
+func ValidDrawingKey(key string) bool {
+	name, ok := strings.CutPrefix(key, drawingPrefix)
+	if !ok || name == "" || strings.Contains(name, "/") {
+		return false
+	}
+	if !strings.HasSuffix(name, ".svg") {
+		return false
+	}
+
+	_, err := uuid.Parse(strings.TrimSuffix(name, ".svg"))
+
+	return err == nil
+}
+
+// DrawingURL возвращает публичный адрес рисунка.
+func DrawingURL(id uuid.UUID) string {
+	return "/" + DrawingKey(id)
+}
+
+// DrawingMarkdown возвращает код для вставки рисунка в текст задания.
+func DrawingMarkdown(id uuid.UUID) string {
+	return MarkdownPrefix + "(" + DrawingURL(id) + ")"
+}
+
+func resultFor(id uuid.UUID) *DrawingResult {
+	return &DrawingResult{ID: id, URL: DrawingURL(id), Markdown: DrawingMarkdown(id)}
+}
+
+// logError пишет внутреннюю причину в журнал, не раскрывая её пользователю.
+func (s *Service) logError(action string, err error) {
+	if s.logger != nil {
+		s.logger.Error(action, "error", err)
+	}
+}
+
+// ErasePII отвязывает рисунки от обезличенной учётной записи.
+//
+// created_by — логическая ссылка без Foreign Key, поэтому обнуление выполняет
+// сервис при удалении аккаунта; сами рисунки остаются, так как на них могут
+// ссылаться условия заданий. Условие задачи и код MetaPost персональных
+// данных не содержат.
+func (s *Service) ErasePII(ctx context.Context, userID uuid.UUID) error {
+	return s.repo.ClearDrawingAuthor(ctx, s.db, userID)
+}
+
+// mapAIError переводит ошибки модуля ai в понятные причины для страницы.
+func mapAIError(err error) error {
+	switch {
+	case errors.Is(err, ai.ErrDisabled):
+		return fmt.Errorf("%w: AI отключён в настройках сервера", ErrAIUnavailable)
+	case errors.Is(err, ai.ErrBudgetExhausted):
+		return fmt.Errorf("%w: исчерпан суточный бюджет AI", ErrAIBudget)
+	case errors.Is(err, ai.ErrTimeout):
+		return fmt.Errorf("%w: модель не ответила за отведённое время", ErrAITimeout)
+	default:
+		return fmt.Errorf("%w: модель недоступна", ErrAIUnavailable)
+	}
+}

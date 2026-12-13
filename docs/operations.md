@@ -117,6 +117,24 @@ CSRF включается глобально в `httpserver.NewRouter` для в
 
 Проверки: `internal/auth/ratelimit_test.go`, `internal/admin/handler_test.go` (`TestAdminUsersSearchRateLimited`), `internal/parent/ratelimit_test.go`, `internal/publicsite/ratelimit_test.go`, `internal/shared/httpserver/*_test.go`.
 
+## Инструмент рисунков (MetaPost)
+
+Вкладка «Инструменты → Рисунки» в админке запускает `mpost` на сервере. Настройки:
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `MPOST_PATH` | `mpost` | Путь к бинарнику MetaPost для нестандартной установки TeX. |
+| `MPOST_TIMEOUT_SECONDS` | `30` | Предельное время одного запуска; по истечении процесс прерывается. |
+
+Требования к окружению:
+
+- Бинарник `mpost` установлен и доступен сервису; проверки при старте нет, отсутствие бинарника даёт ошибку при первой генерации.
+- Запуск идёт во временном каталоге и удаляется после операции; правка рабочего каталога сервера не требуется.
+- Готовые рисунки хранятся в объектном хранилище под префиксом `drawings/` и отдаются публично по `GET /drawings/<uuid>.svg`.
+- Если каталог временных файлов (`TMPDIR`) заполнен или недоступен, генерация завершится ошибкой без сохранения рисунка.
+
+Срок записи ответа для `POST /api/admin/tools/drawings` равен `AI_TIMEOUT_SECONDS + MPOST_TIMEOUT_SECONDS` плюс запас: синхронный сценарий ждёт модель и MetaPost.
+
 ## Проверка восстановления из резервной копии
 
 Скрипт: `scripts/verify-restore.sh`, точка входа `make verify-restore`.

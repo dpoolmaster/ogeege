@@ -2409,6 +2409,8 @@ test_score или grade = scale[primary_score]
 | `YOOKASSA_SECRET_KEY` | секрет | да |
 | `YOOKASSA_RETURN_URL` | `https://.../payment/return` | да |
 | `YOOKASSA_TEST_MODE` | `true` | да |
+| `MPOST_PATH` | `mpost` | нет |
+| `MPOST_TIMEOUT_SECONDS` | `30` | нет |
 | `RATE_LIMIT_LOGIN_PER_MIN` | `10` | да |
 | `RATE_LIMIT_API_PER_MIN` | `120` | да |
 

@@ -1,0 +1,167 @@
+package tools
+
+import (
+	"strings"
+	"testing"
+)
+
+// metapostWithFormulas — фрагмент реального вывода `mpost` 2.02 для рисунка
+// с подписями через label(btex ... etex ...): MetaPost вставляет служебные
+// комментарии, g с transform, отдельные text для глифов формулы.
+const metapostWithFormulas = `<?xml version="1.0"?>
+<!-- Created by MetaPost 2.02 on 2026.12.13:1112 -->
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="103.101013" height="113.885803" viewBox="0 0 103.101013 113.885803">
+<!-- Original BoundingBox: -17.811661 -0.250000 85.289352 113.635803 -->
+  <path d="M17.811661 113.635803L102.851013 113.635803L17.811661 0.250000Z" style="stroke:rgb(0.000000%,0.000000%,0.000000%); stroke-width: 0.500000;stroke-linecap: round;stroke-linejoin: round;stroke-miterlimit: 10.000000;fill: none;"></path>
+  <g transform="translate(0.000000 74.973862)" style="fill: rgb(0.000000%,0.000000%,0.000000%);">
+    <text font-size="9.962646">x</text>
+  </g>
+  <g transform="translate(30.641998 74.973862)" style="fill: rgb(0.000000%,0.000000%,0.000000%);">
+    <text font-size="9.962646">2</text>
+  </g>
+</svg>`
+
+func TestSanitizeSVG(t *testing.T) {
+	tests := []struct {
+		name     string
+		source   string
+		wantErr  bool
+		contains []string
+		absent   []string
+	}{
+		{
+			name:   "рисунок MetaPost с формулами",
+			source: metapostWithFormulas,
+			contains: []string{
+				`viewBox="0 0 103.101013 113.885803"`,
+				`xmlns="http://www.w3.org/2000/svg"`,
+				`<path`,
+				`<text font-size="9.962646">x</text>`,
+				`stroke-linecap: round`,
+			},
+		},
+		{
+			name: "определения глифов и внутренние ссылки",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs><path id="g1" d="M0 0L1 1"/></defs>
+  <use xlink:href="#g1"/>
+</svg>`,
+			contains: []string{`<defs>`, `<path id="g1"`, `xlink:href="#g1"`},
+		},
+		{
+			name: "скрипт и обработчик удаляются",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">
+  <script>alert(1)</script>
+  <a onmouseover="evil()"><rect width="1" height="1" onclick="evil()"/></a>
+</svg>`,
+			absent: []string{"script", "onload", "onclick", "onmouseover", "alert"},
+		},
+		{
+			name: "встроенный внешний документ удаляется",
+			source: `<svg xmlns="http://www.w3.org/2000/svg">
+  <foreignObject><div xmlns="http://www.w3.org/1999/xhtml">text</div></foreignObject>
+  <image xlink:href="https://example.com/a.png" width="1" height="1"/>
+</svg>`,
+			absent: []string{"foreignObject", "image", "example.com", "text"},
+		},
+		{
+			name: "внешняя ссылка и url() удаляются",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <use xlink:href="http://evil.example/defs.svg#a"/>
+  <path d="M0 0" style="fill: url(http://evil.example/a.svg#p)"/>
+</svg>`,
+			absent: []string{"evil.example", "url("},
+		},
+		{
+			name: "внутренний url() сохраняется",
+			source: `<svg xmlns="http://www.w3.org/2000/svg">
+  <path d="M0 0" fill="url(#grad)"/>
+</svg>`,
+			contains: []string{`fill="url(#grad)"`},
+		},
+		{
+			name:    "неразбираемый XML",
+			source:  `<svg><path d="M0 0"</svg>`,
+			wantErr: true,
+		},
+		{
+			name:    "корень не SVG",
+			source:  `<html><body>нет рисунка</body></html>`,
+			wantErr: true,
+		},
+		{
+			name:    "пустой файл",
+			source:  "",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := SanitizeSVG([]byte(tt.source))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("ожидалась ошибка")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+
+			text := string(result)
+			for _, want := range tt.contains {
+				if !strings.Contains(text, want) {
+					t.Errorf("результат не содержит %q:\n%s", want, text)
+				}
+			}
+			for _, unwanted := range tt.absent {
+				if strings.Contains(strings.ToLower(text), strings.ToLower(unwanted)) {
+					t.Errorf("результат содержит запрещённое %q:\n%s", unwanted, text)
+				}
+			}
+		})
+	}
+}
+
+// TestSanitizeSVGKeepsViewBoxCase проверяет, что имена атрибутов не приводятся
+// к нижнему регистру: браузер ищет именно viewBox, а не viewbox.
+func TestSanitizeSVGKeepsViewBoxCase(t *testing.T) {
+	result, err := SanitizeSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>`))
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	if !strings.Contains(string(result), `viewBox="0 0 10 10"`) {
+		t.Fatalf("viewBox потерян:\n%s", result)
+	}
+	if strings.Contains(string(result), "viewbox") {
+		t.Fatalf("регистр viewBox нарушен:\n%s", result)
+	}
+}
+
+// TestSanitizeSVGStripsActiveContent проверяет, что активное содержимое и
+// внешние ссылки отсутствуют в сохранённом рисунке.
+func TestSanitizeSVGStripsActiveContent(t *testing.T) {
+	source := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="evil()">
+  <script type="text/javascript">evil()</script>
+  <use xlink:href="https://evil.example/a.svg#x"/>
+  <a href="javascript:evil()"><text>ссылка</text></a>
+  <rect width="1" height="1"/>
+</svg>`
+
+	result, err := SanitizeSVG([]byte(source))
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := strings.ToLower(string(result))
+	for _, unwanted := range []string{"script", "onload", "https://", "javascript:", "xlink:href"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("в результате осталось %q:\n%s", unwanted, result)
+		}
+	}
+	if !strings.Contains(string(result), "<rect") {
+		t.Errorf("безопасный элемент потерян:\n%s", result)
+	}
+}

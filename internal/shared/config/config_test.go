@@ -57,6 +57,9 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.Backup.WorkerInterval.String() != "30s" {
 					t.Fatalf("BACKUP_WORKER_INTERVAL = %s", cfg.Backup.WorkerInterval)
 				}
+				if cfg.MPost.Path != "mpost" || cfg.MPost.Timeout.String() != "30s" {
+					t.Fatalf("MPOST = %q/%s", cfg.MPost.Path, cfg.MPost.Timeout)
+				}
 			},
 		},
 		{
@@ -263,6 +266,28 @@ func TestLoadFromEnv(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: []string{"YOOKASSA_RETURN_URL", "URL"},
+		},
+		{
+			name:     "свои настройки MetaPost",
+			override: map[string]string{"MPOST_PATH": "/usr/local/bin/mpost", "MPOST_TIMEOUT_SECONDS": "45"},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if cfg.MPost.Path != "/usr/local/bin/mpost" || cfg.MPost.Timeout.String() != "45s" {
+					t.Fatalf("MPOST = %q/%s", cfg.MPost.Path, cfg.MPost.Timeout)
+				}
+			},
+		},
+		{
+			name:        "нечисловой MPOST_TIMEOUT_SECONDS",
+			override:    map[string]string{"MPOST_TIMEOUT_SECONDS": "long"},
+			wantErr:     true,
+			errContains: []string{"MPOST_TIMEOUT_SECONDS", "целым числом"},
+		},
+		{
+			name:        "нулевой MPOST_TIMEOUT_SECONDS",
+			override:    map[string]string{"MPOST_TIMEOUT_SECONDS": "0"},
+			wantErr:     true,
+			errContains: []string{"MPOST_TIMEOUT_SECONDS", "диапазоне"},
 		},
 	}
 

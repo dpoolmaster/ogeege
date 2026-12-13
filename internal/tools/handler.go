@@ -1,0 +1,143 @@
+package tools
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"oge-ege/internal/auth"
+	"oge-ege/internal/shared/httpserver"
+)
+
+// Handler обслуживает маршруты инструмента рисунков.
+type Handler struct {
+	service *Service
+	logger  *slog.Logger
+}
+
+// NewHandler создаёт HTTP-обработчик инструмента рисунков.
+func NewHandler(service *Service, logger *slog.Logger) *Handler {
+	return &Handler{service: service, logger: logger}
+}
+
+// Register регистрирует административные маршруты раздела.
+//
+// Группа уже защищена ролями методиста и администратора: проверка прав
+// остаётся в сборке маршрутов, а не внутри обработчика.
+func (h *Handler) Register(group *gin.RouterGroup) {
+	group.POST("/tools/drawings", h.generate)
+	group.DELETE("/tools/drawings/:id", h.remove)
+}
+
+// RegisterPublic регистрирует публичную выдачу рисунка.
+//
+// Рисунок вставляется в текст задания и должен открываться у ученика,
+// поэтому маршрут без аутентификации; содержимое уже прошло allowlist.
+func (h *Handler) RegisterPublic(router *gin.Engine) {
+	router.GET("/drawings/:file", h.serveDrawing)
+}
+
+type generateRequest struct {
+	TaskText string `json:"task_text"`
+}
+
+type drawingResponse struct {
+	ID       string `json:"id"`
+	URL      string `json:"url"`
+	Markdown string `json:"markdown"`
+}
+
+func (h *Handler) generate(c *gin.Context) {
+	var req generateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"task_text": "введите условие задачи",
+		})
+		return
+	}
+
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		httpserver.AbortWithError(c, http.StatusUnauthorized, "unauthorized", "Требуется вход в систему")
+		return
+	}
+
+	result, err := h.service.Generate(c.Request.Context(), req.TaskText, user.ID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusCreated, drawingResponse{
+		ID:       result.ID.String(),
+		URL:      result.URL,
+		Markdown: result.Markdown,
+	})
+}
+
+func (h *Handler) remove(c *gin.Context) {
+	if err := h.service.Delete(c.Request.Context(), c.Param("id")); err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) serveDrawing(c *gin.Context) {
+	object, err := h.service.OpenDrawing(c.Request.Context(), strings.TrimSpace(c.Param("file")))
+	if err != nil {
+		if errors.Is(err, ErrInvalid) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	defer func() {
+		_ = object.Close()
+	}()
+
+	c.Header("Content-Type", SVGContentType)
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Status(http.StatusOK)
+	if _, err := io.Copy(c.Writer, object); err != nil {
+		c.Abort()
+	}
+}
+
+// writeError переводит ошибки сервиса в единый формат API.
+//
+// Тексты ошибок сервиса уже безопасны для пользователя; внутренние причины
+// остаются в журнале и не попадают в ответ.
+func (h *Handler) writeError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrInvalid):
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"task_text": err.Error(),
+		})
+	case errors.Is(err, ErrNotFound):
+		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Рисунок не найден")
+	case errors.Is(err, ErrAIUnavailable):
+		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_unavailable", err.Error())
+	case errors.Is(err, ErrAITimeout):
+		httpserver.AbortWithError(c, http.StatusGatewayTimeout, "ai_timeout", err.Error())
+	case errors.Is(err, ErrAIBudget):
+		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_budget_exhausted", err.Error())
+	case errors.Is(err, ErrRender):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "render_failed", err.Error())
+	case errors.Is(err, ErrStorage):
+		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "storage_unavailable", err.Error())
+	default:
+		if h.logger != nil {
+			h.logger.Error("ошибка инструмента рисунков", "error", err)
+		}
+		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
+	}
+}

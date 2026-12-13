@@ -30,6 +30,13 @@ type Config struct {
 	Billing   BillingConfig
 	Metrics   MetricsConfig
 	Notify    NotifyConfig
+	MPost     MPostConfig
+}
+
+// MPostConfig содержит настройки запуска MetaPost для инструмента рисунков.
+type MPostConfig struct {
+	Path    string
+	Timeout time.Duration
 }
 
 // MetricsConfig содержит настройки служебного маршрута Prometheus.
@@ -272,6 +279,8 @@ type rawConfig struct {
 	YooKassaReturnURL        string `env:"YOOKASSA_RETURN_URL"`
 	YooKassaTestMode         string `env:"YOOKASSA_TEST_MODE" env-default:"true"`
 	YooKassaTimeoutSeconds   string `env:"YOOKASSA_TIMEOUT_SECONDS" env-default:"30"`
+	MPostPath                string `env:"MPOST_PATH" env-default:"mpost"`
+	MPostTimeoutSeconds      string `env:"MPOST_TIMEOUT_SECONDS" env-default:"30"`
 }
 
 type validationErrors []string
@@ -405,6 +414,8 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	}
 	yooKassaTestMode := parseBool(&errs, "YOOKASSA_TEST_MODE", raw.YooKassaTestMode)
 	yooKassaTimeout := parseInt(&errs, "YOOKASSA_TIMEOUT_SECONDS", raw.YooKassaTimeoutSeconds, 1, 600)
+	mpostPath := optionalString(raw.MPostPath, "mpost")
+	mpostTimeout := parseInt(&errs, "MPOST_TIMEOUT_SECONDS", raw.MPostTimeoutSeconds, 1, 600)
 
 	if err := errs.err(); err != nil {
 		return nil, fmt.Errorf("некорректная конфигурация: %w", err)
@@ -499,6 +510,10 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		Notify: NotifyConfig{
 			ReminderHour:     notifyReminderHour,
 			ReminderInterval: time.Duration(notifyReminderInterval) * time.Second,
+		},
+		MPost: MPostConfig{
+			Path:    mpostPath,
+			Timeout: time.Duration(mpostTimeout) * time.Second,
 		},
 	}, nil
 }
