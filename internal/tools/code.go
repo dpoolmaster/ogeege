@@ -7,14 +7,16 @@ import (
 
 // directivePrefixes — прелюдии, которые задают режим работы MetaPost.
 //
-// Раннер сам выставляет `outputformat` и `filenametemplate`, а `prologues`
-// меняет режим вставки шрифтов. Повторные присваивания в файле модели дают
-// `Improper ':='` или `Inconsistent equation` и останавливают mpost.
+// Раннер сам выставляет `outputformat`, `filenametemplate` и `defaultscale`,
+// а `prologues` меняет режим вставки шрифтов. Повторные присваивания в файле
+// модели дают `Improper ':='` или `Inconsistent equation` и останавливают
+// mpost: например, `defaultscale := 1` вернул бы мелкие подписи.
 var directivePrefixes = []string{
 	"prologues",
 	"outputformat",
 	"outputtemplate",
 	"filenametemplate",
+	"defaultscale",
 }
 
 // CleanMetaPostSource очищает ответ модели перед запуском MetaPost.

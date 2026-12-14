@@ -63,6 +63,11 @@ func TestCleanMetaPostSource(t *testing.T) {
 			want: "beginfig(1);\n u = 1cm;\n z.A = (4u, 3u);\nendfig;\nend.",
 		},
 		{
+			name: "служебный defaultscale удаляется",
+			raw:  "defaultscale := 1;\nbeginfig(1); endfig;",
+			want: "beginfig(1); endfig;",
+		},
+		{
 			name: "строка с := не меняется",
 			raw:  "beginfig(1);\nlabel(\"a := b\", origin);\nendfig;",
 			want: "beginfig(1);\nlabel(\"a := b\", origin);\nendfig;",

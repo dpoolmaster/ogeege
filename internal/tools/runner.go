@@ -32,6 +32,12 @@ const (
 const runPreamble = `outputformat := "svg";
 filenametemplate "%j.svg";
 
+% defaultscale = 1 в plain.mp даёт подпись около 10pt на рисунок шириной
+% несколько сантиметров: в тексте задания она читается как мелкий шрифт.
+% Масштаб 3 увеличивает текстовые подписи (label, dotlabel) без изменения
+% геометрии рисунка. Формулы btex ... etex остаются в своём кегле.
+defaultscale := 3;
+
 % TeX Live ставит MetaPost без mpboxes, поэтому операторов setbounds,
 % boundingbox и enlarged в plain.mp нет: модель их использует, и mpost
 % отвечает Improper 'clip'. Объявления повторяют mpboxes и plain.mp, чтобы

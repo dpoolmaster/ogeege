@@ -85,6 +85,34 @@ func TestMPostRenderTimeout(t *testing.T) {
 	}
 }
 
+// TestMPostRenderEnlargesLabels проверяет, что прелюд увеличивает текстовые
+// подписи: defaultscale = 1 в plain.mp даёт около 10pt, а в тексте задания
+// такая подпись читается как мелкий шрифт. MetaPost выводит масштаб подписи
+// отдельной группой matrix(3,...) вокруг text.
+func TestMPostRenderEnlargesLabels(t *testing.T) {
+	path, err := exec.LookPath("mpost")
+	if err != nil {
+		t.Skip("mpost не установлен")
+	}
+
+	source := `beginfig(1);
+  z.A = (0,0); z.B = (3cm,0);
+  draw z.A -- z.B;
+  label.lft("A", z.A);
+  setbounds currentpicture to (boundingbox currentpicture) enlarged (0.5cm);
+endfig;
+end;
+`
+	svg, err := NewMPost(MPostOptions{Path: path, Timeout: 30 * time.Second}).Render(context.Background(), source)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	if !strings.Contains(string(svg), "matrix(3.") {
+		t.Fatalf("подпись не увеличена:\n%s", svg)
+	}
+}
+
 // TestMPostRenderRemovesTempDir проверяет, что каталог операции удаляется
 // независимо от результата: в TMPDIR не остаётся каталогов mpost-*.
 func TestMPostRenderRemovesTempDir(t *testing.T) {
