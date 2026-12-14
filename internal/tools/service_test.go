@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,8 @@ type fakeRepository struct {
 	drawings  map[uuid.UUID]*Drawing
 	createErr error
 	deleteErr error
+	listErr   error
+	countErr  error
 }
 
 func newFakeRepository() *fakeRepository {
@@ -144,6 +147,44 @@ func (r *fakeRepository) DeleteDrawing(_ context.Context, _ db.Querier, id uuid.
 	delete(r.drawings, id)
 
 	return nil
+}
+
+// ListDrawingsPage отдаёт страницу рисунков в порядке убывания времени
+// создания; срез сортируется по id, чтобы порядок не зависел от карты.
+func (r *fakeRepository) ListDrawingsPage(_ context.Context, _ db.Querier, limit, offset int) ([]Drawing, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
+
+	all := make([]Drawing, 0, len(r.drawings))
+	for _, drawing := range r.drawings {
+		all = append(all, *drawing)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].CreatedAt.Equal(all[j].CreatedAt) {
+			return all[i].CreatedAt.After(all[j].CreatedAt)
+		}
+		return all[i].ID.String() > all[j].ID.String()
+	})
+
+	if offset >= len(all) {
+		return nil, nil
+	}
+	end := offset + limit
+	if limit <= 0 || end > len(all) {
+		end = len(all)
+	}
+
+	return all[offset:end], nil
+}
+
+// CountDrawings возвращает число рисунков в фейковом хранилище.
+func (r *fakeRepository) CountDrawings(_ context.Context, _ db.Querier) (int, error) {
+	if r.countErr != nil {
+		return 0, r.countErr
+	}
+
+	return len(r.drawings), nil
 }
 
 func (r *fakeRepository) ClearDrawingAuthor(_ context.Context, _ db.Querier, userID uuid.UUID) error {
@@ -463,6 +504,97 @@ func TestDelete(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestListDrawings(t *testing.T) {
+	t.Run("страница рисунков", func(t *testing.T) {
+		repo := newFakeRepository()
+		base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		for i := 0; i < 3; i++ {
+			id := uuid.Must(uuid.NewV7())
+			repo.drawings[id] = &Drawing{
+				ID:         id,
+				StorageKey: DrawingKey(id),
+				TaskText:   "условие",
+				CreatedAt:  base.Add(time.Duration(i) * time.Minute),
+			}
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 1, 10)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if page.Total != 3 || page.Page != 1 || page.PageSize != 10 {
+			t.Fatalf("страница = %+v", page)
+		}
+		if len(page.Items) != 3 {
+			t.Fatalf("рисунков = %d", len(page.Items))
+		}
+		if !page.Items[0].CreatedAt.After(page.Items[1].CreatedAt) {
+			t.Fatalf("порядок не от новых к старым: %+v", page.Items)
+		}
+	})
+
+	t.Run("страница за пределами данных", func(t *testing.T) {
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id), CreatedAt: time.Now().UTC()}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 5, 20)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(page.Items) != 0 || page.Total != 1 || page.Page != 5 {
+			t.Fatalf("страница = %+v", page)
+		}
+	})
+
+	t.Run("нормализация номера и размера страницы", func(t *testing.T) {
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 0, 777)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if page.Page != 1 || page.PageSize != DefaultPageSize {
+			t.Fatalf("страница = %+v", page)
+		}
+	})
+
+	t.Run("ошибка репозитория", func(t *testing.T) {
+		repo := newFakeRepository()
+		repo.listErr = errors.New("база недоступна")
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		if _, err := service.ListDrawings(context.Background(), 1, 20); err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+	})
+}
+
+func TestNormalizePageSize(t *testing.T) {
+	tests := []struct {
+		size int
+		want int
+	}{
+		{size: 10, want: 10},
+		{size: 20, want: 20},
+		{size: 50, want: 50},
+		{size: 100, want: 100},
+		{size: 0, want: DefaultPageSize},
+		{size: -5, want: DefaultPageSize},
+		{size: 15, want: DefaultPageSize},
+		{size: 1000, want: DefaultPageSize},
+	}
+
+	for _, tt := range tests {
+		if got := NormalizePageSize(tt.size); got != tt.want {
+			t.Fatalf("NormalizePageSize(%d) = %d, ожидалось %d", tt.size, got, tt.want)
+		}
+	}
 }
 
 func TestValidDrawingKey(t *testing.T) {

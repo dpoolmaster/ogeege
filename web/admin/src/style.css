@@ -1230,6 +1230,117 @@ body {
   max-height: 30rem;
 }
 
+.drawings-list-thumb {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.drawings-list-thumb img {
+  display: block;
+  width: 8rem;
+  max-width: 100%;
+  height: 6rem;
+  object-fit: contain;
+}
+
+.drawings-list-text {
+  min-width: 16rem;
+  overflow-wrap: anywhere;
+}
+
+/* Условие в списке показывается целиком: текст переносится, а кнопка
+   открывает тот же рисунок в диалоге с увеличенным изображением. */
+.drawings-text-button {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.drawings-text-button:hover {
+  color: var(--pico-primary);
+}
+
+.drawings-text-button:focus-visible {
+  outline: 2px solid var(--pico-primary);
+  outline-offset: 2px;
+}
+
+.drawings-zoom {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.drawings-zoom:focus-visible {
+  outline: 2px solid var(--pico-primary);
+  outline-offset: 2px;
+}
+
+.drawings-viewer-dialog {
+  max-width: min(96vw, 72rem);
+  width: min(96vw, 72rem);
+}
+
+.drawings-viewer-dialog article {
+  max-height: 88vh;
+  overflow-y: auto;
+  margin: 0;
+}
+
+.drawings-viewer-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.drawings-viewer__image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: #fff;
+}
+
+.drawings-viewer__image img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  width: auto;
+  height: auto;
+}
+
+.drawings-viewer__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.drawings-viewer__heading {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.drawings-viewer__task {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .drawings-code {
   margin: 0 0 0.75rem;
   padding: 0.75rem;

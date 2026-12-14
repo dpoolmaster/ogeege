@@ -108,3 +108,68 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		t.Fatalf("автор не обнулён: %v", cleared.CreatedBy)
 	}
 }
+
+func TestDrawingRepositoryListIntegration(t *testing.T) {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+
+	ctx := context.Background()
+	pool, err := db.Open(ctx, databaseURL, 0, 2)
+	if err != nil {
+		t.Fatalf("открыть пул: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+	})
+
+	if _, err := pool.Exec(ctx, `DELETE FROM tools.drawings`); err != nil {
+		t.Fatalf("очистить рисунки: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM tools.drawings`)
+	})
+
+	repo := NewPgDrawingRepository()
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	first := uuid.Must(uuid.NewV7())
+	second := uuid.Must(uuid.NewV7())
+	for i, id := range []uuid.UUID{first, second} {
+		drawing := &Drawing{
+			ID:         id,
+			StorageKey: "drawings/" + id.String() + ".svg",
+			TaskText:   "условие " + id.String(),
+			SourceMP:   "beginfig(1); endfig;",
+			SVGSize:    10,
+			CreatedAt:  base.Add(time.Duration(i) * time.Minute),
+		}
+		if err := repo.CreateDrawing(ctx, pool, drawing); err != nil {
+			t.Fatalf("сохранить рисунок: %v", err)
+		}
+	}
+
+	total, err := repo.CountDrawings(ctx, pool)
+	if err != nil {
+		t.Fatalf("посчитать рисунки: %v", err)
+	}
+	if total != 2 {
+		t.Fatalf("всего = %d", total)
+	}
+
+	page, err := repo.ListDrawingsPage(ctx, pool, 1, 0)
+	if err != nil {
+		t.Fatalf("прочитать страницу: %v", err)
+	}
+	if len(page) != 1 || page[0].ID != second {
+		t.Fatalf("страница = %+v", page)
+	}
+
+	next, err := repo.ListDrawingsPage(ctx, pool, 1, 1)
+	if err != nil {
+		t.Fatalf("прочитать вторую страницу: %v", err)
+	}
+	if len(next) != 1 || next[0].ID != first {
+		t.Fatalf("вторая страница = %+v", next)
+	}
+}

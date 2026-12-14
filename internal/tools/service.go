@@ -32,6 +32,10 @@ const (
 	SVGContentType = "image/svg+xml"
 	// MarkdownPrefix — подпись рисунка в коде для вставки в Markdown.
 	MarkdownPrefix = "![Рисунок к задаче]"
+	// DefaultPageSize — размер страницы списка рисунков по умолчанию.
+	DefaultPageSize = 20
+	// MaxPageSize — предел размера страницы списка рисунков.
+	MaxPageSize = 100
 )
 
 // TextGenerator описывает генерацию свободного текста по готовому промпту.
@@ -232,6 +236,60 @@ func (s *Service) OpenDrawing(ctx context.Context, file string) (io.ReadCloser, 
 	}
 
 	return object, nil
+}
+
+// DrawingPage описывает страницу списка рисунков для админки.
+//
+// Total считает все рисунки: список нужен, чтобы найти и удалить
+// сгенерированное ранее, поэтому пагинация постраничная, а не курсорная.
+type DrawingPage struct {
+	Items    []Drawing
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// ListDrawings возвращает страницу рисунков от новых к старым.
+//
+// Номер страницы приводится к значению не меньше первой, размер — к
+// допустимому. Запрошенная страница за пределами данных возвращает пустой
+// список и фактическое число рисунков, а не ошибку.
+func (s *Service) ListDrawings(ctx context.Context, page, pageSize int) (*DrawingPage, error) {
+	page = normalizePage(page)
+	pageSize = NormalizePageSize(pageSize)
+
+	items, err := s.repo.ListDrawingsPage(ctx, s.db, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.repo.CountDrawings(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+
+	return &DrawingPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// NormalizePageSize приводит размер страницы списка рисунков к допустимому.
+//
+// Allowlist, а не clamp: размер страницы приходит из адреса, и произвольное
+// число не должно превращаться в тяжёлую выборку.
+func NormalizePageSize(size int) int {
+	switch size {
+	case 10, 20, 50, 100:
+		return size
+	default:
+		return DefaultPageSize
+	}
+}
+
+// normalizePage ограничивает номер страницы снизу.
+func normalizePage(page int) int {
+	if page < 1 {
+		return 1
+	}
+
+	return page
 }
 
 // DrawingKey формирует ключ объекта по идентификатору рисунка.

@@ -5,7 +5,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -29,6 +31,7 @@ func NewHandler(service *Service, logger *slog.Logger) *Handler {
 // Группа уже защищена ролями методиста и администратора: проверка прав
 // остаётся в сборке маршрутов, а не внутри обработчика.
 func (h *Handler) Register(group *gin.RouterGroup) {
+	group.GET("/tools/drawings", h.list)
 	group.POST("/tools/drawings", h.generate)
 	group.DELETE("/tools/drawings/:id", h.remove)
 }
@@ -49,6 +52,73 @@ type drawingResponse struct {
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Markdown string `json:"markdown"`
+}
+
+type drawingListItem struct {
+	ID        string    `json:"id"`
+	URL       string    `json:"url"`
+	Markdown  string    `json:"markdown"`
+	TaskText  string    `json:"task_text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type drawingListResponse struct {
+	Items    []drawingListItem `json:"items"`
+	Total    int               `json:"total"`
+	Page     int               `json:"page"`
+	PageSize int               `json:"page_size"`
+}
+
+func (h *Handler) list(c *gin.Context) {
+	page, ok := parseIntQuery(c, "page", 1)
+	if !ok {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный номер страницы")
+		return
+	}
+	pageSize, ok := parseIntQuery(c, "page_size", DefaultPageSize)
+	if !ok {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный размер страницы")
+		return
+	}
+
+	result, err := h.service.ListDrawings(c.Request.Context(), page, pageSize)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	items := make([]drawingListItem, 0, len(result.Items))
+	for _, drawing := range result.Items {
+		items = append(items, drawingListItem{
+			ID:        drawing.ID.String(),
+			URL:       DrawingURL(drawing.ID),
+			Markdown:  DrawingMarkdown(drawing.ID),
+			TaskText:  drawing.TaskText,
+			CreatedAt: drawing.CreatedAt,
+		})
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, drawingListResponse{
+		Items:    items,
+		Total:    result.Total,
+		Page:     result.Page,
+		PageSize: result.PageSize,
+	})
+}
+
+func parseIntQuery(c *gin.Context, key string, fallback int) (int, bool) {
+	value := strings.TrimSpace(c.Query(key))
+	if value == "" {
+		return fallback, true
+	}
+
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, false
+	}
+
+	return number, true
 }
 
 func (h *Handler) generate(c *gin.Context) {

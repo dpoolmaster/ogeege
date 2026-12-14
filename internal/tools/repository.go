@@ -54,6 +54,25 @@ DELETE FROM tools.drawings
 WHERE id = $1
 `
 
+const listDrawingsPageQuery = `
+SELECT
+    id,
+    storage_key,
+    task_text,
+    source_mp,
+    svg_size,
+    created_by,
+    created_at
+FROM tools.drawings
+ORDER BY created_at DESC, id DESC
+LIMIT $1 OFFSET $2
+`
+
+const countDrawingsQuery = `
+SELECT COUNT(*)
+FROM tools.drawings
+`
+
 // clearDrawingAuthorQuery отвязывает рисунки от обезличенной учётной записи.
 // created_by — логическая ссылка без Foreign Key, поэтому обнуление выполняет
 // сервис при удалении аккаунта.
@@ -68,6 +87,8 @@ type DrawingRepository interface {
 	CreateDrawing(ctx context.Context, q db.Querier, drawing *Drawing) error
 	GetDrawing(ctx context.Context, q db.Querier, id uuid.UUID) (*Drawing, error)
 	GetDrawingByKey(ctx context.Context, q db.Querier, storageKey string) (*Drawing, error)
+	ListDrawingsPage(ctx context.Context, q db.Querier, limit, offset int) ([]Drawing, error)
+	CountDrawings(ctx context.Context, q db.Querier) (int, error)
 	DeleteDrawing(ctx context.Context, q db.Querier, id uuid.UUID) error
 	ClearDrawingAuthor(ctx context.Context, q db.Querier, userID uuid.UUID) error
 }
@@ -118,6 +139,39 @@ func (r *PgDrawingRepository) GetDrawingByKey(ctx context.Context, q db.Querier,
 	}
 
 	return drawing, nil
+}
+
+// ListDrawingsPage возвращает страницу рисунков от новых к старым.
+func (r *PgDrawingRepository) ListDrawingsPage(ctx context.Context, q db.Querier, limit, offset int) ([]Drawing, error) {
+	rows, err := q.Query(ctx, listDrawingsPageQuery, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать страницу рисунков: %w", err)
+	}
+	defer rows.Close()
+
+	var drawings []Drawing
+	for rows.Next() {
+		drawing, err := scanDrawing(rows)
+		if err != nil {
+			return nil, fmt.Errorf("прочитать страницу рисунков: %w", err)
+		}
+		drawings = append(drawings, *drawing)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать страницу рисунков: %w", err)
+	}
+
+	return drawings, nil
+}
+
+// CountDrawings возвращает общее число сохранённых рисунков.
+func (r *PgDrawingRepository) CountDrawings(ctx context.Context, q db.Querier) (int, error) {
+	var total int
+	if err := q.QueryRow(ctx, countDrawingsQuery).Scan(&total); err != nil {
+		return 0, fmt.Errorf("посчитать рисунки: %w", err)
+	}
+
+	return total, nil
 }
 
 // DeleteDrawing удаляет запись о рисунке; отсутствие записи не считается ошибкой.

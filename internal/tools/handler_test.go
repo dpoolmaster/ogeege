@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -131,6 +132,79 @@ func TestHandlerGenerate(t *testing.T) {
 
 		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings", `{"task_text":"Дан треугольник"}`)
 		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestHandlerList(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+
+	t.Run("страница рисунков", func(t *testing.T) {
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		repo.drawings[id] = &Drawing{
+			ID:         id,
+			StorageKey: DrawingKey(id),
+			TaskText:   "Дан треугольник ABC",
+			CreatedAt:  time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings?page=1&page_size=20", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+
+		var response drawingListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("разобрать ответ: %v", err)
+		}
+		if response.Total != 1 || response.Page != 1 || response.PageSize != 20 {
+			t.Fatalf("ответ = %+v", response)
+		}
+		if len(response.Items) != 1 {
+			t.Fatalf("элементов = %d", len(response.Items))
+		}
+		item := response.Items[0]
+		if item.ID != id.String() || item.URL != DrawingURL(id) || item.Markdown != DrawingMarkdown(id) {
+			t.Fatalf("элемент = %+v", item)
+		}
+		if item.TaskText != "Дан треугольник ABC" || item.CreatedAt.IsZero() {
+			t.Fatalf("элемент = %+v", item)
+		}
+	})
+
+	t.Run("пустой список", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"items":[]`) {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+	})
+
+	t.Run("некорректный номер страницы", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings?page=abc", "")
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("некорректный размер страницы", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings?page_size=abc", "")
+		if rec.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
 	})
