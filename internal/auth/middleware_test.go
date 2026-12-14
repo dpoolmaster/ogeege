@@ -9,6 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"oge-ege/internal/shared/render"
 )
 
 func TestRequireRole(t *testing.T) {
@@ -318,5 +320,27 @@ func TestOptionalAuth(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != "user" {
 		t.Fatalf("аутентификация: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWithSiteViewerPutsEmailIntoRenderContext(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var got render.SiteViewer
+	router := gin.New()
+	router.GET("/app", func(c *gin.Context) {
+		withSiteViewer(c, &User{Email: "student@example.ru"})
+		got = render.SiteViewerFrom(c.Request.Context())
+		c.Status(http.StatusOK)
+	})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app", nil))
+
+	if !got.SignedIn || got.Label != "student@example.ru" {
+		t.Fatalf("контекст рендера = %+v, ожидался email пользователя", got)
+	}
+	if label := got.LinkLabel(); label != "student@example.ru" {
+		t.Fatalf("подпись ссылки = %q", label)
 	}
 }

@@ -47,25 +47,7 @@ templ pageLayout(seo SEOMetadata, crumbs []Breadcrumb, brand string, viewer View
 		</head>
 		<body class="v-site">
 			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
-			<header class="v-site-header">
-				<div class="container v-site-header__inner">
-					<a class="v-brand" href="/">{ brandName(brand) }</a>
-					<nav aria-label="Основная навигация">
-						<ul>
-							<li><a href="/#tracks">Треки</a></li>
-							<li><a href="/bank">Банк заданий</a></li>
-							<li><a href="/diagnostics/demo">Демо-диагностика</a></li>
-							<li><a href="/articles">Статьи</a></li>
-							if viewer.SignedIn {
-								<li><a class="v-site-header__user" href="/account" title={ viewer.Label }>{ viewer.Label }</a></li>
-							} else {
-								<li><a href="/login">Войти</a></li>
-								<li><a class="v-btn v-btn--primary v-btn--sm" href="/register">Начать</a></li>
-							}
-						</ul>
-					</nav>
-				</div>
-			</header>
+			@render.SiteHeader(brand, render.SiteViewer{SignedIn: viewer.SignedIn, Label: viewer.Label})
 			<main id="main-content" class="container v-main">
 				if len(crumbs) > 0 {
 					@ui.Breadcrumbs(uiCrumbs(crumbs))

@@ -19,7 +19,6 @@ type PageViewData struct {
 templ SettingsPage(data settingsPageData) {
 	@render.CabinetLayout(data.Brand, "Настройки", false) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     data.Brand,
 			PageTitle: "Настройки",
 			Nav:       ui.CabinetNav("settings"),
 		}) {

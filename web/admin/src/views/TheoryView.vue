@@ -2,7 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { orderTopicsForTree, topicOptionLabel } from '../topics'
 import Editor from '../components/Editor.vue'
+import TopicSelect from '../components/TopicSelect.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,38 +32,20 @@ const groups = computed(() => {
     .map((exam) => ({
       id: exam.id,
       title: exam.title,
-      options: flatten(byExam.get(exam.id) || [])
+      options: toOptions(orderTopicsForTree(byExam.get(exam.id) || []))
     }))
     .filter((group) => group.options.length > 0)
 })
 
-function flatten(list) {
-  const sorted = [...list].sort((a, b) => a.order_index - b.order_index || a.title.localeCompare(b.title))
-  const children = new Map()
-  const roots = []
-  for (const topic of sorted) {
-    if (topic.parent_id) {
-      if (!children.has(topic.parent_id)) {
-        children.set(topic.parent_id, [])
-      }
-      children.get(topic.parent_id).push(topic)
-    } else {
-      roots.push(topic)
-    }
-  }
-
-  const result = []
-  const visit = (topic, depth) => {
-    result.push({ id: topic.id, label: `${'— '.repeat(depth)}${topic.title}` })
-    for (const child of children.get(topic.id) || []) {
-      visit(child, depth + 1)
-    }
-  }
-  for (const root of roots) {
-    visit(root, 0)
-  }
-
-  return result
+// toOptions добавляет к подписи отступ по уровню дерева: раздел — без
+// отступа, крупная тема и подтема — со сдвигом. Крупные темы выделяются
+// полужирным, как в разделе «Темы».
+function toOptions(sorted) {
+  return sorted.map((topic) => ({
+    id: topic.id,
+    label: topicOptionLabel(topic),
+    bold: topic.node_type === 'topic'
+  }))
 }
 
 async function loadCatalog() {
@@ -189,12 +173,10 @@ onMounted(async () => {
   <h2>Теория</h2>
   <p v-if="error" class="admin-error">{{ error }}</p>
   <form class="admin-form" @submit.prevent="changeTopic">
-    <select v-model="topicId" required @change="changeTopic">
-      <option value="" disabled>Выберите тему</option>
-      <optgroup v-for="group in groups" :key="group.id" :label="group.title">
-        <option v-for="option in group.options" :key="option.id" :value="option.id">{{ option.label }}</option>
-      </optgroup>
-    </select>
+    <div class="admin-field">
+      <span id="theory-topic-label">Тема</span>
+      <TopicSelect v-model="topicId" :groups="groups" aria-labelledby="theory-topic-label" @change="changeTopic" />
+    </div>
     <button type="submit">Загрузить версии</button>
   </form>
   <Editor v-model="content" />

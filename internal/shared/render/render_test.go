@@ -286,6 +286,42 @@ func TestCabinetLayoutUsesSelfHostedAssets(t *testing.T) {
 	}
 }
 
+func TestCabinetLayoutShowsSiteHeaderWithUserEmail(t *testing.T) {
+	ctx := WithSiteViewer(context.Background(), SiteViewer{SignedIn: true, Label: "student@example.com"})
+
+	var buf bytes.Buffer
+	if err := Component(ctx, &buf, CabinetLayout("Верно", "Тест", false)); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	html := buf.String()
+	for _, part := range []string{`class="v-site-header"`, `href="/bank"`, `href="/account"`, "student@example.com"} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("шапка кабинета не содержит %q: %s", part, html)
+		}
+	}
+	if strings.Contains(html, `href="/login"`) {
+		t.Fatalf("шапка кабинета предлагает вход вошедшему пользователю: %s", html)
+	}
+}
+
+func TestSiteHeaderWithoutViewerOffersLogin(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Component(context.Background(), &buf, SiteHeader("Верно", SiteViewer{})); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	html := buf.String()
+	for _, part := range []string{`href="/login"`, `href="/register"`} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("шапка анонима не содержит %q: %s", part, html)
+		}
+	}
+	if strings.Contains(html, `href="/account"`) {
+		t.Fatalf("шапка анонима содержит ссылку на аккаунт: %s", html)
+	}
+}
+
 func TestStaticAssetHandlers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

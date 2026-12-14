@@ -114,7 +114,6 @@ func TodayPage(brand string, data TodayData) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Сегодня",
 				Nav:       ui.CabinetNav("today"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
@@ -211,7 +210,7 @@ func GoalPage(brand string, data GoalPageData, csrf string) templ.Component {
 					var templ_7745c5c3_Var8 string
 					templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 60, Col: 56}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 58, Col: 56}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
 					if templ_7745c5c3_Err != nil {
@@ -246,7 +245,7 @@ func GoalPage(brand string, data GoalPageData, csrf string) templ.Component {
 					var templ_7745c5c3_Var11 string
 					templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.ResolveAttributeValue(ariaInvalid(data.FieldErrors["exam_code"]))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 63, Col: 109}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 61, Col: 109}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
 					if templ_7745c5c3_Err != nil {
@@ -264,7 +263,7 @@ func GoalPage(brand string, data GoalPageData, csrf string) templ.Component {
 						var templ_7745c5c3_Var12 string
 						templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.ResolveAttributeValue(exam.Code)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 66, Col: 33}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 64, Col: 33}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 						if templ_7745c5c3_Err != nil {
@@ -287,7 +286,7 @@ func GoalPage(brand string, data GoalPageData, csrf string) templ.Component {
 						var templ_7745c5c3_Var13 string
 						templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(exam.Title)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 66, Col: 95}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 64, Col: 95}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 						if templ_7745c5c3_Err != nil {
@@ -310,7 +309,7 @@ func GoalPage(brand string, data GoalPageData, csrf string) templ.Component {
 						var templ_7745c5c3_Var14 string
 						templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(data.FieldErrors["exam_code"])
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 70, Col: 91}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 68, Col: 91}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 						if templ_7745c5c3_Err != nil {
@@ -382,7 +381,6 @@ func GoalPage(brand string, data GoalPageData, csrf string) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Учебная цель",
 				Nav:       ui.CabinetNav("goal"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
@@ -502,7 +500,7 @@ func DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) templ.
 						var templ_7745c5c3_Var20 string
 						templ_7745c5c3_Var20, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(data.TaskCount))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 131, Col: 54}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 128, Col: 54}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var20))
 						if templ_7745c5c3_Err != nil {
@@ -515,7 +513,7 @@ func DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) templ.
 						var templ_7745c5c3_Var21 string
 						templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(data.DurationMinutes))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 131, Col: 133}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 128, Col: 133}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 						if templ_7745c5c3_Err != nil {
@@ -528,7 +526,7 @@ func DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) templ.
 						var templ_7745c5c3_Var22 string
 						templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 133, Col: 57}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 130, Col: 57}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 						if templ_7745c5c3_Err != nil {
@@ -556,7 +554,6 @@ func DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) templ.
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Диагностика",
 				Nav:       ui.CabinetNav("diagnostics"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var17), templ_7745c5c3_Buffer)
@@ -686,7 +683,7 @@ func PracticePage(brand string, data PracticeStartData, csrf string) templ.Compo
 						var templ_7745c5c3_Var28 string
 						templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 173, Col: 57}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 169, Col: 57}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
 						if templ_7745c5c3_Err != nil {
@@ -704,7 +701,7 @@ func PracticePage(brand string, data PracticeStartData, csrf string) templ.Compo
 							var templ_7745c5c3_Var29 string
 							templ_7745c5c3_Var29, templ_7745c5c3_Err = templ.ResolveAttributeValue(choice.Value)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 179, Col: 37}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 175, Col: 37}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
 							if templ_7745c5c3_Err != nil {
@@ -727,7 +724,7 @@ func PracticePage(brand string, data PracticeStartData, csrf string) templ.Compo
 							var templ_7745c5c3_Var30 string
 							templ_7745c5c3_Var30, templ_7745c5c3_Err = templ.JoinStringErrs(choice.Label)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 179, Col: 98}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 175, Col: 98}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var30))
 							if templ_7745c5c3_Err != nil {
@@ -760,7 +757,6 @@ func PracticePage(brand string, data PracticeStartData, csrf string) templ.Compo
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Практика",
 				Nav:       ui.CabinetNav("practice"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var25), templ_7745c5c3_Buffer)
@@ -879,7 +875,7 @@ func ReviewPage(brand string, data ReviewStartData, csrf string) templ.Component
 						var templ_7745c5c3_Var36 string
 						templ_7745c5c3_Var36, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 214, Col: 57}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 209, Col: 57}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
 						if templ_7745c5c3_Err != nil {
@@ -907,7 +903,6 @@ func ReviewPage(brand string, data ReviewStartData, csrf string) templ.Component
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Работа над ошибками",
 				Nav:       ui.CabinetNav("review"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var33), templ_7745c5c3_Buffer)
@@ -994,7 +989,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var41 string
 							templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs(deadlineText(data.ActiveDeadline))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 234, Col: 60}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 228, Col: 60}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var41))
 							if templ_7745c5c3_Err != nil {
@@ -1050,7 +1045,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 						var templ_7745c5c3_Var43 string
 						templ_7745c5c3_Var43, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(data.Year))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 248, Col: 56}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 242, Col: 56}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var43))
 						if templ_7745c5c3_Err != nil {
@@ -1063,7 +1058,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 						var templ_7745c5c3_Var44 string
 						templ_7745c5c3_Var44, templ_7745c5c3_Err = templ.JoinStringErrs(data.VariantTitle)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 248, Col: 95}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 242, Col: 95}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var44))
 						if templ_7745c5c3_Err != nil {
@@ -1076,7 +1071,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 						var templ_7745c5c3_Var45 string
 						templ_7745c5c3_Var45, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(data.TaskCount))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 249, Col: 54}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 243, Col: 54}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var45))
 						if templ_7745c5c3_Err != nil {
@@ -1089,7 +1084,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 						var templ_7745c5c3_Var46 string
 						templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(data.DurationMinutes))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 249, Col: 120}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 243, Col: 120}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
 						if templ_7745c5c3_Err != nil {
@@ -1102,7 +1097,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 						var templ_7745c5c3_Var47 string
 						templ_7745c5c3_Var47, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 252, Col: 57}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 246, Col: 57}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
 						if templ_7745c5c3_Err != nil {
@@ -1161,7 +1156,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var49 templ.SafeURL
 							templ_7745c5c3_Var49, templ_7745c5c3_Err = templ.JoinURLErrs("/app/trial/" + item.SessionID.String() + "/result")
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 264, Col: 69}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 258, Col: 69}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var49))
 							if templ_7745c5c3_Err != nil {
@@ -1174,7 +1169,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var50 string
 							templ_7745c5c3_Var50, templ_7745c5c3_Err = templ.JoinStringErrs(formatDate(item.FinishedAt))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 264, Col: 101}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 258, Col: 101}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var50))
 							if templ_7745c5c3_Err != nil {
@@ -1187,7 +1182,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var51 string
 							templ_7745c5c3_Var51, templ_7745c5c3_Err = templ.JoinStringErrs(item.ExamTitle)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 264, Col: 124}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 258, Col: 124}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var51))
 							if templ_7745c5c3_Err != nil {
@@ -1200,7 +1195,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var52 string
 							templ_7745c5c3_Var52, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(item.PrimaryScore))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 265, Col: 48}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 259, Col: 48}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var52))
 							if templ_7745c5c3_Err != nil {
@@ -1213,7 +1208,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var53 string
 							templ_7745c5c3_Var53, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(item.MaxScore))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 265, Col: 82}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 259, Col: 82}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var53))
 							if templ_7745c5c3_Err != nil {
@@ -1231,7 +1226,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 								var templ_7745c5c3_Var54 string
 								templ_7745c5c3_Var54, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(*item.TestScore))
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 267, Col: 77}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 261, Col: 77}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var54))
 								if templ_7745c5c3_Err != nil {
@@ -1250,7 +1245,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 								var templ_7745c5c3_Var55 string
 								templ_7745c5c3_Var55, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(*item.Grade))
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 270, Col: 60}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 264, Col: 60}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var55))
 								if templ_7745c5c3_Err != nil {
@@ -1268,7 +1263,7 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 							var templ_7745c5c3_Var56 string
 							templ_7745c5c3_Var56, templ_7745c5c3_Err = templ.JoinStringErrs(resultStatusLabel(item.Status))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 272, Col: 50}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 266, Col: 50}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var56))
 							if templ_7745c5c3_Err != nil {
@@ -1293,7 +1288,6 @@ func TrialPage(brand string, data TrialStartData, csrf string) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Пробник",
 				Nav:       ui.CabinetNav("trial"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var39), templ_7745c5c3_Buffer)
@@ -1403,7 +1397,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 								var templ_7745c5c3_Var61 string
 								templ_7745c5c3_Var61, templ_7745c5c3_Err = templ.ResolveAttributeValue(attachment.URL)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 298, Col: 32}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 291, Col: 32}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var61)
 								if templ_7745c5c3_Err != nil {
@@ -1416,7 +1410,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 								var templ_7745c5c3_Var62 string
 								templ_7745c5c3_Var62, templ_7745c5c3_Err = templ.ResolveAttributeValue(attachment.Alt)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 298, Col: 55}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 291, Col: 55}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var62)
 								if templ_7745c5c3_Err != nil {
@@ -1458,7 +1452,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 							var templ_7745c5c3_Var63 templ.SafeURL
 							templ_7745c5c3_Var63, templ_7745c5c3_Err = templ.JoinURLErrs(sessionPath(view.Session.Kind) + "/" + view.Session.ID.String() + "/items/" + item.Item.ID.String())
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 311, Col: 134}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 304, Col: 134}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var63))
 							if templ_7745c5c3_Err != nil {
@@ -1471,7 +1465,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 							var templ_7745c5c3_Var64 string
 							templ_7745c5c3_Var64, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 312, Col: 58}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 305, Col: 58}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var64)
 							if templ_7745c5c3_Err != nil {
@@ -1494,7 +1488,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 									var templ_7745c5c3_Var65 string
 									templ_7745c5c3_Var65, templ_7745c5c3_Err = templ.ResolveAttributeValue(choiceInputType(item.Snapshot.AnswerSpec))
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 319, Col: 60}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 312, Col: 60}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var65)
 									if templ_7745c5c3_Err != nil {
@@ -1507,7 +1501,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 									var templ_7745c5c3_Var66 string
 									templ_7745c5c3_Var66, templ_7745c5c3_Err = templ.ResolveAttributeValue(option.ID.String())
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 321, Col: 38}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 314, Col: 38}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var66)
 									if templ_7745c5c3_Err != nil {
@@ -1591,7 +1585,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 					var templ_7745c5c3_Var67 templ.SafeURL
 					templ_7745c5c3_Var67, templ_7745c5c3_Err = templ.JoinURLErrs(sessionPath(view.Session.Kind) + "/" + view.Session.ID.String() + "/submit")
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 350, Col: 108}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 343, Col: 108}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var67))
 					if templ_7745c5c3_Err != nil {
@@ -1604,7 +1598,7 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 					var templ_7745c5c3_Var68 string
 					templ_7745c5c3_Var68, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 351, Col: 56}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 344, Col: 56}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var68)
 					if templ_7745c5c3_Err != nil {
@@ -1626,7 +1620,6 @@ func SessionPage(brand string, view SessionView, csrf string) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: sessionTitle(view.Session.Kind),
 				Nav:       ui.CabinetNav(sessionNav(view.Session.Kind)),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var59), templ_7745c5c3_Buffer)
@@ -1713,7 +1706,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 						var templ_7745c5c3_Var73 string
 						templ_7745c5c3_Var73, templ_7745c5c3_Err = templ.JoinStringErrs(deadlineText(view.Session.DeadlineAt))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 370, Col: 63}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 362, Col: 63}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var73))
 						if templ_7745c5c3_Err != nil {
@@ -1726,7 +1719,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 						var templ_7745c5c3_Var74 string
 						templ_7745c5c3_Var74, templ_7745c5c3_Err = templ.ResolveAttributeValue(deadlineRFC(view.Session.DeadlineAt))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 371, Col: 82}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 363, Col: 82}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var74)
 						if templ_7745c5c3_Err != nil {
@@ -1739,7 +1732,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 						var templ_7745c5c3_Var75 string
 						templ_7745c5c3_Var75, templ_7745c5c3_Err = templ.JoinStringErrs(remainingText(view.RemainingSeconds))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 372, Col: 89}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 364, Col: 89}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var75))
 						if templ_7745c5c3_Err != nil {
@@ -1801,7 +1794,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 								var templ_7745c5c3_Var77 string
 								templ_7745c5c3_Var77, templ_7745c5c3_Err = templ.ResolveAttributeValue(attachment.URL)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 381, Col: 32}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 373, Col: 32}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var77)
 								if templ_7745c5c3_Err != nil {
@@ -1814,7 +1807,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 								var templ_7745c5c3_Var78 string
 								templ_7745c5c3_Var78, templ_7745c5c3_Err = templ.ResolveAttributeValue(attachment.Alt)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 381, Col: 55}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 373, Col: 55}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var78)
 								if templ_7745c5c3_Err != nil {
@@ -1832,7 +1825,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 							var templ_7745c5c3_Var79 templ.SafeURL
 							templ_7745c5c3_Var79, templ_7745c5c3_Err = templ.JoinURLErrs("/app/trial/" + view.Session.ID.String() + "/items/" + item.Item.ID.String())
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 383, Col: 111}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 375, Col: 111}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var79))
 							if templ_7745c5c3_Err != nil {
@@ -1845,7 +1838,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 							var templ_7745c5c3_Var80 string
 							templ_7745c5c3_Var80, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 384, Col: 58}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 376, Col: 58}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var80)
 							if templ_7745c5c3_Err != nil {
@@ -1868,7 +1861,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 									var templ_7745c5c3_Var81 string
 									templ_7745c5c3_Var81, templ_7745c5c3_Err = templ.ResolveAttributeValue(choiceInputType(item.Snapshot.AnswerSpec))
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 391, Col: 60}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 383, Col: 60}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var81)
 									if templ_7745c5c3_Err != nil {
@@ -1881,7 +1874,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 									var templ_7745c5c3_Var82 string
 									templ_7745c5c3_Var82, templ_7745c5c3_Err = templ.ResolveAttributeValue(option.ID.String())
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 393, Col: 38}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 385, Col: 38}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var82)
 									if templ_7745c5c3_Err != nil {
@@ -1965,7 +1958,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 					var templ_7745c5c3_Var83 templ.SafeURL
 					templ_7745c5c3_Var83, templ_7745c5c3_Err = templ.JoinURLErrs("/app/trial/" + view.Session.ID.String() + "/submit")
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 422, Col: 85}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 414, Col: 85}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var83))
 					if templ_7745c5c3_Err != nil {
@@ -1978,7 +1971,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 					var templ_7745c5c3_Var84 string
 					templ_7745c5c3_Var84, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 423, Col: 56}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 415, Col: 56}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var84)
 					if templ_7745c5c3_Err != nil {
@@ -1999,7 +1992,7 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 					var templ_7745c5c3_Var85 string
 					templ_7745c5c3_Var85, templ_7745c5c3_Err = templ.ResolveAttributeValue(render.TrialTimerPath())
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 426, Col: 41}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 418, Col: 41}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var85)
 					if templ_7745c5c3_Err != nil {
@@ -2013,7 +2006,6 @@ func TrialSessionPage(brand string, view SessionView, csrf string) templ.Compone
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Пробник",
 				Nav:       ui.CabinetNav("trial"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var71), templ_7745c5c3_Buffer)
@@ -2086,7 +2078,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 			var templ_7745c5c3_Var88 string
 			templ_7745c5c3_Var88, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(view.Part2Awarded))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 440, Col: 60}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 432, Col: 60}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var88))
 			if templ_7745c5c3_Err != nil {
@@ -2099,7 +2091,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 			var templ_7745c5c3_Var89 string
 			templ_7745c5c3_Var89, templ_7745c5c3_Err = templ.JoinStringErrs(reviewStatusLabel(view.ReviewStatus))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 440, Col: 133}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 432, Col: 133}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var89))
 			if templ_7745c5c3_Err != nil {
@@ -2123,7 +2115,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 				var templ_7745c5c3_Var90 string
 				templ_7745c5c3_Var90, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(item.Position))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 446, Col: 52}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 438, Col: 52}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var90))
 				if templ_7745c5c3_Err != nil {
@@ -2136,7 +2128,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 				var templ_7745c5c3_Var91 string
 				templ_7745c5c3_Var91, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(item.KimNumber))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 446, Col: 93}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 438, Col: 93}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var91))
 				if templ_7745c5c3_Err != nil {
@@ -2163,7 +2155,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var92 string
 					templ_7745c5c3_Var92, templ_7745c5c3_Err = templ.JoinStringErrs(answerStatusLabel(item.Status))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 451, Col: 39}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 443, Col: 39}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var92))
 					if templ_7745c5c3_Err != nil {
@@ -2176,7 +2168,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var93 string
 					templ_7745c5c3_Var93, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(item.Awarded))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 451, Col: 68}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 443, Col: 68}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var93))
 					if templ_7745c5c3_Err != nil {
@@ -2189,7 +2181,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var94 string
 					templ_7745c5c3_Var94, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(item.MaxPoints))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 451, Col: 103}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 443, Col: 103}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var94))
 					if templ_7745c5c3_Err != nil {
@@ -2214,7 +2206,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var95 string
 					templ_7745c5c3_Var95, templ_7745c5c3_Err = templ.JoinStringErrs(criteriaText(item.Criteria))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 457, Col: 55}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 449, Col: 55}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var95))
 					if templ_7745c5c3_Err != nil {
@@ -2233,7 +2225,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var96 string
 					templ_7745c5c3_Var96, templ_7745c5c3_Err = templ.JoinStringErrs(item.Comment)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 460, Col: 46}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 452, Col: 46}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var96))
 					if templ_7745c5c3_Err != nil {
@@ -2252,7 +2244,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var97 string
 					templ_7745c5c3_Var97, templ_7745c5c3_Err = templ.JoinStringErrs(item.Recommendations)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 463, Col: 56}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 455, Col: 56}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var97))
 					if templ_7745c5c3_Err != nil {
@@ -2277,7 +2269,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var98 templ.SafeURL
 					templ_7745c5c3_Var98, templ_7745c5c3_Err = templ.JoinURLErrs(base + "/items/" + item.SessionItemID.String() + "/appeal")
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 469, Col: 92}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 461, Col: 92}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var98))
 					if templ_7745c5c3_Err != nil {
@@ -2290,7 +2282,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var99 string
 					templ_7745c5c3_Var99, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 470, Col: 57}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 462, Col: 57}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var99)
 					if templ_7745c5c3_Err != nil {
@@ -2303,7 +2295,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var100 string
 					templ_7745c5c3_Var100, templ_7745c5c3_Err = templ.ResolveAttributeValue("appeal-" + item.SessionItemID.String())
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 471, Col: 58}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 463, Col: 58}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var100)
 					if templ_7745c5c3_Err != nil {
@@ -2316,7 +2308,7 @@ func part2ReviewCard(view ResultView, base string, csrf string) templ.Component 
 					var templ_7745c5c3_Var101 string
 					templ_7745c5c3_Var101, templ_7745c5c3_Err = templ.ResolveAttributeValue("appeal-" + item.SessionItemID.String())
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 472, Col: 60}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 464, Col: 60}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var101)
 					if templ_7745c5c3_Err != nil {
@@ -2424,7 +2416,7 @@ func ResultPage(brand string, view ResultView, csrf string) templ.Component {
 					var templ_7745c5c3_Var106 string
 					templ_7745c5c3_Var106, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(view.Result.PrimaryScore))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 492, Col: 60}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 483, Col: 60}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var106))
 					if templ_7745c5c3_Err != nil {
@@ -2437,7 +2429,7 @@ func ResultPage(brand string, view ResultView, csrf string) templ.Component {
 					var templ_7745c5c3_Var107 string
 					templ_7745c5c3_Var107, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(view.Result.MaxScore))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 492, Col: 101}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 483, Col: 101}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var107))
 					if templ_7745c5c3_Err != nil {
@@ -2539,7 +2531,7 @@ func ResultPage(brand string, view ResultView, csrf string) templ.Component {
 							var templ_7745c5c3_Var110 string
 							templ_7745c5c3_Var110, templ_7745c5c3_Err = templ.JoinStringErrs(topic.Title)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 515, Col: 24}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 506, Col: 24}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var110))
 							if templ_7745c5c3_Err != nil {
@@ -2552,7 +2544,7 @@ func ResultPage(brand string, view ResultView, csrf string) templ.Component {
 							var templ_7745c5c3_Var111 string
 							templ_7745c5c3_Var111, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(topic.Correct))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 515, Col: 57}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 506, Col: 57}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var111))
 							if templ_7745c5c3_Err != nil {
@@ -2565,7 +2557,7 @@ func ResultPage(brand string, view ResultView, csrf string) templ.Component {
 							var templ_7745c5c3_Var112 string
 							templ_7745c5c3_Var112, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(topic.Total))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 515, Col: 92}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 506, Col: 92}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var112))
 							if templ_7745c5c3_Err != nil {
@@ -2638,7 +2630,6 @@ func ResultPage(brand string, view ResultView, csrf string) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: sessionResultTitle(view.Session.Kind),
 				Nav:       ui.CabinetNav(sessionNav(view.Session.Kind)),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var104), templ_7745c5c3_Buffer)
@@ -2729,7 +2720,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 					var templ_7745c5c3_Var117 string
 					templ_7745c5c3_Var117, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(view.Result.PrimaryScore))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 547, Col: 60}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 537, Col: 60}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var117))
 					if templ_7745c5c3_Err != nil {
@@ -2742,7 +2733,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 					var templ_7745c5c3_Var118 string
 					templ_7745c5c3_Var118, templ_7745c5c3_Err = templ.JoinStringErrs(scoreText(view.Result.MaxScore))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 547, Col: 101}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 537, Col: 101}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var118))
 					if templ_7745c5c3_Err != nil {
@@ -2760,7 +2751,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 						var templ_7745c5c3_Var119 string
 						templ_7745c5c3_Var119, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(*view.Result.TestScore))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 549, Col: 73}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 539, Col: 73}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var119))
 						if templ_7745c5c3_Err != nil {
@@ -2783,7 +2774,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 						var templ_7745c5c3_Var120 string
 						templ_7745c5c3_Var120, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(*view.Result.Grade))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 552, Col: 56}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 542, Col: 56}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var120))
 						if templ_7745c5c3_Err != nil {
@@ -2801,7 +2792,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 					var templ_7745c5c3_Var121 string
 					templ_7745c5c3_Var121, templ_7745c5c3_Err = templ.JoinStringErrs(resultStatusLabel(view.Result.Status))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 554, Col: 81}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 544, Col: 81}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var121))
 					if templ_7745c5c3_Err != nil {
@@ -2886,7 +2877,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 						var templ_7745c5c3_Var124 string
 						templ_7745c5c3_Var124, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(view.Review.ErrorCount))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 570, Col: 96}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 560, Col: 96}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var124))
 						if templ_7745c5c3_Err != nil {
@@ -2904,7 +2895,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 							var templ_7745c5c3_Var125 string
 							templ_7745c5c3_Var125, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(view.Review.UnavailableCount))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 572, Col: 104}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 562, Col: 104}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var125))
 							if templ_7745c5c3_Err != nil {
@@ -2927,7 +2918,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 							var templ_7745c5c3_Var126 string
 							templ_7745c5c3_Var126, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(view.Review.PendingCount))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 575, Col: 91}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 565, Col: 91}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var126))
 							if templ_7745c5c3_Err != nil {
@@ -2956,7 +2947,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 								var templ_7745c5c3_Var127 templ.SafeURL
 								templ_7745c5c3_Var127, templ_7745c5c3_Err = templ.JoinURLErrs("/app/trial/" + view.Session.ID.String() + "/review")
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 581, Col: 88}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 571, Col: 88}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var127))
 								if templ_7745c5c3_Err != nil {
@@ -2969,7 +2960,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 								var templ_7745c5c3_Var128 string
 								templ_7745c5c3_Var128, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 582, Col: 59}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 572, Col: 59}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var128)
 								if templ_7745c5c3_Err != nil {
@@ -2996,7 +2987,7 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 							var templ_7745c5c3_Var129 string
 							templ_7745c5c3_Var129, templ_7745c5c3_Err = templ.JoinStringErrs(view.Review.Reason)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 587, Col: 29}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 577, Col: 29}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var129))
 							if templ_7745c5c3_Err != nil {
@@ -3033,7 +3024,6 @@ func TrialResultPage(brand string, view ResultView, csrf string) templ.Component
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Результат: пробник",
 				Nav:       ui.CabinetNav("trial"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var115), templ_7745c5c3_Buffer)
@@ -3179,7 +3169,7 @@ func GapsPage(brand string, view GapMapView, hasGoal bool) templ.Component {
 								var templ_7745c5c3_Var135 string
 								templ_7745c5c3_Var135, templ_7745c5c3_Err = templ.JoinStringErrs(gap.Title)
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 634, Col: 26}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 623, Col: 26}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var135))
 								if templ_7745c5c3_Err != nil {
@@ -3213,7 +3203,6 @@ func GapsPage(brand string, view GapMapView, hasGoal bool) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Карта пробелов",
 				Nav:       ui.CabinetNav("gaps"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var132), templ_7745c5c3_Buffer)
@@ -3314,7 +3303,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 					var templ_7745c5c3_Var139 string
 					templ_7745c5c3_Var139, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(view.Plan.Version))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 676, Col: 64}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 664, Col: 64}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var139))
 					if templ_7745c5c3_Err != nil {
@@ -3327,7 +3316,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 					var templ_7745c5c3_Var140 string
 					templ_7745c5c3_Var140, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(view.Plan.TargetScore))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 676, Col: 114}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 664, Col: 114}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var140))
 					if templ_7745c5c3_Err != nil {
@@ -3340,7 +3329,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 					var templ_7745c5c3_Var141 string
 					templ_7745c5c3_Var141, templ_7745c5c3_Err = templ.JoinStringErrs(formatDate(view.Plan.ExamDate))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 676, Col: 165}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 664, Col: 165}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var141))
 					if templ_7745c5c3_Err != nil {
@@ -3382,7 +3371,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 								var templ_7745c5c3_Var143 string
 								templ_7745c5c3_Var143, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(week.TotalLoad))
 								if templ_7745c5c3_Err != nil {
-									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 688, Col: 180}
+									return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 676, Col: 180}
 								}
 								_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var143))
 								if templ_7745c5c3_Err != nil {
@@ -3427,7 +3416,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 									var templ_7745c5c3_Var145 string
 									templ_7745c5c3_Var145, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(item.Item.DayOfWeek))
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 696, Col: 79}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 684, Col: 79}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var145))
 									if templ_7745c5c3_Err != nil {
@@ -3440,7 +3429,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 									var templ_7745c5c3_Var146 string
 									templ_7745c5c3_Var146, templ_7745c5c3_Err = templ.JoinStringErrs(kindLabel(item.Item.Kind))
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 697, Col: 42}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 685, Col: 42}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var146))
 									if templ_7745c5c3_Err != nil {
@@ -3453,7 +3442,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 									var templ_7745c5c3_Var147 string
 									templ_7745c5c3_Var147, templ_7745c5c3_Err = templ.JoinStringErrs(itemTarget(item))
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 697, Col: 64}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 685, Col: 64}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var147))
 									if templ_7745c5c3_Err != nil {
@@ -3466,7 +3455,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 									var templ_7745c5c3_Var148 string
 									templ_7745c5c3_Var148, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(item.Item.TaskCount))
 									if templ_7745c5c3_Err != nil {
-										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 697, Col: 118}
+										return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 685, Col: 118}
 									}
 									_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var148))
 									if templ_7745c5c3_Err != nil {
@@ -3505,7 +3494,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 										var templ_7745c5c3_Var149 templ.SafeURL
 										templ_7745c5c3_Var149, templ_7745c5c3_Err = templ.JoinURLErrs("/app/plan/items/" + item.Item.ID.String() + "/complete")
 										if templ_7745c5c3_Err != nil {
-											return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 707, Col: 95}
+											return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 695, Col: 95}
 										}
 										_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var149))
 										if templ_7745c5c3_Err != nil {
@@ -3518,7 +3507,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 										var templ_7745c5c3_Var150 string
 										templ_7745c5c3_Var150, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 										if templ_7745c5c3_Err != nil {
-											return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 708, Col: 62}
+											return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 696, Col: 62}
 										}
 										_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var150)
 										if templ_7745c5c3_Err != nil {
@@ -3561,7 +3550,7 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 					var templ_7745c5c3_Var151 string
 					templ_7745c5c3_Var151, templ_7745c5c3_Err = templ.ResolveAttributeValue(csrf)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 719, Col: 56}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/learning/views.templ`, Line: 707, Col: 56}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var151)
 					if templ_7745c5c3_Err != nil {
@@ -3583,7 +3572,6 @@ func PlanPage(brand string, view PlanView, csrf string) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "План подготовки",
 				Nav:       ui.CabinetNav("plan"),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var138), templ_7745c5c3_Buffer)
@@ -3658,7 +3646,6 @@ func ErrorPage(brand string, status int, message string) templ.Component {
 				return nil
 			})
 			templ_7745c5c3_Err = ui.AppShell(ui.AppShellProps{
-				Brand:     brand,
 				PageTitle: "Ошибка " + strconv.Itoa(status),
 				Nav:       ui.CabinetNav(""),
 			}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var154), templ_7745c5c3_Buffer)

@@ -423,7 +423,6 @@ func CabinetNav(active string) []NavGroup {
 
 // AppShellProps описывает каркас закрытой части.
 type AppShellProps struct {
-	Brand     string
 	PageTitle string
 	Nav       []NavGroup
 	Actions   templ.Component

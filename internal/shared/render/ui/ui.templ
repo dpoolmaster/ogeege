@@ -333,17 +333,8 @@ templ heatCell(cell GapCell, topic string, number int) {
 
 templ AppShell(props AppShellProps) {
 	<div class="v-shell">
-		<header class="v-shell__top">
-			<a class="v-shell__brand" href="/">{ brandName(props.Brand) }</a>
-			<h1 class="v-shell__title">{ props.PageTitle }</h1>
-			if props.Actions != nil {
-				<div class="v-shell__actions">
-					@props.Actions
-				</div>
-			}
-		</header>
 		<div class="v-shell__body">
-			<nav class="v-shell__nav" aria-label="Основная навигация">
+			<nav class="v-shell__nav" aria-label="Разделы кабинета">
 				for _, group := range props.Nav {
 					<div class="v-shell__group">
 						if group.Title != "" {
@@ -364,6 +355,14 @@ templ AppShell(props AppShellProps) {
 				}
 			</nav>
 			<main id="main-content" class="v-shell__main">
+				<div class="v-shell__head">
+					<h1 class="v-shell__title">{ props.PageTitle }</h1>
+					if props.Actions != nil {
+						<div class="v-shell__actions">
+							@props.Actions
+						</div>
+					}
+				</div>
 				{ children... }
 			</main>
 		</div>

@@ -8,7 +8,6 @@ import (
 templ ParentPage(data CabinetPageData) {
 	@render.CabinetLayout(data.Brand, "Кабинет родителя", false) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     data.Brand,
 			PageTitle: "Кабинет родителя",
 			Nav:       parentNav("children"),
 		}) {
@@ -87,7 +86,6 @@ templ ParentPage(data CabinetPageData) {
 templ ChildPage(data ChildPageData) {
 	@render.CabinetLayout(data.Brand, "Прогресс ребёнка", false) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     data.Brand,
 			PageTitle: "Прогресс ребёнка",
 			Nav:       parentNav("children"),
 		}) {

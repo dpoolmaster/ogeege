@@ -10,7 +10,6 @@ import (
 templ NotificationsPage(data InAppPageData) {
 	@render.CabinetLayout(data.Brand, "Уведомления", false) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     data.Brand,
 			PageTitle: "Уведомления",
 			Nav:       ui.CabinetNav("notifications"),
 		}) {

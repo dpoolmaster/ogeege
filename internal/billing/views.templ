@@ -8,7 +8,6 @@ import (
 templ BillingPage(data PageData) {
 	@render.CabinetLayout(data.Brand, "Тарифы", false) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     data.Brand,
 			PageTitle: "Тарифы",
 			Nav:       ui.CabinetNav("billing"),
 		}) {
@@ -84,7 +83,6 @@ templ planCard(plan PlanView, purchaseKey string) {
 templ HistoryPage(data PageData) {
 	@render.CabinetLayout(data.Brand, "Подписка и платежи", false) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     data.Brand,
 			PageTitle: "Подписка и платежи",
 			Nav:       ui.CabinetNav("history"),
 		}) {

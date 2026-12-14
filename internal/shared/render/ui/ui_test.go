@@ -184,7 +184,6 @@ func TestGapHeatmapHasTextState(t *testing.T) {
 
 func TestCabinetPageHasSingleH1(t *testing.T) {
 	html := renderComponent(t, AppShell(AppShellProps{
-		Brand:     "Верно",
 		PageTitle: "Уведомления",
 		Nav:       CabinetNav("notifications"),
 	}))
@@ -196,7 +195,6 @@ func TestCabinetPageHasSingleH1(t *testing.T) {
 
 func TestAppShellUsesGroups(t *testing.T) {
 	html := renderComponent(t, AppShell(AppShellProps{
-		Brand:     "Верно",
 		PageTitle: "Сегодня",
 		Nav: []NavGroup{
 			{Title: "Учёба", Items: []NavItem{{Label: "Сегодня", Href: "/app", Active: true}}},
@@ -204,7 +202,7 @@ func TestAppShellUsesGroups(t *testing.T) {
 		},
 	}))
 
-	for _, part := range []string{"Верно", "Сегодня", "Учёба", "Аккаунт", `aria-current="page"`} {
+	for _, part := range []string{"Сегодня", "Учёба", "Аккаунт", `aria-current="page"`} {
 		if !strings.Contains(html, part) {
 			t.Fatalf("каркас не содержит %q: %s", part, html)
 		}

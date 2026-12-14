@@ -10,7 +10,6 @@ import (
 templ TodayPage(brand string, data TodayData) {
 	@render.CabinetLayout(brand, "Сегодня", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Сегодня",
 			Nav:       ui.CabinetNav("today"),
 		}) {
@@ -45,7 +44,6 @@ templ TodayPage(brand string, data TodayData) {
 templ GoalPage(brand string, data GoalPageData, csrf string) {
 	@render.CabinetLayout(brand, "Учебная цель", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Учебная цель",
 			Nav:       ui.CabinetNav("goal"),
 		}) {
@@ -108,7 +106,6 @@ templ GoalPage(brand string, data GoalPageData, csrf string) {
 templ DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) {
 	@render.CabinetLayout(brand, "Диагностика", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Диагностика",
 			Nav:       ui.CabinetNav("diagnostics"),
 		}) {
@@ -142,7 +139,6 @@ templ DiagnosticsPage(brand string, data DiagnosticStartData, csrf string) {
 templ PracticePage(brand string, data PracticeStartData, csrf string) {
 	@render.CabinetLayout(brand, "Практика", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Практика",
 			Nav:       ui.CabinetNav("practice"),
 		}) {
@@ -191,7 +187,6 @@ templ PracticePage(brand string, data PracticeStartData, csrf string) {
 templ ReviewPage(brand string, data ReviewStartData, csrf string) {
 	@render.CabinetLayout(brand, "Работа над ошибками", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Работа над ошибками",
 			Nav:       ui.CabinetNav("review"),
 		}) {
@@ -223,7 +218,6 @@ templ ReviewPage(brand string, data ReviewStartData, csrf string) {
 templ TrialPage(brand string, data TrialStartData, csrf string) {
 	@render.CabinetLayout(brand, "Пробник", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Пробник",
 			Nav:       ui.CabinetNav("trial"),
 		}) {
@@ -282,7 +276,6 @@ templ TrialPage(brand string, data TrialStartData, csrf string) {
 templ SessionPage(brand string, view SessionView, csrf string) {
 	@render.CabinetLayout(brand, sessionTitle(view.Session.Kind), true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: sessionTitle(view.Session.Kind),
 			Nav:       ui.CabinetNav(sessionNav(view.Session.Kind)),
 		}) {
@@ -359,7 +352,6 @@ templ SessionPage(brand string, view SessionView, csrf string) {
 templ TrialSessionPage(brand string, view SessionView, csrf string) {
 	@render.CabinetLayout(brand, "Пробник", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Пробник",
 			Nav:       ui.CabinetNav("trial"),
 		}) {
@@ -481,7 +473,6 @@ templ part2ReviewCard(view ResultView, base string, csrf string) {
 templ ResultPage(brand string, view ResultView, csrf string) {
 	@render.CabinetLayout(brand, sessionResultTitle(view.Session.Kind), true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: sessionResultTitle(view.Session.Kind),
 			Nav:       ui.CabinetNav(sessionNav(view.Session.Kind)),
 		}) {
@@ -536,7 +527,6 @@ templ ResultPage(brand string, view ResultView, csrf string) {
 templ TrialResultPage(brand string, view ResultView, csrf string) {
 	@render.CabinetLayout(brand, "Результат: пробник", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Результат: пробник",
 			Nav:       ui.CabinetNav("trial"),
 		}) {
@@ -599,7 +589,6 @@ templ TrialResultPage(brand string, view ResultView, csrf string) {
 templ GapsPage(brand string, view GapMapView, hasGoal bool) {
 	@render.CabinetLayout(brand, "Карта пробелов", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Карта пробелов",
 			Nav:       ui.CabinetNav("gaps"),
 		}) {
@@ -646,7 +635,6 @@ templ GapsPage(brand string, view GapMapView, hasGoal bool) {
 templ PlanPage(brand string, view PlanView, csrf string) {
 	@render.CabinetLayout(brand, "План подготовки", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "План подготовки",
 			Nav:       ui.CabinetNav("plan"),
 		}) {
@@ -727,7 +715,6 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 templ ErrorPage(brand string, status int, message string) {
 	@render.CabinetLayout(brand, "Ошибка", true) {
 		@ui.AppShell(ui.AppShellProps{
-			Brand:     brand,
 			PageTitle: "Ошибка " + strconv.Itoa(status),
 			Nav:       ui.CabinetNav(""),
 		}) {

@@ -76,6 +76,7 @@ func OptionalAuth(service *Service) gin.HandlerFunc {
 		if err == nil {
 			WithUser(c, user)
 			WithSession(c, session)
+			withSiteViewer(c, user)
 		}
 
 		c.Next()
@@ -94,8 +95,15 @@ func AuthPage(service *Service) gin.HandlerFunc {
 
 		WithUser(c, user)
 		WithSession(c, session)
+		withSiteViewer(c, user)
 		c.Next()
 	}
+}
+
+// withSiteViewer передаёт в контекст рендера подпись пользователя для верхнего меню.
+func withSiteViewer(c *gin.Context, user *User) {
+	viewer := render.SiteViewer{SignedIn: true, Label: user.Email}
+	c.Request = c.Request.WithContext(render.WithSiteViewer(c.Request.Context(), viewer))
 }
 
 // loginRedirect возвращает адрес входа с безопасным адресом возврата.

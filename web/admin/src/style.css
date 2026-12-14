@@ -430,6 +430,109 @@ body {
   background: var(--pico-secondary-background);
 }
 
+.topic-select {
+  position: relative;
+}
+
+.topic-select__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  margin-bottom: 0;
+  padding: var(--pico-form-element-spacing-vertical) var(--pico-form-element-spacing-horizontal);
+  border: var(--pico-border-width) solid var(--pico-form-element-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-form-element-background-color);
+  color: var(--pico-form-element-color);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-select__trigger:hover {
+  border-color: var(--pico-form-element-focus-color);
+  background: var(--pico-form-element-background-color);
+}
+
+.topic-select__trigger:focus-visible {
+  outline: 2px solid var(--pico-form-element-focus-color);
+  outline-offset: 1px;
+}
+
+.topic-select__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-select__value--placeholder {
+  color: var(--pico-form-element-placeholder-color);
+}
+
+.topic-select__arrow {
+  flex: none;
+  font-size: 0.8rem;
+}
+
+.topic-select__list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(40rem, 90vw);
+  max-height: 22rem;
+  margin: 0;
+  padding: 0.25rem 0;
+  overflow-y: auto;
+  list-style: none;
+  border: var(--pico-border-width) solid var(--pico-form-element-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-form-element-background-color);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 15%);
+}
+
+.topic-select__list:focus-visible {
+  outline: 2px solid var(--pico-form-element-focus-color);
+  outline-offset: 1px;
+}
+
+.topic-select__group {
+  margin: 0;
+  padding: 0.4rem var(--pico-form-element-spacing-horizontal) 0.2rem;
+  color: var(--pico-muted-color);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.topic-select__option {
+  margin: 0;
+  padding: 0.35rem var(--pico-form-element-spacing-horizontal);
+  list-style: none;
+  cursor: pointer;
+  white-space: pre;
+  line-height: 1.4;
+}
+
+.topic-select__option--bold {
+  font-weight: 600;
+}
+
+.topic-select__option--active {
+  background: var(--pico-secondary-background);
+}
+
+.topic-select__option--selected {
+  color: var(--pico-primary);
+}
+
 .admin-help-button {
   position: fixed;
   right: 1.5rem;

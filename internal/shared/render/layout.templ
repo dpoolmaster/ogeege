@@ -1,7 +1,31 @@
 package render
 
+// SiteHeader — общее верхнее меню сайта: публичная часть и кабинет.
+templ SiteHeader(brand string, viewer SiteViewer) {
+	<header class="v-site-header">
+		<div class="container v-site-header__inner">
+			<a class="v-brand" href="/">{ Chrome{Brand: brand}.BrandName() }</a>
+			<nav aria-label="Основная навигация">
+				<ul>
+					<li><a href="/#tracks">Треки</a></li>
+					<li><a href="/bank">Банк заданий</a></li>
+					<li><a href="/diagnostics/demo">Демо-диагностика</a></li>
+					<li><a href="/articles">Статьи</a></li>
+					if viewer.SignedIn {
+						<li><a class="v-site-header__user" href="/account" title={ viewer.LinkLabel() }>{ viewer.LinkLabel() }</a></li>
+					} else {
+						<li><a href="/login">Войти</a></li>
+						<li><a class="v-btn v-btn--primary v-btn--sm" href="/register">Начать</a></li>
+					}
+				</ul>
+			</nav>
+		</div>
+	</header>
+}
+
 // CabinetLayout — общий каркас закрытых страниц кабинета.
 // needsMath подключает KaTeX только там, где выводятся формулы.
+// Данные пользователя для верхнего меню берутся из контекста рендера.
 templ CabinetLayout(brand, title string, needsMath bool) {
 	<!DOCTYPE html>
 	<html lang="ru">
@@ -22,8 +46,9 @@ templ CabinetLayout(brand, title string, needsMath bool) {
 				<script defer src="/static/public/public.js"></script>
 			}
 		</head>
-		<body>
+		<body class="v-cabinet">
 			<a class="v-skip-link" href="#main-content">Перейти к содержимому</a>
+			@SiteHeader(brand, SiteViewerFrom(ctx))
 			{ children... }
 		</body>
 	</html>

@@ -200,8 +200,8 @@ table th {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--v-space-4);
-	padding-top: var(--v-space-3);
-	padding-bottom: var(--v-space-3);
+	padding-top: var(--v-space-1);
+	padding-bottom: var(--v-space-1);
 }
 
 .v-site-header nav ul {
@@ -214,10 +214,19 @@ table th {
 	list-style: none;
 }
 
+/* Pico задаёт nav li отступы в 1rem по вертикали — в шапке они лишние. */
+.v-site-header nav li {
+	margin: 0;
+	padding: 0;
+}
+
 .v-site-header nav a:not(.v-btn) {
 	color: var(--v-ink-2);
 	text-decoration: none;
 	font-size: var(--v-fs-15);
+	/* Pico даёт ссылкам внутри nav вертикальные отступы 0.5rem — в шапке они лишние. */
+	margin: 0;
+	padding: 0;
 }
 
 .v-site-header nav a:not(.v-btn):hover {
@@ -235,7 +244,7 @@ table th {
 
 .v-brand {
 	font-weight: 600;
-	font-size: var(--v-fs-20);
+	font-size: var(--v-fs-17);
 	color: var(--v-ink);
 	text-decoration: none;
 }
@@ -1191,27 +1200,24 @@ table th {
 	color: var(--v-ink-2);
 }
 
-.v-shell {
-	min-height: 100vh;
+.v-cabinet {
 	display: flex;
 	flex-direction: column;
+	min-height: 100vh;
 	background: var(--v-bg);
 }
 
-.v-shell__top {
+.v-shell {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+}
+
+.v-shell__head {
 	display: flex;
 	align-items: center;
 	gap: var(--v-space-4);
-	padding: var(--v-space-3) var(--v-space-4);
-	background: var(--v-surface);
-	border-bottom: 1px solid var(--v-line);
-}
-
-.v-shell__brand {
-	font-weight: 600;
-	font-size: var(--v-fs-20);
-	color: var(--v-ink);
-	text-decoration: none;
+	margin-bottom: var(--v-space-5);
 }
 
 .v-shell__title {
@@ -1578,6 +1584,7 @@ table th {
 		min-height: 44px;
 	}
 
+	.v-brand,
 	.v-site-header nav a,
 	.v-card h2 a,
 	.v-card h3 a,
@@ -1600,11 +1607,10 @@ table th {
 }
 
 .v-brand,
-.v-shell__brand,
 .v-skip-link {
 	display: inline-flex;
 	align-items: center;
-	min-height: 44px;
+	min-height: 32px;
 }
 
 .v-choice {
