@@ -232,7 +232,7 @@ func TestSettingsPageRendersAndSaves(t *testing.T) {
 		t.Fatalf("статус = %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, part := range []string{"Email-уведомления", "Недельный отчёт", "Напоминания о запланированных занятиях", `name="session_reminders"`, `name="csrf_token"`} {
+	for _, part := range []string{"Email-уведомления", "Недельный отчёт", "Напоминания о запланированных занятиях", `name="session_reminders"`, `name="csrf_token"`, "Родитель", `action="/app/parent-invites"`} {
 		if !strings.Contains(body, part) {
 			t.Fatalf("страница не содержит %q", part)
 		}
@@ -259,6 +259,23 @@ func TestSettingsPageRendersAndSaves(t *testing.T) {
 	}
 	if !settings.EmailNotifications || settings.WeeklyReport || !settings.SessionReminders {
 		t.Fatalf("настройки = %+v", settings)
+	}
+}
+
+// TestSettingsPageHidesParentInviteForParent проверяет, что блок приглашения
+// родителя виден только ученику.
+func TestSettingsPageHidesParentInviteForParent(t *testing.T) {
+	env := newTestEnv()
+	user := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "parent@example.ru", Role: auth.RoleParent, Status: auth.StatusActive}
+	router, _ := newSettingsRouter(env, user)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/settings", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "/app/parent-invites") {
+		t.Fatalf("родителю показана форма приглашения")
 	}
 }
 

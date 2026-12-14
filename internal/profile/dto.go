@@ -29,4 +29,9 @@ type settingsPageData struct {
 	Settings *Settings
 	Saved    bool
 	Error    string
+	// CanInviteParent включает блок приглашения родителя: форма доступна
+	// только роли ученика, создание приглашения проверяет модуль parent.
+	CanInviteParent bool
+	InviteNotice    string
+	InviteError     string
 }

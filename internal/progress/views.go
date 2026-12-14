@@ -14,8 +14,6 @@ type PageData struct {
 	Overview *Overview
 	State    string
 	Message  string
-	Notice   string
-	Error    string
 }
 
 const (

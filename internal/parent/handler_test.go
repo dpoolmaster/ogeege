@@ -129,6 +129,61 @@ func TestParentCabinetRendersChildren(t *testing.T) {
 	}
 }
 
+// TestSubmitInviteRedirectsToSettings проверяет, что ученик после отправки
+// приглашения возвращается в настройки, где находится форма.
+func TestSubmitInviteRedirectsToSettings(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantTarget string
+	}{
+		{name: "успех", wantTarget: "/app/settings?invite=sent"},
+		{name: "некорректный email", err: ErrInvalidEmail, wantTarget: "/app/settings?invite_error=email"},
+		{name: "чужая роль", err: ErrForbidden, wantTarget: "/app/settings?invite_error=forbidden"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			service := &fakeParentService{err: test.err}
+			csrf := httpserver.NewCSRF("test-secret", false, func(*gin.Context) string { return "student" })
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				auth.WithUser(c, &auth.User{
+					ID:     uuid.Must(uuid.NewV7()),
+					Email:  "student@example.ru",
+					Role:   auth.RoleStudent,
+					Status: auth.StatusActive,
+				})
+				c.Next()
+			})
+			router.Use(csrf.Middleware())
+			router.GET("/token", func(c *gin.Context) { c.String(http.StatusOK, csrf.Token(c)) })
+			handler := NewHandler(service, csrf, parentTestLogger(), "Верно")
+			router.POST("/app/parent-invites", handler.SubmitInvite)
+
+			tokenRec := httptest.NewRecorder()
+			router.ServeHTTP(tokenRec, httptest.NewRequest(http.MethodGet, "/token", nil))
+			token := strings.TrimSpace(tokenRec.Body.String())
+
+			form := strings.NewReader("email=parent@example.ru&csrf_token=" + token)
+			req := httptest.NewRequest(http.MethodPost, "/app/parent-invites", form)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			for _, cookie := range tokenRec.Result().Cookies() {
+				req.AddCookie(cookie)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("статус = %d, тело %s", rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Location"); got != test.wantTarget {
+				t.Fatalf("Location = %q, ожидалось %q", got, test.wantTarget)
+			}
+		})
+	}
+}
+
 func TestChildPageRendersProgress(t *testing.T) {
 	child := childFixture()
 	service := &fakeParentService{child: child, settings: &ReportSettings{LinkID: child.LinkID, WeeklyEmail: true}}

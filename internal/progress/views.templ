@@ -43,31 +43,10 @@ templ ProgressPage(data PageData) {
 					Error:       true,
 				})
 			} else if data.Overview != nil {
-				if data.Notice != "" {
-					@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: data.Notice})
-				}
-				if data.Error != "" {
-					@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.Error})
-				}
 				@progressContent(*data.Overview)
-				@inviteParentForm()
 			}
 		}
 	}
-}
-
-templ inviteParentForm() {
-	<section class="v-section" aria-labelledby="invite-parent-title">
-		<div class="v-section__head">
-			<h2 id="invite-parent-title">Пригласить родителя</h2>
-		</div>
-		<form method="post" action="/app/parent-invites" class="v-form">
-			@ui.Field(ui.FieldProps{
-				Label: "Email родителя", Name: "email", Type: "email", Required: true, Autocomplete: "email",
-			})
-			@ui.Button(ui.ButtonProps{Label: "Отправить приглашение", Type: "submit", Variant: ui.ButtonSecondary})
-		</form>
-	</section>
 }
 
 templ progressContent(overview Overview) {

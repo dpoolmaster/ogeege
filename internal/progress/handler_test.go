@@ -154,7 +154,7 @@ func TestProgressPageUsesDesignSystemAndNumbers(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/progress", nil))
 	body := rec.Body.String()
-	for _, part := range []string{"v-nums", "v-card", "v-section", `href="/app/progress"`, "Прогресс", `action="/app/parent-invites"`} {
+	for _, part := range []string{"v-nums", "v-card", "v-section", `href="/app/progress"`, "Прогресс"} {
 		if !strings.Contains(body, part) {
 			t.Fatalf("страница не содержит %q", part)
 		}

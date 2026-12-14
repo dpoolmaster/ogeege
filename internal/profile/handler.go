@@ -52,11 +52,35 @@ func (h *Handler) ShowSettings(c *gin.Context) {
 	}
 
 	h.renderHTML(c, http.StatusOK, SettingsPage(settingsPageData{
-		Brand:    h.brand,
-		CSRF:     h.csrfToken(c),
-		Settings: settings,
-		Saved:    c.Query("saved") == "1",
+		Brand:           h.brand,
+		CSRF:            h.csrfToken(c),
+		Settings:        settings,
+		Saved:           c.Query("saved") == "1",
+		CanInviteParent: user.Role == auth.RoleStudent,
+		InviteNotice:    inviteNotice(c.Query("invite")),
+		InviteError:     inviteError(c.Query("invite_error")),
 	}))
+}
+
+func inviteNotice(value string) string {
+	if value == "sent" {
+		return "Приглашение отправлено родителю."
+	}
+
+	return ""
+}
+
+func inviteError(value string) string {
+	switch value {
+	case "email":
+		return "Укажите корректный email родителя."
+	case "forbidden":
+		return "Приглашение может отправить только ученик."
+	case "failed":
+		return "Не удалось отправить приглашение. Попробуйте позже."
+	default:
+		return ""
+	}
 }
 
 // SubmitSettings обрабатывает POST /app/settings.

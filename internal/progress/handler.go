@@ -70,30 +70,7 @@ func (h *Handler) ShowProgress(c *gin.Context) {
 	}
 	h.render(c, http.StatusOK, ProgressPage(PageData{
 		Brand: h.brand, Overview: overview, State: state,
-		Notice: inviteNotice(c.Query("invite")),
-		Error:  inviteError(c.Query("invite_error")),
 	}))
-}
-
-func inviteNotice(value string) string {
-	if value == "sent" {
-		return "Приглашение отправлено родителю."
-	}
-
-	return ""
-}
-
-func inviteError(value string) string {
-	switch value {
-	case "email":
-		return "Укажите корректный email родителя."
-	case "forbidden":
-		return "Приглашение может отправить только ученик."
-	case "failed":
-		return "Не удалось отправить приглашение. Попробуйте позже."
-	default:
-		return ""
-	}
 }
 
 // APIGetOverview обрабатывает GET /api/progress.

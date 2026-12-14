@@ -52,8 +52,33 @@ templ SettingsPage(data settingsPageData) {
 					@ui.Button(ui.ButtonProps{Label: "Сохранить", Type: "submit", Variant: ui.ButtonPrimary})
 				</form>
 			</section>
+			if data.CanInviteParent {
+				@inviteParentSection(data)
+			}
 		}
 	}
+}
+
+templ inviteParentSection(data settingsPageData) {
+	<section class="v-section" aria-labelledby="invite-parent-title">
+		<div class="v-section__head">
+			<h2 id="invite-parent-title">Родитель</h2>
+		</div>
+		if data.InviteNotice != "" {
+			@ui.Toast(ui.ToastProps{Tone: ui.ToneOK, Text: data.InviteNotice})
+		}
+		if data.InviteError != "" {
+			@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.InviteError})
+		}
+		<p class="v-muted">Отправьте приглашение на email родителя. Ссылка действует 7 дней, принять её можно только из аккаунта с тем же подтверждённым email.</p>
+		<form method="post" action="/app/parent-invites" class="v-form">
+			<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+			@ui.Field(ui.FieldProps{
+				Label: "Email родителя", Name: "email", Type: "email", Required: true, Autocomplete: "email",
+			})
+			@ui.Button(ui.ButtonProps{Label: "Отправить приглашение", Type: "submit", Variant: ui.ButtonSecondary})
+		</form>
+	</section>
 }
 
 templ ProfilePageView(data PageViewData) {

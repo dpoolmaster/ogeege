@@ -39,11 +39,14 @@ type Handler struct {
 	csrf    *httpserver.CSRF
 	logger  *slog.Logger
 	brand   string
+	// inviteReturn задаёт страницу ученика, куда возвращается форма
+	// приглашения родителя: «Пригласить родителя» живёт в настройках.
+	inviteReturn string
 }
 
 // NewHandler создаёт HTTP-обработчик parent.
 func NewHandler(service ServiceAPI, csrf *httpserver.CSRF, logger *slog.Logger, brand string) *Handler {
-	return &Handler{service: service, csrf: csrf, logger: logger, brand: brand}
+	return &Handler{service: service, csrf: csrf, logger: logger, brand: brand, inviteReturn: "/app/settings"}
 }
 
 // RegisterHTML регистрирует HTML-маршруты кабинета родителя.
@@ -185,7 +188,10 @@ func (h *Handler) SubmitInvite(c *gin.Context) {
 	}
 
 	email := c.PostForm("email")
-	redirect := "/app/progress"
+	redirect := h.inviteReturn
+	if redirect == "" {
+		redirect = "/app/settings"
+	}
 	switch _, err := h.service.CreateInvite(c.Request.Context(), user.ID, user.Role, email); {
 	case err == nil:
 		redirect += "?invite=sent"
