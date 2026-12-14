@@ -56,6 +56,13 @@
             "output": 384000
           }
         },
+	"deepseek-v4.1-flash-1214:garnet": {
+          "name": "Deepseek-v4.1-flash-1214:garnet",
+	  "limit": {
+            "context": 1000000,
+            "output": 384000
+          }
+        },
 	"qwen/qwen3.8-max:cxa": {
           "name": "Plus-Qwen3.8-max"
         },

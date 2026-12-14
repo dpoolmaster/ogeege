@@ -610,12 +610,3 @@ func toastRole(tone Tone) string {
 
 	return "status"
 }
-
-func brandName(brand string) string {
-	brand = strings.TrimSpace(brand)
-	if brand == "" {
-		return "Верно"
-	}
-
-	return brand
-}

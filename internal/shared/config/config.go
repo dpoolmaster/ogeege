@@ -54,12 +54,19 @@ type NotifyConfig struct {
 // BillingConfig содержит настройки платежей через YooKassa.
 type BillingConfig struct {
 	Enabled   bool
+	Provider  string
 	ShopID    string
 	SecretKey string
 	ReturnURL string
 	TestMode  bool
 	Timeout   time.Duration
 }
+
+// Допустимые значения провайдера платежей.
+const (
+	BillingProviderYooKassa = "yookassa"
+	BillingProviderOffline  = "offline"
+)
 
 // AIConfig содержит настройки AI-провайдера и маршрутизации черновиков.
 type AIConfig struct {
@@ -274,6 +281,7 @@ type rawConfig struct {
 	BackupTimeoutSeconds     string `env:"BACKUP_TIMEOUT_SECONDS" env-default:"3600"`
 	BackupWorkerInterval     string `env:"BACKUP_WORKER_INTERVAL_SECONDS" env-default:"30"`
 	BillingEnabled           string `env:"BILLING_ENABLED" env-default:"false"`
+	BillingProvider          string `env:"BILLING_PROVIDER" env-default:"yookassa"`
 	YooKassaShopID           string `env:"YOOKASSA_SHOP_ID"`
 	YooKassaSecretKey        string `env:"YOOKASSA_SECRET_KEY"`
 	YooKassaReturnURL        string `env:"YOOKASSA_RETURN_URL"`
@@ -401,10 +409,18 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	backupTimeout := parseInt(&errs, "BACKUP_TIMEOUT_SECONDS", raw.BackupTimeoutSeconds, 1, 86400)
 	backupWorkerInterval := parseInt(&errs, "BACKUP_WORKER_INTERVAL_SECONDS", raw.BackupWorkerInterval, 1, 3600)
 	billingEnabled := parseBool(&errs, "BILLING_ENABLED", raw.BillingEnabled)
+	billingProvider := normalizeEnum(optionalString(raw.BillingProvider, BillingProviderYooKassa))
+	if !isOneOf(billingProvider, BillingProviderYooKassa, BillingProviderOffline) {
+		errs.addf("переменная BILLING_PROVIDER должна быть одной из: %s, %s",
+			BillingProviderYooKassa, BillingProviderOffline)
+	}
+	if billingProvider == BillingProviderOffline && !billingEnabled {
+		errs.addf("провайдер BILLING_PROVIDER=%s требует BILLING_ENABLED=true", BillingProviderOffline)
+	}
 	yooKassaShopID := optionalString(raw.YooKassaShopID, "")
 	yooKassaSecretKey := optionalString(raw.YooKassaSecretKey, "")
 	yooKassaReturnURL := optionalString(raw.YooKassaReturnURL, "")
-	if billingEnabled {
+	if billingEnabled && billingProvider != BillingProviderOffline {
 		yooKassaShopID = requireString(&errs, "YOOKASSA_SHOP_ID", raw.YooKassaShopID)
 		yooKassaSecretKey = requireString(&errs, "YOOKASSA_SECRET_KEY", raw.YooKassaSecretKey)
 		yooKassaReturnURL = requireString(&errs, "YOOKASSA_RETURN_URL", raw.YooKassaReturnURL)
@@ -413,6 +429,17 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		validateURL(&errs, "YOOKASSA_RETURN_URL", yooKassaReturnURL)
 	}
 	yooKassaTestMode := parseBool(&errs, "YOOKASSA_TEST_MODE", raw.YooKassaTestMode)
+	if billingProvider == BillingProviderYooKassa {
+		checkSecretKeyMode(&errs, yooKassaSecretKey, yooKassaTestMode)
+	}
+	if appEnv == "production" {
+		if billingProvider == BillingProviderOffline {
+			errs.addf("провайдер BILLING_PROVIDER=%s запрещён в production", BillingProviderOffline)
+		}
+		if isTestSecretKey(yooKassaSecretKey) {
+			errs.addf("тестовый YOOKASSA_SECRET_KEY запрещён в production")
+		}
+	}
 	yooKassaTimeout := parseInt(&errs, "YOOKASSA_TIMEOUT_SECONDS", raw.YooKassaTimeoutSeconds, 1, 600)
 	mpostPath := optionalString(raw.MPostPath, "mpost")
 	mpostTimeout := parseInt(&errs, "MPOST_TIMEOUT_SECONDS", raw.MPostTimeoutSeconds, 1, 600)
@@ -497,6 +524,7 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		},
 		Billing: BillingConfig{
 			Enabled:   billingEnabled,
+			Provider:  billingProvider,
 			ShopID:    yooKassaShopID,
 			SecretKey: yooKassaSecretKey,
 			ReturnURL: yooKassaReturnURL,
@@ -635,6 +663,34 @@ func validateURL(errs *validationErrors, name, value string) {
 
 func normalizeEnum(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// yookassaTestKeyPrefix — префикс секретного ключа тестового магазина YooKassa.
+const yookassaTestKeyPrefix = "test_"
+
+// isTestSecretKey сообщает, принадлежит ли ключ тестовому магазину YooKassa.
+// Проверка терпима к смене формата: сравнивается только начало строки, а пустой
+// ключ тестовым не считается.
+func isTestSecretKey(key string) bool {
+	return strings.HasPrefix(strings.TrimSpace(key), yookassaTestKeyPrefix)
+}
+
+// checkSecretKeyMode сверяет режим с префиксом секретного ключа.
+// Префикс — единственный признак магазина: точка API у тестового и боевого
+// магазина общая.
+func checkSecretKeyMode(errs *validationErrors, secretKey string, testMode bool) {
+	secretKey = strings.TrimSpace(secretKey)
+	if secretKey == "" {
+		return
+	}
+	if isTestSecretKey(secretKey) == testMode {
+		return
+	}
+	if testMode {
+		errs.addf("боевой секретный ключ указан при YOOKASSA_TEST_MODE=true")
+		return
+	}
+	errs.addf("тестовый секретный ключ указан при YOOKASSA_TEST_MODE=false")
 }
 
 func isOneOf(value string, allowed ...string) bool {

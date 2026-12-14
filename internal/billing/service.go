@@ -29,55 +29,71 @@ type TxManager interface {
 
 // Service содержит сценарии модуля billing.
 type Service struct {
-	repo     Repository
-	db       db.Querier
-	tx       TxManager
-	clock    clock.Clock
-	provider yookassa.Provider
-	content  ContentProvider
-	account  AccountProvider
-	profile  ProfileProvider
-	notifier Notifier
-	audit    AuditRecorder
-	unlocker ExtendedReviewUnlocker
-	config   config.BillingConfig
-	logger   *slog.Logger
+	repo         Repository
+	db           db.Querier
+	tx           TxManager
+	clock        clock.Clock
+	provider     yookassa.Provider
+	providerName string
+	content      ContentProvider
+	account      AccountProvider
+	profile      ProfileProvider
+	notifier     Notifier
+	audit        AuditRecorder
+	unlocker     ExtendedReviewUnlocker
+	offline      OfflinePaymentController
+	config       config.BillingConfig
+	logger       *slog.Logger
 }
 
 // Options содержит зависимости сервиса billing.
 type Options struct {
-	Repository Repository
-	DB         db.Querier
-	Tx         TxManager
-	Clock      clock.Clock
-	Provider   yookassa.Provider
-	Content    ContentProvider
-	Account    AccountProvider
-	Profile    ProfileProvider
-	Notifier   Notifier
-	Audit      AuditRecorder
-	Unlocker   ExtendedReviewUnlocker
-	Config     config.BillingConfig
-	Logger     *slog.Logger
+	Repository   Repository
+	DB           db.Querier
+	Tx           TxManager
+	Clock        clock.Clock
+	Provider     yookassa.Provider
+	ProviderName string
+	Content      ContentProvider
+	Account      AccountProvider
+	Profile      ProfileProvider
+	Notifier     Notifier
+	Audit        AuditRecorder
+	Unlocker     ExtendedReviewUnlocker
+	Offline      OfflinePaymentController
+	Config       config.BillingConfig
+	Logger       *slog.Logger
 }
 
 // NewService создаёт сервис billing.
 func NewService(options Options) *Service {
-	return &Service{
-		repo:     options.Repository,
-		db:       options.DB,
-		tx:       options.Tx,
-		clock:    options.Clock,
-		provider: options.Provider,
-		content:  options.Content,
-		account:  options.Account,
-		profile:  options.Profile,
-		notifier: options.Notifier,
-		audit:    options.Audit,
-		unlocker: options.Unlocker,
-		config:   options.Config,
-		logger:   options.Logger,
+	providerName := strings.TrimSpace(options.ProviderName)
+	if providerName == "" {
+		providerName = ProviderYooKassa
 	}
+
+	return &Service{
+		repo:         options.Repository,
+		db:           options.DB,
+		tx:           options.Tx,
+		clock:        options.Clock,
+		provider:     options.Provider,
+		providerName: providerName,
+		content:      options.Content,
+		account:      options.Account,
+		profile:      options.Profile,
+		notifier:     options.Notifier,
+		audit:        options.Audit,
+		unlocker:     options.Unlocker,
+		offline:      options.Offline,
+		config:       options.Config,
+		logger:       options.Logger,
+	}
+}
+
+// ProviderName возвращает имя платёжного провайдера сервиса.
+func (s *Service) ProviderName() string {
+	return s.providerName
 }
 
 // SetAudit подключает запись административного аудита.
@@ -88,6 +104,86 @@ func (s *Service) SetAudit(recorder AuditRecorder) {
 // SetUnlocker подключает разблокировку ответов части 2.
 func (s *Service) SetUnlocker(unlocker ExtendedReviewUnlocker) {
 	s.unlocker = unlocker
+}
+
+// SetOfflineController подключает управление офлайн-платежами.
+// Нужен только при офлайн-провайдере; при реальном провайдере остаётся nil.
+func (s *Service) SetOfflineController(controller OfflinePaymentController) {
+	s.offline = controller
+}
+
+// OfflineEnabled сообщает, что сервис работает с офлайн-провайдером.
+func (s *Service) OfflineEnabled() bool {
+	return s.providerName == ProviderOffline && s.offline != nil
+}
+
+// ConfirmOfflinePayment подтверждает офлайн-оплату заказа.
+// Оплата проходит тем же путём, что и уведомление реального провайдера:
+// формируется тело уведомления и вызывается HandleWebhook.
+func (s *Service) ConfirmOfflinePayment(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error) {
+	view, err := s.offlineOrder(ctx, userID, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.offline.MarkPaid(view.Payment.ProviderPaymentID, view.Order.AmountKopecks); err != nil {
+		return nil, fmt.Errorf("подтвердить офлайн-платёж: %w", err)
+	}
+	if _, err := s.HandleWebhook(ctx, offlineNotification("payment.succeeded", view.Payment.ProviderPaymentID, view.Order.ID)); err != nil {
+		return nil, err
+	}
+
+	return s.offlineOrder(ctx, userID, orderID)
+}
+
+// CancelOfflinePayment отменяет офлайн-оплату заказа.
+func (s *Service) CancelOfflinePayment(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error) {
+	view, err := s.offlineOrder(ctx, userID, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.offline.MarkCanceled(view.Payment.ProviderPaymentID); err != nil {
+		return nil, fmt.Errorf("отменить офлайн-платёж: %w", err)
+	}
+	if _, err := s.HandleWebhook(ctx, offlineNotification("payment.canceled", view.Payment.ProviderPaymentID, view.Order.ID)); err != nil {
+		return nil, err
+	}
+
+	return s.offlineOrder(ctx, userID, orderID)
+}
+
+func (s *Service) offlineOrder(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error) {
+	if !s.OfflineEnabled() {
+		return nil, ErrForbidden
+	}
+	view, err := s.GetOrderPayment(ctx, userID, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if view.Payment == nil {
+		return nil, ErrNotFound
+	}
+
+	return view, nil
+}
+
+// offlineNotification собирает тело уведомления того же вида, что приходит от
+// реального провайдера, чтобы разбор, сверка суммы и идемпотентность остались
+// боевым кодом.
+func offlineNotification(event, paymentID string, orderID uuid.UUID) []byte {
+	raw, err := json.Marshal(map[string]any{
+		"event": event,
+		"object": map[string]any{
+			"id":       paymentID,
+			"status":   strings.TrimPrefix(event, "payment."),
+			"paid":     event == "payment.succeeded",
+			"metadata": map[string]string{"order_id": orderID.String()},
+		},
+	})
+	if err != nil {
+		return []byte(`{}`)
+	}
+
+	return raw
 }
 
 // HasFeature сообщает, доступна ли возможность для трека.
@@ -344,7 +440,7 @@ func (s *Service) PayOrder(ctx context.Context, userID, orderID uuid.UUID, idemp
 	payment := &Payment{
 		ID:                  id,
 		OrderID:             order.ID,
-		Provider:            ProviderYooKassa,
+		Provider:            s.providerName,
 		ProviderPaymentID:   providerPayment.ID,
 		Status:              PaymentPending,
 		AmountKopecks:       providerPayment.AmountKopecks,
@@ -424,7 +520,7 @@ func (s *Service) HandleWebhook(ctx context.Context, raw []byte) (WebhookResult,
 		}
 		now := s.clock.Now()
 		inserted, err := s.repo.InsertWebhookEvent(ctx, q, &WebhookEvent{
-			ID: id, Provider: ProviderYooKassa, EventID: eventID, PayloadJSON: raw,
+			ID: id, Provider: s.providerName, EventID: eventID, PayloadJSON: raw,
 			Status: WebhookReceived, CreatedAt: now,
 		})
 		if err != nil {
@@ -439,7 +535,7 @@ func (s *Service) HandleWebhook(ctx context.Context, raw []byte) (WebhookResult,
 		if err != nil {
 			return err
 		}
-		payment, err := s.repo.GetPaymentByProviderID(ctx, q, ProviderYooKassa, notification.PaymentID)
+		payment, err := s.repo.GetPaymentByProviderID(ctx, q, s.providerName, notification.PaymentID)
 		if err != nil {
 			return fmt.Errorf("найти платёж уведомления: %w", err)
 		}
@@ -500,7 +596,7 @@ func (s *Service) afterActivation(ctx context.Context, order *Order, providerPay
 	if order.UserID == nil {
 		return
 	}
-	payment, err := s.repo.GetPaymentByProviderID(ctx, s.db, ProviderYooKassa, providerPaymentID)
+	payment, err := s.repo.GetPaymentByProviderID(ctx, s.db, s.providerName, providerPaymentID)
 	if err == nil {
 		s.enqueuePaymentEmail(ctx, *order, *payment)
 	}
@@ -644,6 +740,31 @@ func (s *Service) GetPayment(ctx context.Context, userID, paymentID uuid.UUID) (
 	}
 
 	return &view, nil
+}
+
+// GetOrderPayment возвращает заказ и его последний платёж для экрана
+// подтверждения офлайн-оплаты. Чужой заказ отклоняется без раскрытия данных.
+func (s *Service) GetOrderPayment(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error) {
+	order, err := s.repo.GetOrder(ctx, s.db, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order.UserID == nil || *order.UserID != userID {
+		return nil, ErrForbidden
+	}
+
+	view := &ConfirmationView{Order: *order}
+	if plan, planErr := s.repo.GetPlan(ctx, s.db, order.PlanID); planErr == nil {
+		view.PlanTitle = plan.Title
+	}
+	payment, err := s.repo.GetPaymentByOrder(ctx, s.db, order.ID)
+	if err == nil {
+		view.Payment = payment
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	return view, nil
 }
 
 // PlanInput — изменения тарифа администратором.

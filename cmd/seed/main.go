@@ -29,6 +29,8 @@ func main() {
 func run(args []string) error {
 	fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 	skipContent := fs.Bool("skip-content", false, "не создавать темы, теорию и задания")
+	publishDemoPlans := fs.Bool("publish-demo-plans", false, "опубликовать демонстрационные тарифы с ненулевой ценой")
+	demoPrice := fs.Int64("demo-price-kopecks", 0, "цена демонстрационных тарифов в копейках (0 — значение по умолчанию)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -71,7 +73,10 @@ func run(args []string) error {
 		return err
 	}
 
-	if err := billing.Seed(ctx, pool, logger); err != nil {
+	if err := billing.SeedWithOptions(ctx, pool, logger, billing.SeedOptions{
+		PublishDemoPlans: *publishDemoPlans,
+		DemoPriceKopecks: *demoPrice,
+	}); err != nil {
 		return err
 	}
 

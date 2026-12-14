@@ -84,6 +84,9 @@ const (
 // ProviderYooKassa — код провайдера платежей.
 const ProviderYooKassa = "yookassa"
 
+// ProviderOffline — код офлайн-провайдера платежей.
+const ProviderOffline = "offline"
+
 // Plan — тариф трека.
 type Plan struct {
 	ID           uuid.UUID
@@ -226,6 +229,13 @@ type PaymentView struct {
 	OrderID   uuid.UUID
 }
 
+// ConfirmationView описывает заказ и платёж для экрана подтверждения оплаты.
+type ConfirmationView struct {
+	Order     Order
+	Payment   *Payment
+	PlanTitle string
+}
+
 // AuditActor — автор административного действия.
 type AuditActor struct {
 	ID   uuid.UUID
@@ -263,6 +273,13 @@ type ContentProvider interface {
 // ExtendedReviewUnlocker разблокирует ответы части 2 после активации подписки.
 type ExtendedReviewUnlocker interface {
 	UnlockExtendedReview(ctx context.Context, userID, examID uuid.UUID) (int, error)
+}
+
+// OfflinePaymentController управляет состоянием платежа в офлайн-провайдере.
+// Интерфейс объявляет потребитель, реализацию предоставляет пакет offline.
+type OfflinePaymentController interface {
+	MarkPaid(paymentID string, amountKopecks int64) error
+	MarkCanceled(paymentID string) error
 }
 
 // Ошибки модуля billing.

@@ -14,7 +14,22 @@ const (
 	stateEmpty       = "empty"
 	stateError       = "error"
 	stateUnavailable = "unavailable"
+	stateSuccess     = "success"
+	statePending     = "pending"
 )
+
+// ConfirmationPageData описывает экран подтверждения офлайн-оплаты.
+type ConfirmationPageData struct {
+	Brand       string
+	State       string
+	Message     string
+	Error       string
+	CSRF        string
+	OrderID     uuid.UUID
+	PlanTitle   string
+	Amount      int64
+	PaymentPaid bool
+}
 
 // PageData описывает состояние экранов тарифов и истории.
 type PageData struct {
@@ -23,6 +38,7 @@ type PageData struct {
 	Message        string
 	Notice         string
 	Error          string
+	CSRF           string
 	Plans          []PlanView
 	PurchaseKeys   map[uuid.UUID]string
 	Subscriptions  []SubscriptionView

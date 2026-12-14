@@ -18,6 +18,7 @@ import (
 	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
 	"oge-ege/internal/billing"
+	"oge-ege/internal/billing/offline"
 	"oge-ege/internal/billing/yookassa"
 	"oge-ege/internal/content"
 	"oge-ege/internal/content/fipi"
@@ -124,27 +125,42 @@ func run() error {
 	profileService := profile.NewService(profileRepo, pool, txManager, clk, authService, logger, contentService)
 	profileService.SetPIIErasers(notifyService, authService)
 
-	var billingProvider yookassa.Provider
+	var (
+		billingProvider yookassa.Provider
+		offlineProvider *offline.Provider
+	)
 	if cfg.Billing.Enabled {
-		billingProvider = yookassa.NewClient(yookassa.Options{
-			ShopID:    cfg.Billing.ShopID,
-			SecretKey: cfg.Billing.SecretKey,
-			Timeout:   cfg.Billing.Timeout,
-		})
+		switch cfg.Billing.Provider {
+		case config.BillingProviderOffline:
+			offlineProvider = offline.NewProvider(offline.Options{
+				ConfirmationURL: cfg.App.BaseURL + "/app/billing/offline",
+			})
+			billingProvider = offlineProvider
+		default:
+			billingProvider = yookassa.NewClient(yookassa.Options{
+				ShopID:    cfg.Billing.ShopID,
+				SecretKey: cfg.Billing.SecretKey,
+				Timeout:   cfg.Billing.Timeout,
+			})
+		}
 	}
 	billingService := billing.NewService(billing.Options{
-		Repository: billing.NewPgRepository(),
-		DB:         pool,
-		Tx:         txManager,
-		Clock:      clk,
-		Provider:   billingProvider,
-		Content:    contentService,
-		Account:    authService,
-		Profile:    profileService,
-		Notifier:   notifyService,
-		Config:     cfg.Billing,
-		Logger:     logger,
+		Repository:   billing.NewPgRepository(),
+		DB:           pool,
+		Tx:           txManager,
+		Clock:        clk,
+		Provider:     billingProvider,
+		ProviderName: cfg.Billing.Provider,
+		Content:      contentService,
+		Account:      authService,
+		Profile:      profileService,
+		Notifier:     notifyService,
+		Config:       cfg.Billing,
+		Logger:       logger,
 	})
+	if offlineProvider != nil {
+		billingService.SetOfflineController(offlineProvider)
+	}
 
 	storageStore, err := storage.NewMinIO(storage.Options{
 		Endpoint:  cfg.S3.Endpoint,
@@ -241,7 +257,10 @@ func run() error {
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 	reminderWorker := learning.NewReminderWorker(learningService, cfg.Notify.ReminderInterval, logger)
 	billingService.SetUnlocker(learningService)
-	billingHandler := billing.NewHandler(billingService, logger, cfg.App.BrandName, cfg.Billing.Enabled, cfg.Billing.TestMode)
+	billingHandler := billing.NewHandler(billingService, csrf, logger, cfg.App.BrandName, cfg.Billing.Enabled, cfg.Billing.TestMode)
+	if cfg.Billing.Enabled && cfg.Billing.Provider == config.BillingProviderOffline {
+		billingHandler.EnableOffline()
+	}
 
 	progressService := progress.NewService(
 		progress.NewPgRepository(), pool, txManager, clk,
@@ -500,6 +519,7 @@ func registerRoutes(
 	profileHandler.RegisterHTML(appPages)
 	progressHandler.RegisterHTML(appPages)
 	billingHandler.RegisterHTML(appPages)
+	billingHandler.RegisterOfflineHTML(appPages)
 	parentHandler.RegisterStudentHTML(appPages, sensitiveLimit)
 
 	parentPages := router.Group("", auth.AuthPage(authService), auth.RequireRolePage(brand, auth.RoleParent))

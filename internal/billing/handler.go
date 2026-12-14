@@ -27,6 +27,9 @@ type ServiceAPI interface {
 	ListSubscriptions(ctx context.Context, userID uuid.UUID) ([]SubscriptionView, error)
 	ListPayments(ctx context.Context, userID uuid.UUID) ([]PaymentView, error)
 	GetPayment(ctx context.Context, userID, paymentID uuid.UUID) (*PaymentView, error)
+	GetOrderPayment(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error)
+	ConfirmOfflinePayment(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error)
+	CancelOfflinePayment(ctx context.Context, userID, orderID uuid.UUID) (*ConfirmationView, error)
 	HandleWebhook(ctx context.Context, raw []byte) (WebhookResult, error)
 	ListPlansAdmin(ctx context.Context, actor AuditActor, filter PlanFilter) ([]Plan, error)
 	UpdatePlan(ctx context.Context, actor AuditActor, id uuid.UUID, in PlanInput) (*Plan, error)
@@ -39,15 +42,26 @@ type ServiceAPI interface {
 // Handler обслуживает HTTP-маршруты billing.
 type Handler struct {
 	service  ServiceAPI
+	csrf     *httpserver.CSRF
 	logger   *slog.Logger
 	brand    string
 	enabled  bool
 	testMode bool
+	offline  bool
 }
 
 // NewHandler создаёт HTTP-обработчик billing.
-func NewHandler(service ServiceAPI, logger *slog.Logger, brand string, enabled, testMode bool) *Handler {
-	return &Handler{service: service, logger: logger, brand: brand, enabled: enabled, testMode: testMode}
+func NewHandler(service ServiceAPI, csrf *httpserver.CSRF, logger *slog.Logger, brand string, enabled, testMode bool) *Handler {
+	return &Handler{service: service, csrf: csrf, logger: logger, brand: brand, enabled: enabled, testMode: testMode}
+}
+
+// EnableOffline включает экран подтверждения офлайн-оплаты.
+// Вызывается только при офлайн-провайдере; при реальном провайдере маршруты
+// не регистрируются.
+func (h *Handler) EnableOffline() *Handler {
+	h.offline = true
+
+	return h
 }
 
 // RegisterHTML регистрирует экраны кабинета.
@@ -55,6 +69,18 @@ func (h *Handler) RegisterHTML(router gin.IRoutes) {
 	router.GET("/app/billing", h.ShowBilling)
 	router.POST("/app/billing/orders", h.createOrderForm)
 	router.GET("/app/billing/history", h.ShowHistory)
+}
+
+// RegisterOfflineHTML регистрирует экран подтверждения офлайн-оплаты.
+// Маршруты существуют только при офлайн-провайдере: при реальном провайдере
+// экран недоступен, а не просто скрыт.
+func (h *Handler) RegisterOfflineHTML(router gin.IRoutes) {
+	if !h.offline {
+		return
+	}
+	router.GET("/app/billing/offline/:id", h.showOfflineConfirmation)
+	router.POST("/app/billing/offline/:id/confirm", h.confirmOffline)
+	router.POST("/app/billing/offline/:id/cancel", h.cancelOffline)
 }
 
 // RegisterJSON регистрирует ученические JSON-маршруты.
@@ -97,7 +123,7 @@ func (h *Handler) ShowBilling(c *gin.Context) {
 	}
 	if !h.enabled {
 		h.render(c, http.StatusOK, BillingPage(PageData{
-			Brand: h.brand, State: stateUnavailable, BillingEnabled: false, TestMode: h.testMode,
+			Brand: h.brand, State: stateUnavailable, BillingEnabled: false, TestMode: h.testMode, CSRF: h.csrfToken(c),
 			Message: "Платежи временно отключены. Бесплатные возможности остаются доступными.",
 		}))
 		return
@@ -117,7 +143,7 @@ func (h *Handler) ShowBilling(c *gin.Context) {
 		keys[plan.ID] = uuid.NewString()
 	}
 	h.render(c, http.StatusOK, BillingPage(PageData{
-		Brand: h.brand, State: state, Plans: plans, PurchaseKeys: keys,
+		Brand: h.brand, State: state, Plans: plans, PurchaseKeys: keys, CSRF: h.csrfToken(c),
 		BillingEnabled: true, TestMode: h.testMode,
 		Notice: c.Query("notice"),
 		Error:  c.Query("error"),
@@ -155,6 +181,125 @@ func (h *Handler) createOrderForm(c *gin.Context) {
 		return
 	}
 	c.Redirect(http.StatusSeeOther, confirmationURL)
+}
+
+// showOfflineConfirmation обрабатывает GET /app/billing/offline/:id.
+func (h *Handler) showOfflineConfirmation(c *gin.Context) {
+	user, ok := h.requireStudent(c)
+	if !ok {
+		return
+	}
+	orderID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderConfirmation(c, http.StatusBadRequest, ConfirmationPageData{
+			Brand: h.brand, State: stateError, Message: "Некорректный заказ.",
+		})
+		return
+	}
+	view, err := h.service.GetOrderPayment(c.Request.Context(), user.ID, orderID)
+	if err != nil {
+		h.renderConfirmationError(c, err)
+		return
+	}
+
+	h.renderConfirmation(c, http.StatusOK, h.confirmationData(c, view, ""))
+}
+
+// confirmOffline обрабатывает POST /app/billing/offline/:id/confirm.
+func (h *Handler) confirmOffline(c *gin.Context) {
+	user, ok := h.requireStudent(c)
+	if !ok {
+		return
+	}
+	orderID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderConfirmation(c, http.StatusBadRequest, ConfirmationPageData{
+			Brand: h.brand, State: stateError, Message: "Некорректный заказ.",
+		})
+		return
+	}
+	view, err := h.service.ConfirmOfflinePayment(c.Request.Context(), user.ID, orderID)
+	if err != nil {
+		h.renderConfirmationError(c, err)
+		return
+	}
+	data := h.confirmationData(c, view, "")
+	if view.Order.Status == OrderPaid {
+		data.State = stateSuccess
+		data.Message = "Подписка активирована. Оплата проведена демонстрационным провайдером."
+	}
+	h.renderConfirmation(c, http.StatusOK, data)
+}
+
+// cancelOffline обрабатывает POST /app/billing/offline/:id/cancel.
+func (h *Handler) cancelOffline(c *gin.Context) {
+	user, ok := h.requireStudent(c)
+	if !ok {
+		return
+	}
+	orderID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		h.renderConfirmation(c, http.StatusBadRequest, ConfirmationPageData{
+			Brand: h.brand, State: stateError, Message: "Некорректный заказ.",
+		})
+		return
+	}
+	view, err := h.service.CancelOfflinePayment(c.Request.Context(), user.ID, orderID)
+	if err != nil {
+		h.renderConfirmationError(c, err)
+		return
+	}
+	data := h.confirmationData(c, view, "")
+	if view.Order.Status == OrderCanceled {
+		data.State = stateSuccess
+		data.Message = "Оплата отменена. Заказ завершён без списания."
+	}
+	h.renderConfirmation(c, http.StatusOK, data)
+}
+
+func (h *Handler) confirmationData(c *gin.Context, view *ConfirmationView, message string) ConfirmationPageData {
+	state := statePending
+	paymentPaid := false
+	if view.Payment != nil && view.Payment.Status == PaymentSucceeded {
+		state = stateSuccess
+		paymentPaid = true
+	}
+	if view.Order.Status == OrderCanceled {
+		state = stateSuccess
+	}
+
+	return ConfirmationPageData{
+		Brand:       h.brand,
+		State:       state,
+		Message:     message,
+		CSRF:        h.csrfToken(c),
+		OrderID:     view.Order.ID,
+		PlanTitle:   view.PlanTitle,
+		Amount:      view.Order.AmountKopecks,
+		PaymentPaid: paymentPaid,
+	}
+}
+
+func (h *Handler) renderConfirmationError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrForbidden), errors.Is(err, ErrNotFound):
+		h.renderConfirmation(c, http.StatusNotFound, ConfirmationPageData{
+			Brand: h.brand, State: stateError, Message: "Заказ не найден.",
+		})
+	case errors.Is(err, ErrBillingDisabled):
+		h.renderConfirmation(c, http.StatusOK, ConfirmationPageData{
+			Brand: h.brand, State: stateError, Message: "Платежи временно отключены.",
+		})
+	default:
+		h.logger.Error("ошибка офлайн-подтверждения оплаты", "path", c.Request.URL.Path, "error", err)
+		h.renderConfirmation(c, http.StatusInternalServerError, ConfirmationPageData{
+			Brand: h.brand, State: stateError, Message: "Не удалось обработать оплату. Повторите позже.",
+		})
+	}
+}
+
+func (h *Handler) renderConfirmation(c *gin.Context, status int, data ConfirmationPageData) {
+	h.render(c, status, ConfirmationPage(data))
 }
 
 // ShowHistory обрабатывает GET /app/billing/history.
@@ -556,16 +701,24 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 func (h *Handler) renderBillingError(c *gin.Context, err error) {
 	if errors.Is(err, ErrPlanUnavailable) {
 		h.render(c, http.StatusOK, BillingPage(PageData{
-			Brand: h.brand, State: stateEmpty, BillingEnabled: h.enabled, TestMode: h.testMode,
+			Brand: h.brand, State: stateEmpty, BillingEnabled: h.enabled, TestMode: h.testMode, CSRF: h.csrfToken(c),
 			Message: "Для вашего трека пока нет доступных тарифов.",
 		}))
 		return
 	}
 	h.logger.Error("ошибка загрузки тарифов", "error", err)
 	h.render(c, http.StatusInternalServerError, BillingPage(PageData{
-		Brand: h.brand, State: stateError, BillingEnabled: h.enabled, TestMode: h.testMode,
+		Brand: h.brand, State: stateError, BillingEnabled: h.enabled, TestMode: h.testMode, CSRF: h.csrfToken(c),
 		Message: "Не удалось загрузить тарифы. Повторите запрос позже.",
 	}))
+}
+
+func (h *Handler) csrfToken(c *gin.Context) string {
+	if h.csrf == nil {
+		return ""
+	}
+
+	return h.csrf.Token(c)
 }
 
 func (h *Handler) renderHistoryError(c *gin.Context, err error) {

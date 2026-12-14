@@ -230,7 +230,38 @@ func TestLoadFromEnv(t *testing.T) {
 				if !cfg.Billing.TestMode {
 					t.Fatal("YOOKASSA_TEST_MODE по умолчанию должен быть true")
 				}
+				if cfg.Billing.Provider != BillingProviderYooKassa {
+					t.Fatalf("BILLING_PROVIDER по умолчанию = %q", cfg.Billing.Provider)
+				}
 			},
+		},
+		{
+			name:        "неизвестный провайдер",
+			override:    map[string]string{"BILLING_PROVIDER": "stripe"},
+			wantErr:     true,
+			errContains: []string{"BILLING_PROVIDER", BillingProviderYooKassa, BillingProviderOffline},
+		},
+		{
+			name: "офлайн без ключей ЮKassa",
+			override: map[string]string{
+				"BILLING_ENABLED":  "true",
+				"BILLING_PROVIDER": "offline",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if cfg.Billing.Provider != BillingProviderOffline {
+					t.Fatalf("BILLING_PROVIDER = %q", cfg.Billing.Provider)
+				}
+				if cfg.Billing.ShopID != "" || cfg.Billing.SecretKey != "" || cfg.Billing.ReturnURL != "" {
+					t.Fatalf("ключи ЮKassa должны оставаться пустыми: %+v", cfg.Billing)
+				}
+			},
+		},
+		{
+			name:        "офлайн при выключенных платежах",
+			override:    map[string]string{"BILLING_ENABLED": "false", "BILLING_PROVIDER": "offline"},
+			wantErr:     true,
+			errContains: []string{"BILLING_PROVIDER", "offline", "BILLING_ENABLED"},
 		},
 		{
 			name:        "платежи включены без ключей",
@@ -243,7 +274,7 @@ func TestLoadFromEnv(t *testing.T) {
 			override: map[string]string{
 				"BILLING_ENABLED":     "true",
 				"YOOKASSA_SHOP_ID":    "123456",
-				"YOOKASSA_SECRET_KEY": "secret",
+				"YOOKASSA_SECRET_KEY": "test_secret",
 				"YOOKASSA_RETURN_URL": "https://example.ru/app/billing/history",
 			},
 			check: func(t *testing.T, cfg *Config) {
@@ -257,11 +288,70 @@ func TestLoadFromEnv(t *testing.T) {
 			},
 		},
 		{
+			name: "тестовый ключ и тестовый режим",
+			override: map[string]string{
+				"BILLING_ENABLED":     "true",
+				"YOOKASSA_SHOP_ID":    "123456",
+				"YOOKASSA_SECRET_KEY": "test_secret",
+				"YOOKASSA_RETURN_URL": "https://example.ru/app/billing/history",
+				"YOOKASSA_TEST_MODE":  "true",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if !cfg.Billing.TestMode {
+					t.Fatal("тестовый режим должен остаться включённым")
+				}
+			},
+		},
+		{
+			name: "тестовый ключ при выключенном тестовом режиме",
+			override: map[string]string{
+				"BILLING_ENABLED":     "true",
+				"YOOKASSA_SHOP_ID":    "123456",
+				"YOOKASSA_SECRET_KEY": "test_secret",
+				"YOOKASSA_RETURN_URL": "https://example.ru/app/billing/history",
+				"YOOKASSA_TEST_MODE":  "false",
+			},
+			wantErr:     true,
+			errContains: []string{"тестовый секретный ключ", "YOOKASSA_TEST_MODE=false"},
+		},
+		{
+			name: "боевой ключ при включённом тестовом режиме",
+			override: map[string]string{
+				"BILLING_ENABLED":     "true",
+				"YOOKASSA_SHOP_ID":    "123456",
+				"YOOKASSA_SECRET_KEY": "live_secret",
+				"YOOKASSA_RETURN_URL": "https://example.ru/app/billing/history",
+				"YOOKASSA_TEST_MODE":  "true",
+			},
+			wantErr:     true,
+			errContains: []string{"боевой секретный ключ", "YOOKASSA_TEST_MODE=true"},
+		},
+		{
+			name: "тестовый магазин в production",
+			override: map[string]string{
+				"APP_ENV":             "production",
+				"BILLING_ENABLED":     "true",
+				"YOOKASSA_SHOP_ID":    "123456",
+				"YOOKASSA_SECRET_KEY": "test_secret",
+				"YOOKASSA_RETURN_URL": "https://example.ru/app/billing/history",
+				"YOOKASSA_TEST_MODE":  "true",
+			},
+			wantErr:     true,
+			errContains: []string{"тестовый YOOKASSA_SECRET_KEY", "production"},
+		},
+		{
+			name:        "офлайн-провайдер в production",
+			override:    map[string]string{"APP_ENV": "production", "BILLING_ENABLED": "true", "BILLING_PROVIDER": "offline"},
+			wantErr:     true,
+			errContains: []string{"BILLING_PROVIDER", "offline", "production"},
+		},
+		{
 			name: "некорректный YOOKASSA_RETURN_URL",
 			override: map[string]string{
 				"BILLING_ENABLED":     "true",
 				"YOOKASSA_SHOP_ID":    "123456",
-				"YOOKASSA_SECRET_KEY": "secret",
+				"YOOKASSA_SECRET_KEY": "test_secret",
 				"YOOKASSA_RETURN_URL": "not-a-url",
 			},
 			wantErr:     true,
@@ -403,6 +493,8 @@ func setFullEnv(t *testing.T, override map[string]string) {
 		"NOTIFY_REMINDER_HOUR":             "18",
 		"NOTIFY_REMINDER_INTERVAL_SECONDS": "600",
 		"BRAND_NAME":                       "Верно",
+		"BILLING_ENABLED":                  "false",
+		"BILLING_PROVIDER":                 BillingProviderYooKassa,
 	}
 
 	for name, value := range values {

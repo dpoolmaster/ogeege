@@ -42,17 +42,24 @@ func (n *fakeNotifier) Enqueue(_ context.Context, _ db.Querier, msg notify.Messa
 
 func newTestService(t *testing.T, repo *fakeRepo, provider *fakeProvider, cfg config.BillingConfig) (*Service, *fakeClock) {
 	t.Helper()
+
+	return newTestServiceNamed(t, repo, provider, cfg, "")
+}
+
+func newTestServiceNamed(t *testing.T, repo *fakeRepo, provider yookassa.Provider, cfg config.BillingConfig, providerName string) (*Service, *fakeClock) {
+	t.Helper()
 	now := time.Date(2026, time.December, 9, 10, 0, 0, 0, time.UTC)
 	clk := &fakeClock{now: now}
 	service := NewService(Options{
-		Repository: repo,
-		Tx:         fakeTx{repo: repo},
-		Clock:      clk,
-		Provider:   provider,
-		Content:    fakeContent{},
-		Profile:    fakeProfile{timezone: "UTC"},
-		Config:     cfg,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Repository:   repo,
+		Tx:           fakeTx{repo: repo},
+		Clock:        clk,
+		Provider:     provider,
+		ProviderName: providerName,
+		Content:      fakeContent{},
+		Profile:      fakeProfile{timezone: "UTC"},
+		Config:       cfg,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
 	return service, clk
@@ -574,5 +581,40 @@ func TestManualActivationAndAudit(t *testing.T) {
 	methodist := AuditActor{ID: uuid.New(), Role: "methodist"}
 	if _, err := service.ActivateSubscriptionManual(ctx, methodist, userID, &plan.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("методист не должен активировать подписку, получено %v", err)
+	}
+}
+
+func TestPaymentRecordsProviderNameAndWebhookFindsIt(t *testing.T) {
+	ctx := context.Background()
+	examID := uuid.New()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	plan := publishedPlan(t, repo, examID, 1500)
+	provider := &fakeProvider{payment: &yookassa.Payment{
+		ID: "pay-1", Status: "succeeded", Paid: true, AmountKopecks: 1500, Currency: "RUB", RawJSON: []byte(`{}`),
+	}}
+	service, _ := newTestServiceNamed(t, repo, provider, config.BillingConfig{Enabled: true, ReturnURL: "https://example.ru/return"}, "offline")
+	if service.ProviderName() != "offline" {
+		t.Fatalf("имя провайдера = %q", service.ProviderName())
+	}
+
+	order, err := service.CreateOrder(ctx, userID, plan.ID, "key")
+	if err != nil {
+		t.Fatalf("создать заказ: %v", err)
+	}
+	payment, _, err := service.PayOrder(ctx, userID, order.ID, "pay-key")
+	if err != nil {
+		t.Fatalf("оплатить: %v", err)
+	}
+	if payment.Provider != "offline" {
+		t.Fatalf("провайдер платежа = %q", payment.Provider)
+	}
+
+	payload := []byte(`{"event":"payment.succeeded","object":{"id":"pay-1","status":"succeeded","paid":true,"metadata":{"order_id":"` + order.ID.String() + `"}}}`)
+	if _, err := service.HandleWebhook(ctx, payload); err != nil {
+		t.Fatalf("уведомление от выбранного провайдера: %v", err)
+	}
+	if _, err := repo.GetActiveSubscription(ctx, nil, userID, examID, time.Date(2026, time.December, 9, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("подписка не активирована: %v", err)
 	}
 }

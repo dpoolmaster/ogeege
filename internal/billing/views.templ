@@ -48,7 +48,7 @@ templ BillingPage(data PageData) {
 				<p class="v-card__meta">Подписка открывает возможности трека до окончания оплаченного периода.</p>
 				<div class="v-card-grid">
 					for _, plan := range data.Plans {
-						@planCard(plan, data.PurchaseKeys[plan.ID])
+						@planCard(plan, data.PurchaseKeys[plan.ID], data.CSRF)
 					}
 				</div>
 				<p><a href="/app/billing/history">История подписок и платежей</a></p>
@@ -57,7 +57,7 @@ templ BillingPage(data PageData) {
 	}
 }
 
-templ planCard(plan PlanView, purchaseKey string) {
+templ planCard(plan PlanView, purchaseKey, csrf string) {
 	@ui.Card(ui.CardProps{Title: plan.Title, Meta: periodLabel(plan.Period)}) {
 		<p class="v-nums"><strong>{ money(plan.PriceKopecks) }</strong></p>
 		if plan.Current {
@@ -72,6 +72,7 @@ templ planCard(plan PlanView, purchaseKey string) {
 			<p class="v-card__meta">Тариф уже действует.</p>
 		} else {
 			<form method="post" action="/app/billing/orders" class="v-form">
+				<input type="hidden" name="csrf_token" value={ csrf }/>
 				<input type="hidden" name="plan_id" value={ plan.ID.String() }/>
 				<input type="hidden" name="idempotency_key" value={ purchaseKey }/>
 				@ui.Button(ui.ButtonProps{Label: "Оплатить", Type: "submit", Variant: ui.ButtonPrimary})
@@ -133,6 +134,51 @@ templ HistoryPage(data PageData) {
 					}
 				</section>
 				<p><a href="/app/billing">Перейти к тарифам</a></p>
+			}
+		}
+	}
+}
+
+templ ConfirmationPage(data ConfirmationPageData) {
+	@render.CabinetLayout(data.Brand, "Подтверждение оплаты", false) {
+		@ui.AppShell(ui.AppShellProps{
+			PageTitle: "Подтверждение оплаты",
+			Nav:       ui.CabinetNav("billing"),
+		}) {
+			@ui.Toast(ui.ToastProps{Tone: ui.ToneWarn, Text: "Демонстрационная оплата: реальных списаний нет."})
+			if data.State == stateLoading {
+				@ui.Skeleton(ui.SkeletonProps{Lines: 4})
+			} else if data.State == stateError {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Не удалось открыть оплату",
+					Text:        data.Message,
+					ActionLabel: "Перейти к тарифам",
+					ActionHref:  "/app/billing",
+					Error:       true,
+				})
+			} else if data.State == stateSuccess {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Оплата подтверждена",
+					Text:        data.Message,
+					ActionLabel: "К подпискам и платежам",
+					ActionHref:  "/app/billing/history",
+				})
+			} else {
+				@ui.Card(ui.CardProps{Title: data.PlanTitle, Meta: "Сумма: " + money(data.Amount)}) {
+					if data.Error != "" {
+						@ui.Toast(ui.ToastProps{Tone: ui.ToneErr, Text: data.Error})
+					}
+					<p class="v-card__meta">Заказ { data.OrderID.String() }</p>
+					<p>Подтвердите оплату, чтобы активировать подписку. Отмена завершит заказ без списания.</p>
+					<form method="post" action={ templ.SafeURL("/app/billing/offline/" + data.OrderID.String() + "/confirm") } class="v-form">
+						<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+						@ui.Button(ui.ButtonProps{Label: "Подтвердить оплату", Type: "submit", Variant: ui.ButtonPrimary})
+					</form>
+					<form method="post" action={ templ.SafeURL("/app/billing/offline/" + data.OrderID.String() + "/cancel") } class="v-form">
+						<input type="hidden" name="csrf_token" value={ data.CSRF }/>
+						@ui.Button(ui.ButtonProps{Label: "Отменить", Type: "submit", Variant: ui.ButtonSecondary})
+					</form>
+				}
 			}
 		}
 	}
