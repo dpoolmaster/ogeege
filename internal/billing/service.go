@@ -2,6 +2,8 @@ package billing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -416,7 +418,7 @@ func (s *Service) PayOrder(ctx context.Context, userID, orderID uuid.UUID, idemp
 
 	email := s.userEmail(ctx, userID)
 	providerPayment, err := s.provider.CreatePayment(ctx, yookassa.CreatePaymentInput{
-		IdempotencyKey: order.ID.String() + ":" + key,
+		IdempotencyKey: providerIdempotencyKey(order.ID, key),
 		AmountKopecks:  order.AmountKopecks,
 		Currency:       "RUB",
 		Description:    "Подписка «" + plan.Title + "»",
@@ -1155,6 +1157,13 @@ func appendUnique(base []string, extra ...string) []string {
 
 func validPlanStatus(status PlanStatus) bool {
 	return status == PlanDraft || status == PlanPublished || status == PlanArchived
+}
+
+// providerIdempotencyKey возвращает ключ для провайдера длиной не более 64 символов:
+// YooKassa отклоняет более длинные значения, а склейка двух UUID даёт 73.
+func providerIdempotencyKey(orderID uuid.UUID, key string) string {
+	sum := sha256.Sum256([]byte(orderID.String() + ":" + key))
+	return hex.EncodeToString(sum[:])
 }
 
 func confirmationURL(payment *Payment) string {

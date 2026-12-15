@@ -314,6 +314,30 @@ func TestPayOrderIdempotent(t *testing.T) {
 	}
 }
 
+func TestPayOrderProviderIdempotencyKeyFitsLimit(t *testing.T) {
+	ctx := context.Background()
+	examID := uuid.New()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	plan := publishedPlan(t, repo, examID, 1500, FeatureForecast)
+	provider := &fakeProvider{payment: &yookassa.Payment{
+		ID: "pay-1", Status: "pending", AmountKopecks: 1500, Currency: "RUB",
+		RawJSON: []byte(`{}`),
+	}}
+	service, _ := newTestService(t, repo, provider, config.BillingConfig{Enabled: true, ReturnURL: "https://example.ru/return"})
+
+	order, err := service.CreateOrder(ctx, userID, plan.ID, "order-key")
+	if err != nil {
+		t.Fatalf("создать заказ: %v", err)
+	}
+	if _, _, err := service.PayOrder(ctx, userID, order.ID, uuid.NewString()); err != nil {
+		t.Fatalf("оплатить: %v", err)
+	}
+	if got := len(provider.lastInput.IdempotencyKey); got == 0 || got > 64 {
+		t.Fatalf("ключ идемпотентности провайдера длиной %d, допустимо 1..64", got)
+	}
+}
+
 func TestHandleWebhookActivatesSubscription(t *testing.T) {
 	ctx := context.Background()
 	examID := uuid.New()

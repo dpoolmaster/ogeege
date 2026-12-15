@@ -119,6 +119,10 @@ func dateText(value time.Time) string {
 	return value.Format("02.01.2006")
 }
 
+func dateTimeText(value time.Time) string {
+	return value.Local().Format("02.01.2006 15:04:05")
+}
+
 func subscriptionStatusLabel(status SubscriptionStatus) string {
 	switch status {
 	case SubscriptionActive:
@@ -156,7 +160,7 @@ func paymentRows(payments []PaymentView) [][]string {
 	rows := make([][]string, 0, len(payments))
 	for _, payment := range payments {
 		rows = append(rows, []string{
-			dateText(payment.CreatedAt),
+			dateTimeText(payment.CreatedAt),
 			payment.PlanTitle,
 			money(payment.AmountKopecks),
 			paymentStatusLabel(payment.Status),
