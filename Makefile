@@ -1,6 +1,6 @@
 COMPOSE = docker compose --project-directory . -f docker/docker-compose.yml
 
-.PHONY: up upd down run migrate-up migrate-down db-reset seed test lint build templ verify-restore
+.PHONY: up upd down run migrate-up migrate-down db-reset seed test lint build templ verify-restore ngrok
 
 up:
 	$(COMPOSE) up
@@ -45,3 +45,6 @@ templ:
 
 verify-restore:
 	./scripts/verify-restore.sh $(ARGS)
+
+ngrok:
+	./scripts/ngrok.sh $(ARGS)
