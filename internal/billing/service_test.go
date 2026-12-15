@@ -83,7 +83,7 @@ func freePlan(t *testing.T, repo *fakeRepo) *Plan {
 	t.Helper()
 	plan := &Plan{
 		ID: uuid.New(), Code: FreePlanCode, Title: "Бесплатно", Period: PeriodNone,
-		Features: []string{FeaturePracticeCheck}, Limits: map[string]int{FeaturePracticeCheck: 20},
+		Features: []string{}, Limits: map[string]int{FeaturePracticeCheck: 20},
 		Status: PlanPublished,
 	}
 	if err := repo.CreatePlan(context.Background(), nil, plan); err != nil {
@@ -112,16 +112,22 @@ func TestFeatureCodes(t *testing.T) {
 func TestFreePlanLimits(t *testing.T) {
 	repo := newFakeRepo()
 	plan := freePlan(t, repo)
-	if !plan.HasFeature(FeaturePracticeCheck) {
-		t.Fatal("бесплатный тариф должен включать practice_check")
-	}
-	for _, feature := range []string{FeatureUnlimitedTrials, FeatureFullPlan, FeatureExtendedReview, FeatureForecast, FeatureAIExplanation} {
+	for _, feature := range []string{FeatureUnlimitedTrials, FeaturePracticeCheck, FeatureFullPlan, FeatureExtendedReview, FeatureForecast, FeatureAIExplanation} {
 		if plan.HasFeature(feature) {
 			t.Fatalf("бесплатный тариф не должен включать %s", feature)
 		}
 	}
 	if plan.Limit(FeaturePracticeCheck) != 20 {
 		t.Fatalf("лимит практики = %d", plan.Limit(FeaturePracticeCheck))
+	}
+
+	service, _ := newTestService(t, repo, &fakeProvider{}, config.BillingConfig{Enabled: true})
+	allowed, err := service.HasFeature(context.Background(), uuid.New(), uuid.New(), FeaturePracticeCheck)
+	if err != nil {
+		t.Fatalf("HasFeature: %v", err)
+	}
+	if allowed {
+		t.Fatal("бесплатный тариф не должен давать безлимитную проверку практики")
 	}
 }
 

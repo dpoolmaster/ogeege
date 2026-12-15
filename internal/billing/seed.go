@@ -94,16 +94,16 @@ func seedFreePlan(ctx context.Context, q db.Querier, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	features := []string{FeaturePracticeCheck}
-	limits := map[string]int{FeaturePracticeCheck: 20}
+	// practice_check в features означает безлимит, поэтому у бесплатного
+	// тарифа только суточный лимит без этой возможности.
 	plan := &Plan{
 		ID:           id,
 		Code:         FreePlanCode,
 		Title:        "Бесплатный доступ",
 		Period:       PeriodNone,
 		PriceKopecks: 0,
-		Features:     features,
-		Limits:       limits,
+		Features:     []string{},
+		Limits:       map[string]int{FeaturePracticeCheck: 20},
 		Status:       PlanPublished,
 		CreatedAt:    now,
 		UpdatedAt:    now,

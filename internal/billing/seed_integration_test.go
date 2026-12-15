@@ -23,6 +23,9 @@ func TestSeedIdempotent(t *testing.T) {
 	}
 
 	assertCount(t, pool, `SELECT count(*) FROM billing.plans WHERE code = 'free' AND exam_id IS NULL`, 1)
+	assertCount(t, pool, `SELECT count(*) FROM billing.plans WHERE code = 'free' AND exam_id IS NULL
+		AND NOT (features_json->'features' ? 'practice_check')
+		AND (features_json->'limits'->>'practice_check')::int = 20`, 1)
 	assertCount(t, pool, `SELECT count(*) FROM (SELECT exam_id, code FROM billing.plans WHERE code IN ('track_month', 'track_year') GROUP BY exam_id, code HAVING count(*) > 1) d`, 0)
 }
 
