@@ -106,6 +106,31 @@ const rows = computed(() => {
   return result
 })
 
+const topicIDsWithChildren = computed(() => {
+  const ids = new Set()
+  for (const topic of allItems.value) {
+    if (topic.parent_id) ids.add(topic.parent_id)
+  }
+  return ids
+})
+
+function isLeafTopic(topic) {
+  return (
+    (topic.node_type === 'topic' || topic.node_type === 'subtopic') &&
+    !topicIDsWithChildren.value.has(topic.id)
+  )
+}
+
+function theoryButtonClass(topic) {
+  return topic.has_theory ? 'admin-theory-button--ready' : 'admin-theory-button--empty'
+}
+
+function theoryButtonTitle(topic) {
+  const reason = theoryUnavailableReason(topic)
+  if (reason) return reason
+  return topic.has_theory ? 'Теория для темы уже создана' : 'Теория для темы ещё не создана'
+}
+
 const formParentOptions = computed(() =>
   allItems.value.filter((topic) => topic.exam_id === form.exam_id && topic.node_type !== 'subtopic'),
 )
@@ -727,10 +752,11 @@ onMounted(() => {
                 @click="openSubtopics(row)"
               >Создать подтемы</button>
               <button
-                v-if="row.node_type === 'topic' || row.node_type === 'subtopic'"
+                v-if="isLeafTopic(row)"
                 class="secondary"
+                :class="theoryButtonClass(row)"
                 :disabled="!!theoryUnavailableReason(row)"
-                :title="theoryUnavailableReason(row)"
+                :title="theoryButtonTitle(row)"
                 @click="openTheory(row)"
               >Сгенерировать теорию</button>
               <button class="secondary" @click="remove(row)">Удалить</button>
@@ -739,7 +765,7 @@ onMounted(() => {
               Задайте файл промпта в разделе «Треки»
             </small>
             <small
-              v-if="(row.node_type === 'topic' || row.node_type === 'subtopic') && theoryUnavailableReason(row)"
+              v-if="isLeafTopic(row) && theoryUnavailableReason(row)"
               class="admin-hint"
             >
               {{ theoryUnavailableReason(row) }}

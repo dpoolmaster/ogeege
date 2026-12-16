@@ -15,6 +15,21 @@
   --admin-status-extended-bg: #fdeacc;
   --admin-status-extended-border: #e8c07a;
   --admin-status-extended-color: #7a4a08;
+  --admin-theory-ready-bg: #e7f5e9;
+  --admin-theory-ready-border: #9bc7a2;
+  --admin-theory-ready-color: #1f5f2c;
+}
+
+.admin-actions button.admin-theory-button--empty {
+  background-color: var(--admin-status-extended-bg);
+  border-color: var(--admin-status-extended-border);
+  color: var(--admin-status-extended-color);
+}
+
+.admin-actions button.admin-theory-button--ready {
+  background-color: var(--admin-theory-ready-bg);
+  border-color: var(--admin-theory-ready-border);
+  color: var(--admin-theory-ready-color);
 }
 
 body {

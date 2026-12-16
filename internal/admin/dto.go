@@ -299,6 +299,7 @@ type topicResponse struct {
 	OgeSignificance               json.RawMessage `json:"oge_significance"`
 	OgeRelevance                  json.RawMessage `json:"oge_relevance"`
 	MethodologicalRecommendations json.RawMessage `json:"methodological_recommendations"`
+	HasTheory                     bool            `json:"has_theory"`
 	CreatedAt                     time.Time       `json:"created_at"`
 	UpdatedAt                     time.Time       `json:"updated_at"`
 }
@@ -540,6 +541,7 @@ func toTopicResponse(topic *content.Topic) topicResponse {
 		Content: topic.Content, LearningOutcomes: topic.LearningOutcomes,
 		OgeSignificance: topic.OgeSignificance, OgeRelevance: topic.OgeRelevance,
 		MethodologicalRecommendations: topic.MethodologicalRecommendations,
+		HasTheory:                     topic.HasTheory,
 		CreatedAt:                     topic.CreatedAt, UpdatedAt: topic.UpdatedAt,
 	}
 }

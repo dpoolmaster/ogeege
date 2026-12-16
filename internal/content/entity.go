@@ -196,6 +196,7 @@ type Topic struct {
 	OgeSignificance               json.RawMessage
 	OgeRelevance                  json.RawMessage
 	MethodologicalRecommendations json.RawMessage
+	HasTheory                     bool
 	CreatedAt                     time.Time
 	UpdatedAt                     time.Time
 }

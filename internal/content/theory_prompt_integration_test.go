@@ -78,7 +78,22 @@ func TestTheoryScenarioIntegration(t *testing.T) {
 		t.Fatal("в промпте остались плейсхолдеры")
 	}
 
+	beforeTheory, err := service.ListTopics(ctx, TopicFilter{ParentID: &topic.ID, Limit: 100})
+	if err != nil {
+		t.Fatalf("выбрать темы до создания теории: %v", err)
+	}
+	if len(beforeTheory) != 1 || beforeTheory[0].HasTheory {
+		t.Fatalf("до создания теории has_theory = %+v", beforeTheory)
+	}
+
 	existing := createTheory(t, ctx, service, subtopic.ID)
+	afterTheory, err := service.ListTopics(ctx, TopicFilter{ParentID: &topic.ID, Limit: 100})
+	if err != nil {
+		t.Fatalf("выбрать темы после создания теории: %v", err)
+	}
+	if len(afterTheory) != 1 || !afterTheory[0].HasTheory {
+		t.Fatalf("после создания теории has_theory = %+v", afterTheory)
+	}
 	modelAnswer := "## Обыкновенные дроби\n\nДробь $\\frac{a}{b}$ показывает части целого."
 	draft, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: subtopic.ID, ContentMD: modelAnswer})
 	if err != nil {

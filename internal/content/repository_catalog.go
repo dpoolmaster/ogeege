@@ -180,6 +180,7 @@ const topicColumns = `
     oge_significance,
     oge_relevance,
     methodological_recommendations,
+    EXISTS (SELECT 1 FROM content.theory AS theory WHERE theory.topic_id = content.topics.id),
     created_at,
     updated_at
 `
@@ -508,6 +509,7 @@ func scanTopic(row rowScanner) (*Topic, error) {
 		&topic.OgeSignificance,
 		&topic.OgeRelevance,
 		&topic.MethodologicalRecommendations,
+		&topic.HasTheory,
 		&topic.CreatedAt,
 		&topic.UpdatedAt,
 	)
