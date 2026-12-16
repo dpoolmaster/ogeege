@@ -70,6 +70,8 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/topics/:id/subtopics/apply", h.applySubtopics)
 	group.POST("/topics/:id/theory/prompt", h.prepareTheoryPrompt)
 	group.POST("/topics/:id/theory/generate", h.generateTheory)
+	group.POST("/topics/:id/theory/subtopics/start", h.startSubtopicsTheoryGeneration)
+	group.GET("/topics/:id/theory/subtopics/status", h.getSubtopicsTheoryStatus)
 
 	group.GET("/theory", h.listTheory)
 	group.GET("/theory/active", h.getActiveTheory)
@@ -797,6 +799,41 @@ func (h *Handler) generateTheory(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, theoryGenerationResponse{Model: result.Model, Answer: result.Content})
+}
+
+func (h *Handler) startSubtopicsTheoryGeneration(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	run, err := h.service.StartSubtopicsTheoryGeneration(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toTheoryBatchRunResponse(run))
+}
+
+func (h *Handler) getSubtopicsTheoryStatus(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	status, err := h.service.SubtopicsTheoryStatus(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toSubtopicsTheoryStatusResponse(status))
 }
 
 func (h *Handler) listTheory(c *gin.Context) {
@@ -2882,15 +2919,21 @@ func importItemIDs(items []content.ImportQueueItem) []uuid.UUID {
 	return ids
 }
 
+const aiRequestsPageSize = 100
+
 func (h *Handler) listAIRequests(c *gin.Context) {
 	actor, ok := h.actor(c)
 	if !ok {
 		return
 	}
+	page := parseIntQuery(c, "page", 1)
+	if page < 1 {
+		page = 1
+	}
 	filter := ai.RequestFilter{
-		Cursor: parseCursor(c),
-		Limit:  parseLimit(c),
-		Kind:   strings.TrimSpace(c.Query("kind")),
+		Page:     page,
+		PageSize: aiRequestsPageSize,
+		Kind:     strings.TrimSpace(c.Query("kind")),
 	}
 	if status := parseAIRequestStatus(c.Query("status")); status != nil {
 		filter.Status = status
@@ -2901,12 +2944,14 @@ func (h *Handler) listAIRequests(c *gin.Context) {
 	if to, ok := parseTime(c.Query("to")); ok {
 		filter.To = to
 	}
-	items, err := h.service.ListAIRequests(c.Request.Context(), actor, filter)
+	items, total, err := h.service.ListAIRequests(c.Request.Context(), actor, filter)
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": toAIRequestResponses(items), "next_cursor": nextCursor(len(items), filter.Limit, aiRequestIDs(items))})
+	c.JSON(http.StatusOK, aiRequestPageResponse{
+		Items: toAIRequestResponses(items), Total: total, Page: page, PageSize: aiRequestsPageSize,
+	})
 }
 
 func (h *Handler) aiUsageHistory(c *gin.Context) {
@@ -2936,13 +2981,4 @@ func parseAIRequestStatus(value string) *ai.RequestStatus {
 	}
 
 	return &status
-}
-
-func aiRequestIDs(items []ai.Request) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, item.ID)
-	}
-
-	return ids
 }

@@ -143,6 +143,25 @@ func (r *subtopicsRepo) DeleteTopic(_ context.Context, _ db.Querier, id uuid.UUI
 	return nil
 }
 
+func TestListSubtopicsReturnsDirectChildren(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	childID := uuid.Must(uuid.NewV7())
+	otherID := uuid.Must(uuid.NewV7())
+	repo := newSubtopicsRepo()
+	repo.addTopic(&Topic{ID: topicID, Code: "fractions", NodeType: NodeTopic})
+	repo.addTopic(&Topic{ID: childID, ParentID: &topicID, Code: "fractions/common", NodeType: NodeSubtopic})
+	repo.addTopic(&Topic{ID: otherID, Code: "other", NodeType: NodeTopic})
+	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+	subtopics, err := service.ListSubtopics(context.Background(), topicID)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(subtopics) != 1 || subtopics[0].ID != childID {
+		t.Fatalf("подтемы = %+v, ожидалась одна подтема %s", subtopics, childID)
+	}
+}
+
 func TestCreateTopicDerivesNodeType(t *testing.T) {
 	examID := uuid.Must(uuid.NewV7())
 	sectionID := uuid.Must(uuid.NewV7())

@@ -82,6 +82,10 @@ func (f *fakeRepo) ListRequests(_ context.Context, _ db.Querier, filter RequestF
 	}
 	return result, nil
 }
+func (f *fakeRepo) CountRequests(_ context.Context, _ db.Querier, filter RequestFilter) (int, error) {
+	items, _ := f.ListRequests(context.Background(), nil, filter)
+	return len(items), nil
+}
 func (f *fakeRepo) CreateReview(_ context.Context, _ db.Querier, review *Review) error {
 	f.reviews[review.AnswerID] = review
 	return nil

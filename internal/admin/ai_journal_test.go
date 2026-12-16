@@ -25,6 +25,10 @@ func (f *fakeAIJournal) ListRequests(_ context.Context, filter ai.RequestFilter)
 	return f.requests, nil
 }
 
+func (f *fakeAIJournal) CountRequests(_ context.Context, _ ai.RequestFilter) (int, error) {
+	return len(f.requests), nil
+}
+
 func (f *fakeAIJournal) UsageHistory(context.Context, ai.UsageFilter) ([]ai.UsageDaily, error) {
 	return f.usage, nil
 }
@@ -56,17 +60,21 @@ func TestAdminAIJournal(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
-		var body struct {
-			Items []aiRequestResponse `json:"items"`
-		}
+		var body aiRequestPageResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("ответ не JSON: %v", err)
 		}
 		if len(body.Items) != 1 || body.Items[0].Kind != ai.TemplateSuggestAnswer {
 			t.Fatalf("журнал = %+v", body.Items)
 		}
+		if body.Total != 1 || body.Page != 1 || body.PageSize != 100 {
+			t.Fatalf("пагинация = total:%d page:%d page_size:%d", body.Total, body.Page, body.PageSize)
+		}
 		if journal.filter.Kind != ai.TemplateSuggestAnswer || journal.filter.Status == nil || *journal.filter.Status != ai.RequestSuccess {
 			t.Fatalf("фильтр не передан: %+v", journal.filter)
+		}
+		if journal.filter.Page != 1 || journal.filter.PageSize != 100 {
+			t.Fatalf("пагинация не передана: %+v", journal.filter)
 		}
 
 		rec = perform(t, router, http.MethodGet, "/api/admin/ai/usage", "")
@@ -92,6 +100,33 @@ func TestAdminAIJournal(t *testing.T) {
 		}
 		if rec := perform(t, router, http.MethodGet, "/api/admin/ai/usage", ""); rec.Code != http.StatusForbidden {
 			t.Fatalf("сводка: статус = %d", rec.Code)
+		}
+	})
+
+	t.Run("номер страницы нормализуется", func(t *testing.T) {
+		router := newAdminRouter(methodist, &fakeContent{}, newService())
+
+		rec := perform(t, router, http.MethodGet, "/api/admin/ai/requests?page=3", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+		var body aiRequestPageResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if body.Page != 3 || journal.filter.Page != 3 {
+			t.Fatalf("страница = %d, фильтр = %+v", body.Page, journal.filter)
+		}
+
+		rec = perform(t, router, http.MethodGet, "/api/admin/ai/requests?page=-1", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d", rec.Code)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if body.Page != 1 || journal.filter.Page != 1 {
+			t.Fatalf("страница = %d, фильтр = %+v", body.Page, journal.filter)
 		}
 	})
 

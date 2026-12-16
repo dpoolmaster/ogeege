@@ -49,13 +49,46 @@ func TestRepositoryIntegration(t *testing.T) {
 		t.Fatalf("активный шаблон = %+v, ошибка = %v", active, err)
 	}
 
+	kind := "it_" + uuid.Must(uuid.NewV7()).String()
 	request := &Request{
-		ID: uuid.Must(uuid.NewV7()), Kind: TemplateCheckExtended, TemplateID: &template.ID,
+		ID: uuid.Must(uuid.NewV7()), Kind: kind, TemplateID: &template.ID,
 		TemplateVersion: 1, Model: "test", Payload: json.RawMessage(`[]`), Status: RequestSuccess,
 		CreatedAt: now,
 	}
 	if err := repo.CreateRequest(ctx, tx, request); err != nil {
 		t.Fatalf("создать запрос: %v", err)
+	}
+	older := &Request{
+		ID: uuid.Must(uuid.NewV7()), Kind: kind, Model: "test",
+		Payload: json.RawMessage(`[]`), Status: RequestSuccess, CreatedAt: now.Add(-time.Minute),
+	}
+	if err := repo.CreateRequest(ctx, tx, older); err != nil {
+		t.Fatalf("создать старый запрос: %v", err)
+	}
+	newer := &Request{
+		ID: uuid.Must(uuid.NewV7()), Kind: kind, Model: "test",
+		Payload: json.RawMessage(`[]`), Status: RequestSuccess, CreatedAt: now.Add(time.Minute),
+	}
+	if err := repo.CreateRequest(ctx, tx, newer); err != nil {
+		t.Fatalf("создать новый запрос: %v", err)
+	}
+	firstPage, err := repo.ListRequests(ctx, tx, RequestFilter{Kind: kind, Page: 1, PageSize: 2})
+	if err != nil {
+		t.Fatalf("выбрать первую страницу: %v", err)
+	}
+	if len(firstPage) != 2 || firstPage[0].ID != newer.ID || firstPage[1].ID != request.ID {
+		t.Fatalf("первая страница = %+v", firstPage)
+	}
+	secondPage, err := repo.ListRequests(ctx, tx, RequestFilter{Kind: kind, Page: 2, PageSize: 2})
+	if err != nil {
+		t.Fatalf("выбрать вторую страницу: %v", err)
+	}
+	if len(secondPage) != 1 || secondPage[0].ID != older.ID {
+		t.Fatalf("вторая страница = %+v", secondPage)
+	}
+	total, err := repo.CountRequests(ctx, tx, RequestFilter{Kind: kind})
+	if err != nil || total != 3 {
+		t.Fatalf("количество запросов = %d, ошибка = %v", total, err)
 	}
 
 	answerID := uuid.Must(uuid.NewV7())

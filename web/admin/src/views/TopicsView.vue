@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ErrorToast from '../components/ErrorToast.vue'
@@ -36,6 +36,24 @@ const theoryFields = ref({})
 const theoryBusy = ref(false)
 const theoryProgress = ref('')
 const theorySuccess = ref('')
+
+const batchDialog = ref(null)
+const batchTopic = ref(null)
+const batchLoading = ref(false)
+const batchError = ref('')
+const batchStatus = ref(null)
+const batchRun = ref(null)
+const batchShowProgress = ref(false)
+const batchStarting = ref(false)
+let batchPollTimer = null
+
+const batchItemStatusLabels = {
+  pending: 'ожидает',
+  running: 'в работе',
+  done: 'черновик сохранён',
+  skipped: 'пропущена',
+  error: 'ошибка',
+}
 
 const examTitles = computed(() => {
   const map = {}
@@ -121,6 +139,19 @@ function isLeafTopic(topic) {
   )
 }
 
+function isTopicWithSubtopics(topic) {
+  return topic.node_type === 'topic' && topicIDsWithChildren.value.has(topic.id)
+}
+
+function subtopicsOf(topic) {
+  return allItems.value.filter((item) => item.parent_id === topic.id)
+}
+
+function allSubtopicsHaveTheory(topic) {
+  const children = subtopicsOf(topic)
+  return children.length > 0 && children.every((child) => child.has_theory)
+}
+
 function theoryButtonClass(topic) {
   return topic.has_theory ? 'admin-theory-button--ready' : 'admin-theory-button--empty'
 }
@@ -129,6 +160,28 @@ function theoryButtonTitle(topic) {
   const reason = theoryUnavailableReason(topic)
   if (reason) return reason
   return topic.has_theory ? 'Теория для темы уже создана' : 'Теория для темы ещё не создана'
+}
+
+function batchTheoryUnavailableReason(topic) {
+  if (!isTopicWithSubtopics(topic)) {
+    return 'Пакетная генерация доступна только для крупной темы с подтемами'
+  }
+  if (!theoryPromptFileFor(topic)) {
+    return 'В треке не задан файл промпта теории — задайте его в разделе «Треки»'
+  }
+  return ''
+}
+
+function batchTheoryButtonClass(topic) {
+  return allSubtopicsHaveTheory(topic) ? 'admin-theory-button--ready' : 'admin-theory-button--empty'
+}
+
+function batchTheoryButtonTitle(topic) {
+  const reason = batchTheoryUnavailableReason(topic)
+  if (reason) return reason
+  return allSubtopicsHaveTheory(topic)
+    ? 'У всех подтем уже есть теория'
+    : 'Не у всех подтем есть теория: можно сгенерировать черновики пакетом'
 }
 
 const formParentOptions = computed(() =>
@@ -352,6 +405,186 @@ function insertTheory() {
   const text = theoryAnswerText.value
   closeTheoryDialog()
   router.push({ path: '/theory', query: { topic_id: topicID }, state: { theoryDraft: text } })
+}
+
+const batchSummary = computed(() => batchStatus.value?.summary || { total: 0, with_theory: 0, without_theory: 0 })
+
+const batchProcessedCount = computed(() => {
+  const counts = batchRun.value?.counts
+  if (!counts) return 0
+  return (counts.done || 0) + (counts.skipped || 0) + (counts.errors || 0)
+})
+
+const batchStartDisabled = computed(() => {
+  if (batchLoading.value || batchStarting.value) return true
+  const summary = batchSummary.value
+  return summary.total === 0 || summary.without_theory === 0
+})
+
+const batchCanRetry = computed(
+  () => batchRun.value && batchRun.value.status !== 'running' && batchSummary.value.without_theory > 0,
+)
+
+const batchOutcome = computed(() => {
+  const run = batchRun.value
+  if (!run) return ''
+  switch (run.status) {
+    case 'running':
+      return 'Генерация выполняется...'
+    case 'completed':
+      return 'Готово: черновики теории сохранены. Опубликуйте их в разделе «Теория».'
+    case 'completed_with_errors':
+      return 'Завершено с ошибками: успешные черновики сохранены, ошибочные подтемы можно запустить повторно.'
+    case 'failed':
+      return `Пакет остановлен: ${run.error || 'системная ошибка AI'}`
+    default:
+      return ''
+  }
+})
+
+const batchOutcomeClass = computed(() => {
+  switch (batchRun.value?.status) {
+    case 'completed':
+      return 'admin-success'
+    case 'completed_with_errors':
+      return 'admin-hint--warn'
+    case 'failed':
+      return 'admin-error'
+    default:
+      return ''
+  }
+})
+
+function stopBatchPolling() {
+  if (batchPollTimer !== null) {
+    clearTimeout(batchPollTimer)
+    batchPollTimer = null
+  }
+}
+
+function scheduleBatchPolling() {
+  stopBatchPolling()
+  batchPollTimer = setTimeout(() => {
+    batchPollTimer = null
+    pollBatchStatus()
+  }, 2000)
+}
+
+async function loadBatchStatus() {
+  if (!batchTopic.value) return
+  const topicID = batchTopic.value.id
+  batchLoading.value = true
+  batchError.value = ''
+  try {
+    const data = await api(`/admin/topics/${topicID}/theory/subtopics/status`)
+    if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    batchStatus.value = data
+    if (data.run && data.run.status === 'running') {
+      batchRun.value = data.run
+      batchShowProgress.value = true
+      scheduleBatchPolling()
+    } else if (!batchShowProgress.value) {
+      batchRun.value = null
+    }
+  } catch (err) {
+    if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    batchError.value = err.message
+  } finally {
+    if (batchTopic.value && batchTopic.value.id === topicID) {
+      batchLoading.value = false
+    }
+  }
+}
+
+async function pollBatchStatus() {
+  if (!batchTopic.value) return
+  const topicID = batchTopic.value.id
+  try {
+    const data = await api(`/admin/topics/${topicID}/theory/subtopics/status`)
+    if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    batchStatus.value = data
+    batchError.value = ''
+    if (data.run) {
+      batchRun.value = data.run
+      if (data.run.status === 'running') {
+        scheduleBatchPolling()
+      } else {
+        stopBatchPolling()
+        await load()
+      }
+    } else {
+      stopBatchPolling()
+      await load()
+    }
+  } catch (err) {
+    if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    stopBatchPolling()
+    batchError.value = err.message
+  }
+}
+
+async function openSubtopicsTheory(topic) {
+  batchTopic.value = topic
+  batchLoading.value = false
+  batchError.value = ''
+  batchStatus.value = null
+  batchRun.value = null
+  batchShowProgress.value = false
+  batchStarting.value = false
+  await nextTick()
+  batchDialog.value?.showModal()
+  await loadBatchStatus()
+}
+
+async function startSubtopicsTheory() {
+  if (!batchTopic.value || batchStarting.value) return
+  const topicID = batchTopic.value.id
+  batchStarting.value = true
+  batchError.value = ''
+  try {
+    const run = await api(`/admin/topics/${topicID}/theory/subtopics/start`, { method: 'POST' })
+    if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    batchRun.value = run
+    batchShowProgress.value = true
+    stopBatchPolling()
+    if (run.status === 'running') {
+      scheduleBatchPolling()
+    } else {
+      await load()
+    }
+  } catch (err) {
+    if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    batchError.value = err.message
+  } finally {
+    if (batchTopic.value && batchTopic.value.id === topicID) {
+      batchStarting.value = false
+    }
+  }
+}
+
+async function retryBatch() {
+  batchError.value = ''
+  if (batchShowProgress.value) {
+    await pollBatchStatus()
+  } else {
+    await loadBatchStatus()
+  }
+}
+
+function resetBatchDialog() {
+  stopBatchPolling()
+  batchTopic.value = null
+  batchLoading.value = false
+  batchError.value = ''
+  batchStatus.value = null
+  batchRun.value = null
+  batchShowProgress.value = false
+  batchStarting.value = false
+}
+
+function closeBatchDialog() {
+  batchDialog.value?.close()
+  resetBatchDialog()
 }
 
 async function openSubtopics(topic) {
@@ -658,6 +891,10 @@ onMounted(() => {
   load()
   loadExams()
 })
+
+onBeforeUnmount(() => {
+  stopBatchPolling()
+})
 </script>
 
 <template>
@@ -759,6 +996,14 @@ onMounted(() => {
                 :title="theoryButtonTitle(row)"
                 @click="openTheory(row)"
               >Сгенерировать теорию</button>
+              <button
+                v-if="isTopicWithSubtopics(row)"
+                class="secondary"
+                :class="batchTheoryButtonClass(row)"
+                :disabled="!!batchTheoryUnavailableReason(row)"
+                :title="batchTheoryButtonTitle(row)"
+                @click="openSubtopicsTheory(row)"
+              >Сгенерировать теорию подтем</button>
               <button class="secondary" @click="remove(row)">Удалить</button>
             </div>
             <small v-if="row.node_type === 'topic' && !promptFileFor(row)" class="admin-hint">
@@ -769,6 +1014,12 @@ onMounted(() => {
               class="admin-hint"
             >
               {{ theoryUnavailableReason(row) }}
+            </small>
+            <small
+              v-if="isTopicWithSubtopics(row) && batchTheoryUnavailableReason(row)"
+              class="admin-hint"
+            >
+              {{ batchTheoryUnavailableReason(row) }}
             </small>
           </td>
         </tr>
@@ -939,6 +1190,136 @@ onMounted(() => {
         <button type="button" class="secondary" :disabled="theoryBusy" @click="closeTheoryDialog">
           Отмена
         </button>
+      </footer>
+    </article>
+  </dialog>
+
+  <dialog ref="batchDialog" class="review-dialog theory-batch-dialog" @close="resetBatchDialog">
+    <article v-if="batchTopic">
+      <header class="review-work__head">
+        <div>
+          <h3>Генерация теории подтем: {{ batchTopic.title }}</h3>
+          <p class="review-work__meta">
+            Код {{ batchTopic.code }} · файл промпта: {{ theoryPromptFileFor(batchTopic) || 'не задан' }}
+          </p>
+        </div>
+        <button type="button" class="review-dialog__close" aria-label="Закрыть" @click="closeBatchDialog">×</button>
+      </header>
+
+      <div class="subtopics-dialog__body">
+        <div v-if="batchLoading" class="subtopics-dialog__status" aria-live="polite">
+          <p aria-busy="true">Загрузка состояния подтем...</p>
+        </div>
+
+        <div v-else-if="batchError" class="subtopics-dialog__status" role="alert">
+          <p class="admin-error">{{ batchError }}</p>
+          <button type="button" class="secondary" @click="retryBatch">Повторить</button>
+        </div>
+
+        <template v-else-if="batchShowProgress && batchRun">
+          <p class="theory-batch-summary">
+            <span>Обработано {{ batchProcessedCount }} из {{ batchRun.counts.total }}</span>
+            <span>Черновиков: {{ batchRun.counts.done }}</span>
+            <span>Пропущено: {{ batchRun.counts.skipped }}</span>
+            <span>Ошибок: {{ batchRun.counts.errors }}</span>
+          </p>
+          <p
+            v-if="batchRun.status === 'running'"
+            class="admin-hint subtopics-dialog__status"
+            aria-busy="true"
+          >
+            Идёт генерация теорий подтем. Окно можно закрыть — генерация продолжится на сервере.
+          </p>
+          <p
+            v-else
+            class="subtopics-dialog__status"
+            :class="batchOutcomeClass"
+            role="status"
+          >
+            {{ batchOutcome }}
+          </p>
+          <ul class="theory-batch-list">
+            <li
+              v-for="item in batchRun.items"
+              :key="item.topic_id"
+              class="theory-batch-item"
+              :class="`theory-batch-item--${item.status}`"
+            >
+              <span class="theory-batch-item__title">{{ item.title }}</span>
+              <span class="theory-batch-item__meta">{{ item.code }}</span>
+              <span class="theory-batch-item__state">
+                {{ batchItemStatusLabels[item.status] || item.status }}
+              </span>
+              <span v-if="item.error" class="admin-error theory-batch-item__error" role="alert">
+                {{ item.error }}
+              </span>
+            </li>
+          </ul>
+        </template>
+
+        <template v-else-if="batchStatus">
+          <p class="theory-batch-summary">
+            <span>Всего подтем: {{ batchStatus.summary.total }}</span>
+            <span>Уже с теорией: {{ batchStatus.summary.with_theory }}</span>
+            <span>К генерации: {{ batchStatus.summary.without_theory }}</span>
+          </p>
+          <p
+            v-if="batchStatus.summary.total === 0"
+            class="admin-hint subtopics-dialog__status"
+            role="status"
+          >
+            У крупной темы нет подтем — сначала создайте подтемы.
+          </p>
+          <p
+            v-else-if="batchStatus.summary.without_theory === 0"
+            class="admin-hint subtopics-dialog__status"
+            role="status"
+          >
+            Генерировать нечего: у всех подтем уже есть теория.
+          </p>
+          <p v-else class="admin-hint subtopics-dialog__status">
+            Будет сгенерирована черновая версия теории для подтем без теории. Уже заполненные подтемы будут пропущены.
+          </p>
+          <ul v-if="batchStatus.subtopics.length" class="theory-batch-list">
+            <li
+              v-for="item in batchStatus.subtopics"
+              :key="item.topic_id"
+              class="theory-batch-item"
+              :class="{ 'theory-batch-item--skipped': item.has_theory }"
+            >
+              <span class="theory-batch-item__title">{{ item.title }}</span>
+              <span class="theory-batch-item__meta">{{ item.code }}</span>
+              <span class="theory-batch-item__state">
+                {{ item.has_theory ? 'уже есть теория' : 'будет создана' }}
+              </span>
+            </li>
+          </ul>
+        </template>
+      </div>
+
+      <footer class="review-dialog__footer">
+        <div class="admin-actions">
+          <template v-if="batchShowProgress && batchRun">
+            <button
+              v-if="batchCanRetry"
+              type="button"
+              :disabled="batchStarting || batchLoading"
+              @click="startSubtopicsTheory"
+            >
+              {{ batchStarting ? 'Запуск...' : 'Запустить оставшиеся' }}
+            </button>
+          </template>
+          <template v-else>
+            <button
+              type="button"
+              :disabled="batchStartDisabled"
+              @click="startSubtopicsTheory"
+            >
+              {{ batchStarting ? 'Запуск...' : 'Запустить генерацию' }}
+            </button>
+          </template>
+        </div>
+        <button type="button" class="secondary" @click="closeBatchDialog">Закрыть</button>
       </footer>
     </article>
   </dialog>

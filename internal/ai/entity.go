@@ -226,12 +226,12 @@ type TemplateInput struct {
 
 // RequestFilter — фильтр журнала обращений к AI-провайдеру.
 type RequestFilter struct {
-	Cursor uuid.UUID
-	Limit  int
-	Kind   string
-	Status *RequestStatus
-	From   *time.Time
-	To     *time.Time
+	Page     int
+	PageSize int
+	Kind     string
+	Status   *RequestStatus
+	From     *time.Time
+	To       *time.Time
 }
 
 // UsageFilter — диапазон суточной статистики.

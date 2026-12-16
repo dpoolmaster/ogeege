@@ -26,6 +26,7 @@ type Repository interface {
 
 	CreateRequest(ctx context.Context, q db.Querier, request *Request) error
 	ListRequests(ctx context.Context, q db.Querier, filter RequestFilter) ([]Request, error)
+	CountRequests(ctx context.Context, q db.Querier, filter RequestFilter) (int, error)
 	CreateReview(ctx context.Context, q db.Querier, review *Review) error
 	GetReviewByAnswer(ctx context.Context, q db.Querier, answerID uuid.UUID) (*Review, error)
 	GetReview(ctx context.Context, q db.Querier, id uuid.UUID) (*Review, error)
@@ -239,27 +240,34 @@ const requestColumns = `
     created_at
 `
 
+const requestsFilterPredicates = `
+WHERE ($1::text = '' OR kind = $1)
+  AND ($2::text IS NULL OR status = $2)
+  AND ($3::timestamptz IS NULL OR created_at >= $3)
+  AND ($4::timestamptz IS NULL OR created_at <= $4)
+`
+
 const listRequestsQuery = `
 SELECT ` + requestColumns + `
 FROM ai.requests
-WHERE ($1::uuid IS NULL OR id > $1)
-  AND ($2::text = '' OR kind = $2)
-  AND ($3::text IS NULL OR status = $3)
-  AND ($4::timestamptz IS NULL OR created_at >= $4)
-  AND ($5::timestamptz IS NULL OR created_at <= $5)
-ORDER BY id
-LIMIT $6
+` + requestsFilterPredicates + `
+ORDER BY created_at DESC, id DESC
+LIMIT $5 OFFSET $6
 `
+
+const countRequestsQuery = `
+SELECT COUNT(*)
+FROM ai.requests
+` + requestsFilterPredicates
 
 // ListRequests возвращает страницу журнала обращений к AI.
 func (r *PgRepository) ListRequests(ctx context.Context, q db.Querier, filter RequestFilter) ([]Request, error) {
-	var status *string
-	if filter.Status != nil {
-		value := string(*filter.Status)
-		status = &value
-	}
+	pageSize := normalizeRequestsPageSize(filter.PageSize)
+	page := normalizeRequestsPage(filter.Page)
+	offset := (page - 1) * pageSize
+	status := nullableRequestStatus(filter.Status)
 	rows, err := q.Query(ctx, listRequestsQuery,
-		nullableUUID(filter.Cursor), filter.Kind, status, filter.From, filter.To, normalizeLimit(filter.Limit),
+		filter.Kind, status, filter.From, filter.To, pageSize, offset,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать журнал обращений к AI: %w", err)
@@ -279,6 +287,47 @@ func (r *PgRepository) ListRequests(ctx context.Context, q db.Querier, filter Re
 	}
 
 	return requests, nil
+}
+
+// CountRequests возвращает число записей журнала обращений к AI по фильтру.
+func (r *PgRepository) CountRequests(ctx context.Context, q db.Querier, filter RequestFilter) (int, error) {
+	var total int
+	err := q.QueryRow(ctx, countRequestsQuery,
+		filter.Kind, nullableRequestStatus(filter.Status), filter.From, filter.To,
+	).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("посчитать журнал обращений к AI: %w", err)
+	}
+
+	return total, nil
+}
+
+func nullableRequestStatus(status *RequestStatus) *string {
+	if status == nil {
+		return nil
+	}
+	value := string(*status)
+
+	return &value
+}
+
+func normalizeRequestsPage(page int) int {
+	if page < 1 {
+		return 1
+	}
+
+	return page
+}
+
+func normalizeRequestsPageSize(size int) int {
+	if size <= 0 {
+		return defaultRequestsPageSize
+	}
+	if size > maxRequestsPageSize {
+		return maxRequestsPageSize
+	}
+
+	return size
 }
 
 const insertReviewQuery = `
@@ -507,6 +556,11 @@ func scanReview(row rowScanner) (*Review, error) {
 type rowScanner interface {
 	Scan(dest ...any) error
 }
+
+const (
+	defaultRequestsPageSize = 100
+	maxRequestsPageSize     = 500
+)
 
 func normalizeLimit(limit int) int {
 	if limit <= 0 {

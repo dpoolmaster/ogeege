@@ -1,15 +1,38 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import MarkdownView from '../components/MarkdownView.vue'
 
+const route = useRoute()
+const router = useRouter()
+
+const pageSize = 100
 const items = ref([])
+const total = ref(0)
 const usage = ref([])
 const loading = ref(true)
 const error = ref('')
 const selected = ref(null)
 const dialog = ref(null)
 const filters = reactive({ kind: '', status: '', from: '', to: '' })
+
+const page = computed(() => normalizePage(route.query.page))
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const pageItems = computed(() => {
+  const last = totalPages.value
+  const current = Math.min(Math.max(1, page.value), last)
+  const wanted = new Set([1, last, current - 1, current, current + 1])
+  const pages = [...wanted].filter((item) => item >= 1 && item <= last).sort((a, b) => a - b)
+  const result = []
+  let previous = 0
+  for (const item of pages) {
+    if (previous && item - previous > 1) result.push('…')
+    result.push(item)
+    previous = item
+  }
+  return result
+})
 
 const kindLabels = {
   suggest_short_answer: 'Предложение ответа (импорт)',
@@ -21,6 +44,11 @@ const kindLabels = {
 }
 
 const statusLabels = { success: 'Успех', error: 'Ошибка' }
+
+function normalizePage(value) {
+  const parsed = Number.parseInt(value, 10)
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
+}
 
 const totals = computed(() => {
   const sum = { requests: 0, tokens_in: 0, tokens_out: 0, cost: 0, errors: 0 }
@@ -66,7 +94,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const params = new URLSearchParams({ limit: '200' })
+    const params = new URLSearchParams({ page: String(page.value) })
     if (filters.kind) params.set('kind', filters.kind)
     if (filters.status) params.set('status', filters.status)
     if (filters.from) params.set('from', new Date(filters.from).toISOString())
@@ -81,12 +109,25 @@ async function load() {
       api('/admin/ai/usage?' + usageParams.toString())
     ])
     items.value = requestsData.items || []
+    total.value = requestsData.total || 0
     usage.value = usageData.items || []
   } catch (err) {
     error.value = err.message
   } finally {
     loading.value = false
   }
+}
+
+function queryForPage(value) {
+  return { query: { page: String(value) } }
+}
+
+function applyFilters() {
+  if (page.value !== 1) {
+    router.push(queryForPage(1))
+    return
+  }
+  load()
 }
 
 function open(request) {
@@ -102,6 +143,13 @@ function onDialogClose() {
   selected.value = null
 }
 
+watch(
+  () => route.query.page,
+  () => {
+    load()
+  }
+)
+
 onMounted(load)
 </script>
 
@@ -109,7 +157,7 @@ onMounted(load)
   <h2>Журнал AI</h2>
   <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
 
-  <form class="admin-form" @submit.prevent="load">
+  <form class="admin-form" @submit.prevent="applyFilters">
     <label>
       Вид запроса
       <select v-model="filters.kind">
@@ -158,7 +206,10 @@ onMounted(load)
   </section>
 
   <p v-if="loading" aria-busy="true">Загрузка...</p>
-  <p v-else-if="items.length === 0">Записей журнала нет. Обращения к AI появятся здесь после вызовов.</p>
+  <p v-else-if="items.length === 0">
+    <template v-if="total > 0">На этой странице записей нет. Всего записей: {{ total }}. Вернитесь на первую страницу.</template>
+    <template v-else>Записей журнала нет. Обращения к AI появятся здесь после вызовов.</template>
+  </p>
   <table v-else>
     <thead><tr><th>Время</th><th>Вид</th><th>Статус</th><th>Модель</th><th>Токены</th><th>Стоимость</th><th>Задержка</th><th></th></tr></thead>
     <tbody>
@@ -178,6 +229,17 @@ onMounted(load)
     </tbody>
   </table>
 
+  <div class="admin-pagination-bar">
+    <span class="admin-pagination__total">Всего: {{ total }} · страница {{ page }} из {{ totalPages }}</span>
+  </div>
+  <nav v-if="totalPages > 1" class="admin-pagination admin-pagination--bottom" aria-label="Страницы журнала AI">
+    <template v-for="(entry, index) in pageItems" :key="index">
+      <span v-if="entry === '…'" class="admin-pagination__gap" aria-hidden="true">…</span>
+      <span v-else-if="entry === page" class="admin-pagination__link is-current" aria-current="page">{{ entry }}</span>
+      <RouterLink v-else class="admin-pagination__link" :to="queryForPage(entry)">{{ entry }}</RouterLink>
+    </template>
+  </nav>
+
   <dialog ref="dialog" class="review-dialog" @close="onDialogClose">
     <article v-if="selected">
       <header class="review-work__head">
@@ -193,7 +255,7 @@ onMounted(load)
       <p v-if="selected.error_text" class="admin-notice">Ошибка: {{ selected.error_text }}</p>
 
       <h4>Запрос</h4>
-      <pre class="ai-payload">{{ formatPayload(selected.payload) }}</pre>
+      <pre class="ai-payload ai-payload--request">{{ formatPayload(selected.payload) }}</pre>
 
       <h4>Ответ</h4>
       <MarkdownView :source="selected.response || ''" />

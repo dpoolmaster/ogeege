@@ -868,6 +868,87 @@ body {
   font-size: 0.9rem;
 }
 
+/* Пакетная генерация теории подтем: подтверждение и прогресс. */
+.theory-batch-dialog {
+  width: min(820px, 96vw);
+}
+
+.theory-batch-dialog article {
+  max-height: 92vh;
+}
+
+.theory-batch-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin: 0;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.theory-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.theory-batch-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  font-size: 0.9rem;
+}
+
+.theory-batch-item--skipped {
+  background: var(--pico-secondary-background);
+}
+
+.theory-batch-item--done {
+  border-color: var(--admin-theory-ready-border);
+  background: var(--admin-theory-ready-bg);
+}
+
+.theory-batch-item--running {
+  border-color: var(--admin-status-extended-border);
+  background: var(--admin-status-extended-bg);
+}
+
+.theory-batch-item--error {
+  border-color: var(--admin-status-draft-border);
+  background: var(--admin-status-draft-bg);
+}
+
+.theory-batch-item__title {
+  font-weight: 600;
+}
+
+.theory-batch-item__meta {
+  color: var(--pico-muted-color);
+  font-size: 0.8rem;
+}
+
+.theory-batch-item__state {
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+
+.theory-batch-item__error {
+  flex-basis: 100%;
+}
+
+.theory-batch-dialog .review-dialog__footer button {
+  min-height: 44px;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.9rem;
+}
+
 /* Карточка узла рубрикатора: только чтение, шапка и подвал закреплены. */
 .topic-card {
   width: min(880px, 96vw);
@@ -1629,6 +1710,12 @@ body {
   font-size: 0.8rem;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.ai-payload--request {
+  flex: none;
+  height: 200px;
+  max-height: 200px;
 }
 
 .admin-hint {

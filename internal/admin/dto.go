@@ -113,6 +113,55 @@ type theoryGenerationResponse struct {
 	Answer string `json:"answer"`
 }
 
+type subtopicsTheoryStatusResponse struct {
+	TopicID   uuid.UUID                      `json:"topic_id"`
+	Subtopics []subtopicTheoryStateResponse  `json:"subtopics"`
+	Summary   subtopicsTheorySummaryResponse `json:"summary"`
+	Run       *theoryBatchRunResponse        `json:"run"`
+}
+
+type subtopicTheoryStateResponse struct {
+	TopicID    uuid.UUID `json:"topic_id"`
+	Title      string    `json:"title"`
+	Code       string    `json:"code"`
+	OrderIndex int       `json:"order_index"`
+	HasTheory  bool      `json:"has_theory"`
+}
+
+type subtopicsTheorySummaryResponse struct {
+	Total         int `json:"total"`
+	WithTheory    int `json:"with_theory"`
+	WithoutTheory int `json:"without_theory"`
+}
+
+type theoryBatchRunResponse struct {
+	Status    string                    `json:"status"`
+	Error     string                    `json:"error"`
+	StartedAt time.Time                 `json:"started_at"`
+	UpdatedAt time.Time                 `json:"updated_at"`
+	Counts    theoryBatchCountsResponse `json:"counts"`
+	Items     []theoryBatchItemResponse `json:"items"`
+}
+
+type theoryBatchCountsResponse struct {
+	Total   int `json:"total"`
+	Pending int `json:"pending"`
+	Running int `json:"running"`
+	Done    int `json:"done"`
+	Skipped int `json:"skipped"`
+	Errors  int `json:"errors"`
+}
+
+type theoryBatchItemResponse struct {
+	TopicID    uuid.UUID  `json:"topic_id"`
+	Title      string     `json:"title"`
+	Code       string     `json:"code"`
+	OrderIndex int        `json:"order_index"`
+	Status     string     `json:"status"`
+	Error      string     `json:"error"`
+	VersionID  *uuid.UUID `json:"version_id"`
+}
+
 type kimTopicTransferRequest struct {
 	TopicID string               `json:"topic_id"`
 	Weights []kimTopicWeightItem `json:"weights"`
@@ -566,6 +615,50 @@ func toTheoryResponses(versions []content.Theory) []theoryResponse {
 	response := make([]theoryResponse, 0, len(versions))
 	for i := range versions {
 		response = append(response, toTheoryResponse(&versions[i]))
+	}
+
+	return response
+}
+
+func toTheoryBatchRunResponse(run *TheoryBatchRun) theoryBatchRunResponse {
+	if run == nil {
+		return theoryBatchRunResponse{Items: []theoryBatchItemResponse{}}
+	}
+	response := theoryBatchRunResponse{
+		Status:    string(run.Status),
+		Error:     run.Error,
+		StartedAt: run.StartedAt,
+		UpdatedAt: run.UpdatedAt,
+		Counts: theoryBatchCountsResponse{
+			Total: run.Counts.Total, Pending: run.Counts.Pending, Running: run.Counts.Running,
+			Done: run.Counts.Done, Skipped: run.Counts.Skipped, Errors: run.Counts.Errors,
+		},
+		Items: make([]theoryBatchItemResponse, 0, len(run.Items)),
+	}
+	for _, item := range run.Items {
+		response.Items = append(response.Items, theoryBatchItemResponse{
+			TopicID: item.TopicID, Title: item.Title, Code: item.Code, OrderIndex: item.OrderIndex,
+			Status: string(item.Status), Error: item.Error, VersionID: item.VersionID,
+		})
+	}
+
+	return response
+}
+
+func toSubtopicsTheoryStatusResponse(view *SubtopicsTheoryStatusView) subtopicsTheoryStatusResponse {
+	response := subtopicsTheoryStatusResponse{
+		TopicID:   view.TopicID,
+		Subtopics: make([]subtopicTheoryStateResponse, 0, len(view.Subtopics)),
+		Summary: subtopicsTheorySummaryResponse{
+			Total: view.Summary.Total, WithTheory: view.Summary.WithTheory, WithoutTheory: view.Summary.WithoutTheory,
+		},
+	}
+	for _, subtopic := range view.Subtopics {
+		response.Subtopics = append(response.Subtopics, subtopicTheoryStateResponse(subtopic))
+	}
+	if view.Run != nil {
+		run := toTheoryBatchRunResponse(view.Run)
+		response.Run = &run
 	}
 
 	return response
@@ -1097,6 +1190,13 @@ type aiRequestResponse struct {
 	Cost            float64         `json:"cost"`
 	LatencyMS       int             `json:"latency_ms"`
 	CreatedAt       time.Time       `json:"created_at"`
+}
+
+type aiRequestPageResponse struct {
+	Items    []aiRequestResponse `json:"items"`
+	Total    int                 `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
 type aiUsageResponse struct {

@@ -153,6 +153,11 @@ func (s *Service) ReplaceSubtopics(ctx context.Context, topicID uuid.UUID, items
 	}, nil
 }
 
+// ListSubtopics возвращает прямые подтемы темы в порядке отображения.
+func (s *Service) ListSubtopics(ctx context.Context, topicID uuid.UUID) ([]Topic, error) {
+	return s.repo.ListSubtopics(ctx, s.db, topicID)
+}
+
 // ReplaceSubtopicsFromText разбирает текст ответа модели и заменяет подтемы темы.
 func (s *Service) ReplaceSubtopicsFromText(ctx context.Context, topicID uuid.UUID, raw string) (*SubtopicReplacement, error) {
 	items, err := ParseSubtopics(raw)

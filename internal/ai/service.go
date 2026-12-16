@@ -620,6 +620,11 @@ func (s *Service) ListRequests(ctx context.Context, filter RequestFilter) ([]Req
 	return s.repo.ListRequests(ctx, s.db, filter)
 }
 
+// CountRequests возвращает число записей журнала обращений к AI по фильтру.
+func (s *Service) CountRequests(ctx context.Context, filter RequestFilter) (int, error) {
+	return s.repo.CountRequests(ctx, s.db, filter)
+}
+
 // UsageHistory возвращает суточную статистику за диапазон дней.
 func (s *Service) UsageHistory(ctx context.Context, filter UsageFilter) ([]UsageDaily, error) {
 	return s.repo.ListUsage(ctx, s.db, filter)

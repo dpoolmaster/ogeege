@@ -66,6 +66,82 @@ type UserSummary struct {
 	UpdatedAt time.Time
 }
 
+// TheoryBatchStatus — общий статус пакетной генерации теории подтем.
+type TheoryBatchStatus string
+
+const (
+	TheoryBatchRunning             TheoryBatchStatus = "running"
+	TheoryBatchCompleted           TheoryBatchStatus = "completed"
+	TheoryBatchCompletedWithErrors TheoryBatchStatus = "completed_with_errors"
+	TheoryBatchFailed              TheoryBatchStatus = "failed"
+)
+
+// TheoryBatchItemStatus — статус обработки одной подтемы в пакете.
+type TheoryBatchItemStatus string
+
+const (
+	TheoryBatchItemPending TheoryBatchItemStatus = "pending"
+	TheoryBatchItemRunning TheoryBatchItemStatus = "running"
+	TheoryBatchItemDone    TheoryBatchItemStatus = "done"
+	TheoryBatchItemSkipped TheoryBatchItemStatus = "skipped"
+	TheoryBatchItemError   TheoryBatchItemStatus = "error"
+)
+
+// SubtopicTheoryState — подтема крупной темы с признаком наличия теории.
+type SubtopicTheoryState struct {
+	TopicID    uuid.UUID
+	Title      string
+	Code       string
+	OrderIndex int
+	HasTheory  bool
+}
+
+// SubtopicsTheorySummary — сводка по подтемам крупной темы.
+type SubtopicsTheorySummary struct {
+	Total         int
+	WithTheory    int
+	WithoutTheory int
+}
+
+// TheoryBatchCounts — счётчики прогресса пакетной генерации.
+type TheoryBatchCounts struct {
+	Total   int
+	Pending int
+	Running int
+	Done    int
+	Skipped int
+	Errors  int
+}
+
+// TheoryBatchItem — состояние обработки подтемы в пакетном запуске.
+type TheoryBatchItem struct {
+	TopicID    uuid.UUID
+	Title      string
+	Code       string
+	OrderIndex int
+	Status     TheoryBatchItemStatus
+	Error      string
+	VersionID  *uuid.UUID
+}
+
+// TheoryBatchRun — текущий или последний пакетный запуск генерации теории.
+type TheoryBatchRun struct {
+	Status    TheoryBatchStatus
+	Error     string
+	StartedAt time.Time
+	UpdatedAt time.Time
+	Counts    TheoryBatchCounts
+	Items     []TheoryBatchItem
+}
+
+// SubtopicsTheoryStatusView — состояние пакетной генерации теории подтем.
+type SubtopicsTheoryStatusView struct {
+	TopicID   uuid.UUID
+	Subtopics []SubtopicTheoryState
+	Summary   SubtopicsTheorySummary
+	Run       *TheoryBatchRun
+}
+
 // NewUserSummary создаёт безопасное представление пользователя.
 func NewUserSummary(user *auth.User) UserSummary {
 	return UserSummary{

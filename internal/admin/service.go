@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,6 +55,7 @@ type ContentAdmin interface {
 	TransferKimTopicsToSubtopics(ctx context.Context, in content.KimTopicTransferInput) ([]content.KimTopic, error)
 
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
+	ListSubtopics(ctx context.Context, topicID uuid.UUID) ([]content.Topic, error)
 	GetTopic(ctx context.Context, id uuid.UUID) (*content.Topic, error)
 	CreateTopic(ctx context.Context, in content.TopicInput) (*content.Topic, error)
 	UpdateTopic(ctx context.Context, id uuid.UUID, in content.TopicInput) (*content.Topic, error)
@@ -173,6 +175,7 @@ type PromptAdmin interface {
 	ActivateTemplate(ctx context.Context, id uuid.UUID) (*ai.Template, error)
 	TestTemplate(ctx context.Context, id uuid.UUID, in ai.TestTemplateInput) (*ai.ExtendedCheckResult, error)
 	ListRequests(ctx context.Context, filter ai.RequestFilter) ([]ai.Request, error)
+	CountRequests(ctx context.Context, filter ai.RequestFilter) (int, error)
 	UsageHistory(ctx context.Context, filter ai.UsageFilter) ([]ai.UsageDaily, error)
 }
 
@@ -226,18 +229,22 @@ type Service struct {
 	sessionCounter SessionCounter
 	pendingCounter PendingCounter
 	aiUsage        AIUsageCounter
+
+	theoryBatchMu sync.Mutex
+	theoryBatches map[uuid.UUID]*theoryBatchRunState
 }
 
 // NewService создаёт сервис admin.
 func NewService(contentAdmin ContentAdmin, users UserAdmin, repo Repository, database db.Querier, tx TxManager, clk clock.Clock, logger *slog.Logger) *Service {
 	return &Service{
-		content:  contentAdmin,
-		users:    users,
-		repo:     repo,
-		database: database,
-		tx:       tx,
-		clock:    clk,
-		logger:   logger,
+		content:       contentAdmin,
+		users:         users,
+		repo:          repo,
+		database:      database,
+		tx:            tx,
+		clock:         clk,
+		logger:        logger,
+		theoryBatches: make(map[uuid.UUID]*theoryBatchRunState),
 	}
 }
 
@@ -1836,16 +1843,24 @@ func (s *Service) DecideImportMatch(ctx context.Context, actor Actor, id uuid.UU
 	return match, nil
 }
 
-// ListAIRequests возвращает журнал обращений к AI-провайдеру.
-func (s *Service) ListAIRequests(ctx context.Context, actor Actor, filter ai.RequestFilter) ([]ai.Request, error) {
+// ListAIRequests возвращает журнал обращений к AI-провайдеру и общее число записей.
+func (s *Service) ListAIRequests(ctx context.Context, actor Actor, filter ai.RequestFilter) ([]ai.Request, int, error) {
 	if err := requireContent(actor); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if s.prompts == nil {
-		return nil, errors.New("AI не подключён")
+		return nil, 0, errors.New("AI не подключён")
+	}
+	items, err := s.prompts.ListRequests(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := s.prompts.CountRequests(ctx, filter)
+	if err != nil {
+		return nil, 0, err
 	}
 
-	return s.prompts.ListRequests(ctx, filter)
+	return items, total, nil
 }
 
 // AIUsageHistory возвращает суточную статистику AI.
