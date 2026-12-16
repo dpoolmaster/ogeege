@@ -106,6 +106,20 @@ async function load() {
   }
 }
 
+async function loadDraft(draft) {
+  if (!topicId.value) {
+    return
+  }
+  error.value = ''
+  try {
+    await loadVersions()
+    content.value = draft
+    selectedId.value = ''
+  } catch (err) {
+    error.value = err.message
+  }
+}
+
 function changeTopic() {
   if (!topicId.value) {
     return
@@ -164,7 +178,12 @@ onMounted(async () => {
   const initial = route.query.topic_id
   if (typeof initial === 'string' && initial) {
     topicId.value = initial
-    await load()
+    const draft = window.history.state?.theoryDraft
+    if (typeof draft === 'string' && draft) {
+      await loadDraft(draft)
+    } else {
+      await load()
+    }
   }
 })
 </script>

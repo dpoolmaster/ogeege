@@ -61,13 +61,19 @@ func (f *subtopicContent) ReplaceSubtopicsFromText(_ context.Context, _ uuid.UUI
 func (f *subtopicContent) CreateExam(_ context.Context, in content.ExamInput) (*content.Exam, error) {
 	f.created = &in
 
-	return &content.Exam{ID: uuid.Must(uuid.NewV7()), Code: in.Code, Title: in.Title, Subject: in.Subject, SubtopicPromptFile: in.SubtopicPromptFile}, nil
+	return &content.Exam{
+		ID: uuid.Must(uuid.NewV7()), Code: in.Code, Title: in.Title, Subject: in.Subject,
+		SubtopicPromptFile: in.SubtopicPromptFile, TheoryPromptFile: in.TheoryPromptFile, TargetGrade: in.TargetGrade,
+	}, nil
 }
 
 func (f *subtopicContent) UpdateExam(_ context.Context, id uuid.UUID, in content.ExamInput) (*content.Exam, error) {
 	f.updated = &in
 
-	return &content.Exam{ID: id, Code: in.Code, Title: in.Title, Subject: in.Subject, SubtopicPromptFile: in.SubtopicPromptFile}, nil
+	return &content.Exam{
+		ID: id, Code: in.Code, Title: in.Title, Subject: in.Subject,
+		SubtopicPromptFile: in.SubtopicPromptFile, TheoryPromptFile: in.TheoryPromptFile, TargetGrade: in.TargetGrade,
+	}, nil
 }
 
 func (f *subtopicContent) GetExam(_ context.Context, id uuid.UUID) (*content.Exam, error) {

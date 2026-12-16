@@ -93,8 +93,15 @@ func (s *Service) CreateExam(ctx context.Context, in ExamInput) (*Exam, error) {
 	if !ValidSubject(subject) {
 		return nil, invalid("subject", "неизвестный предмет")
 	}
-	promptFile, err := validateSubtopicPromptFile("subtopic_prompt_file", in.SubtopicPromptFile)
+	promptFile, err := validatePromptFile("subtopic_prompt_file", in.SubtopicPromptFile)
 	if err != nil {
+		return nil, err
+	}
+	theoryPromptFile, err := validatePromptFile("theory_prompt_file", in.TheoryPromptFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateGrade("", "target_grade", in.TargetGrade); err != nil {
 		return nil, err
 	}
 
@@ -110,6 +117,8 @@ func (s *Service) CreateExam(ctx context.Context, in ExamInput) (*Exam, error) {
 		Subject:            subject,
 		Status:             StatusDraft,
 		SubtopicPromptFile: promptFile,
+		TheoryPromptFile:   theoryPromptFile,
+		TargetGrade:        in.TargetGrade,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -138,8 +147,15 @@ func (s *Service) UpdateExam(ctx context.Context, id uuid.UUID, in ExamInput) (*
 	if !ValidSubject(subject) {
 		return nil, invalid("subject", "неизвестный предмет")
 	}
-	promptFile, err := validateSubtopicPromptFile("subtopic_prompt_file", in.SubtopicPromptFile)
+	promptFile, err := validatePromptFile("subtopic_prompt_file", in.SubtopicPromptFile)
 	if err != nil {
+		return nil, err
+	}
+	theoryPromptFile, err := validatePromptFile("theory_prompt_file", in.TheoryPromptFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateGrade("", "target_grade", in.TargetGrade); err != nil {
 		return nil, err
 	}
 
@@ -151,6 +167,8 @@ func (s *Service) UpdateExam(ctx context.Context, id uuid.UUID, in ExamInput) (*
 	exam.Title = title
 	exam.Subject = subject
 	exam.SubtopicPromptFile = promptFile
+	exam.TheoryPromptFile = theoryPromptFile
+	exam.TargetGrade = in.TargetGrade
 	exam.UpdatedAt = s.clock.Now()
 
 	if err := s.repo.UpdateExam(ctx, s.db, exam); err != nil {

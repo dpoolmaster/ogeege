@@ -386,6 +386,9 @@ func run() error {
 			// Генерация подтем ждёт модель, а серверный WriteTimeout рассчитан
 			// на обычные запросы. Лимит покрывает все попытки клиента AI.
 			"/api/admin/topics/:id/subtopics/generate": aiWriteLimit(cfg.AI),
+			// Генерация теории тоже ждёт модель: без продления дедлайна
+			// браузер получал бы обрыв соединения вместо ответа.
+			"/api/admin/topics/:id/theory/generate": aiWriteLimit(cfg.AI),
 			// Генерация рисунка синхронно ждёт модель и MetaPost: без
 			// продления ответ обрывался бы после успешной работы.
 			"/api/admin/tools/drawings": drawingWriteLimit(cfg.AI, cfg.MPost),

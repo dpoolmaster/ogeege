@@ -255,9 +255,9 @@ func validateEnum(raw json.RawMessage, allowed ...string) error {
 	return fmt.Errorf("допустимые значения: %s", strings.Join(allowed, ", "))
 }
 
-// validateSubtopicPromptFile проверяет, что путь ведёт к файлу внутри встроенного
+// validatePromptFile проверяет, что путь ведёт к файлу внутри встроенного
 // набора промптов и не выходит за его пределы.
-func validateSubtopicPromptFile(field, value string) (string, error) {
+func validatePromptFile(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil

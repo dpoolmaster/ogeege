@@ -19,6 +19,8 @@ type examRequest struct {
 	Title              string `json:"title" form:"title"`
 	Subject            string `json:"subject" form:"subject"`
 	SubtopicPromptFile string `json:"subtopic_prompt_file" form:"subtopic_prompt_file"`
+	TheoryPromptFile   string `json:"theory_prompt_file" form:"theory_prompt_file"`
+	TargetGrade        *int   `json:"target_grade" form:"target_grade"`
 }
 
 func (r examRequest) input() content.ExamInput {
@@ -27,6 +29,8 @@ func (r examRequest) input() content.ExamInput {
 		Title:              r.Title,
 		Subject:            r.Subject,
 		SubtopicPromptFile: r.SubtopicPromptFile,
+		TheoryPromptFile:   r.TheoryPromptFile,
+		TargetGrade:        r.TargetGrade,
 	}
 }
 
@@ -97,6 +101,16 @@ type subtopicApplyResponse struct {
 	ReleasedKimLinks int `json:"released_kim_links"`
 	ReleasedKesLinks int `json:"released_kes_links"`
 	ReleasedLinks    int `json:"released_links"`
+}
+
+type theoryPromptResponse struct {
+	PromptFile string `json:"prompt_file"`
+	Prompt     string `json:"prompt"`
+}
+
+type theoryGenerationResponse struct {
+	Model  string `json:"model"`
+	Answer string `json:"answer"`
 }
 
 type kimTopicTransferRequest struct {
@@ -234,6 +248,8 @@ type examResponse struct {
 	Subject            string    `json:"subject"`
 	Status             string    `json:"status"`
 	SubtopicPromptFile string    `json:"subtopic_prompt_file"`
+	TheoryPromptFile   string    `json:"theory_prompt_file"`
+	TargetGrade        *int      `json:"target_grade"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }
@@ -445,6 +461,7 @@ func toExamResponse(exam *content.Exam) examResponse {
 	return examResponse{
 		ID: exam.ID, Code: exam.Code, Title: exam.Title, Subject: exam.Subject,
 		Status: string(exam.Status), SubtopicPromptFile: exam.SubtopicPromptFile,
+		TheoryPromptFile: exam.TheoryPromptFile, TargetGrade: exam.TargetGrade,
 		CreatedAt: exam.CreatedAt, UpdatedAt: exam.UpdatedAt,
 	}
 }

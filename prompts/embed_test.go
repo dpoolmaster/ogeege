@@ -54,3 +54,22 @@ func TestEmbeddedPromptHasSubstitutions(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedTheoryPromptHasSubstitutions(t *testing.T) {
+	content, err := Resolve("prompts/theory-generator.md")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(content)
+	for _, placeholder := range []string{"{{exam_title}}", "{{grade}}", "{{topic_path}}", "{{topic_code}}", "{{topic_context}}"} {
+		if !strings.Contains(text, placeholder) {
+			t.Fatalf("в промпте нет подстановки %s", placeholder)
+		}
+	}
+	for _, want := range []string{"Markdown", "LaTeX", "жирный", "курсив", "заголовки", "списки", "блоки кода", "только текст теории"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("в промпте нет требования %q", want)
+		}
+	}
+}

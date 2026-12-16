@@ -68,6 +68,8 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/topics/:id/subtopics/prompt", h.prepareSubtopicPrompt)
 	group.POST("/topics/:id/subtopics/generate", h.generateSubtopics)
 	group.POST("/topics/:id/subtopics/apply", h.applySubtopics)
+	group.POST("/topics/:id/theory/prompt", h.prepareTheoryPrompt)
+	group.POST("/topics/:id/theory/generate", h.generateTheory)
 
 	group.GET("/theory", h.listTheory)
 	group.GET("/theory/active", h.getActiveTheory)
@@ -761,6 +763,40 @@ func (h *Handler) applySubtopics(c *gin.Context) {
 		ReleasedKesLinks: replacement.ReleasedKesLinks,
 		ReleasedLinks:    replacement.ReleasedLinks(),
 	})
+}
+
+func (h *Handler) prepareTheoryPrompt(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	prompt, err := h.service.PrepareTheoryPrompt(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, theoryPromptResponse{PromptFile: prompt.PromptFile, Prompt: prompt.Text})
+}
+
+func (h *Handler) generateTheory(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.GenerateTheory(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, theoryGenerationResponse{Model: result.Model, Answer: result.Content})
 }
 
 func (h *Handler) listTheory(c *gin.Context) {
@@ -2261,6 +2297,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, content.ErrSubtopicGenerationUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
+	case errors.Is(err, content.ErrTheoryGenerationUnavailable):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта теории: задайте его в разделе «Треки»")
 	case errors.Is(err, ai.ErrDisabled):
 		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_disabled", err.Error())
 	case errors.Is(err, ai.ErrTimeout):

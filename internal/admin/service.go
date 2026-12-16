@@ -60,6 +60,7 @@ type ContentAdmin interface {
 	DeleteTopic(ctx context.Context, id uuid.UUID) error
 	BuildSubtopicPrompt(ctx context.Context, topicID uuid.UUID) (*content.SubtopicPrompt, error)
 	ReplaceSubtopicsFromText(ctx context.Context, topicID uuid.UUID, raw string) (*content.SubtopicReplacement, error)
+	BuildTheoryPrompt(ctx context.Context, topicID uuid.UUID) (*content.TheoryPrompt, error)
 
 	ListTheoryVersions(ctx context.Context, topicID uuid.UUID) ([]content.Theory, error)
 	GetTheory(ctx context.Context, id uuid.UUID) (*content.Theory, error)
@@ -828,6 +829,43 @@ func (s *Service) ApplySubtopics(ctx context.Context, actor Actor, topicID uuid.
 type promptAudit struct {
 	PromptFile string `json:"prompt_file"`
 	Model      string `json:"model,omitempty"`
+}
+
+// PrepareTheoryPrompt собирает промпт генерации теории и пишет аудит.
+func (s *Service) PrepareTheoryPrompt(ctx context.Context, actor Actor, topicID uuid.UUID) (*content.TheoryPrompt, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	prompt, err := s.content.BuildTheoryPrompt(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "prepare_theory_prompt", "topic", &topicID, nil, promptAudit{PromptFile: prompt.PromptFile})
+
+	return prompt, nil
+}
+
+// GenerateTheory отправляет готовый промпт теории в модель и пишет аудит.
+func (s *Service) GenerateTheory(ctx context.Context, actor Actor, topicID uuid.UUID) (*ai.GenerateTextResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	if s.text == nil {
+		return nil, errors.New("генерация текста не настроена")
+	}
+
+	prompt, err := s.content.BuildTheoryPrompt(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.text.GenerateText(ctx, prompt.Text, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "generate_theory", "topic", &topicID, nil, promptAudit{PromptFile: prompt.PromptFile, Model: result.Model})
+
+	return result, nil
 }
 
 // CreateTheoryVersion создаёт версию теории и пишет аудит.

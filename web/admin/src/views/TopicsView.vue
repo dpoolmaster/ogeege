@@ -1,11 +1,12 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ErrorToast from '../components/ErrorToast.vue'
 import { relatedLabel, relatedLink } from '../related'
 
 const route = useRoute()
+const router = useRouter()
 const allItems = ref([])
 const exams = ref([])
 const error = ref('')
@@ -24,6 +25,17 @@ const subtopicFields = ref({})
 const subtopicsBusy = ref(false)
 const subtopicsProgress = ref('')
 const notice = ref('')
+
+const theoryDialog = ref(null)
+const theoryTopic = ref(null)
+const theoryPromptText = ref('')
+const theoryPromptFile = ref('')
+const theoryAnswerText = ref('')
+const theoryError = ref('')
+const theoryFields = ref({})
+const theoryBusy = ref(false)
+const theoryProgress = ref('')
+const theorySuccess = ref('')
 
 const examTitles = computed(() => {
   const map = {}
@@ -206,6 +218,115 @@ async function remove(item) {
 function promptFileFor(topic) {
   const exam = examById.value[topic.exam_id]
   return exam ? (exam.subtopic_prompt_file || '') : ''
+}
+
+function theoryPromptFileFor(topic) {
+  const exam = examById.value[topic.exam_id]
+  return exam ? (exam.theory_prompt_file || '') : ''
+}
+
+function resolvedTargetGrade(topic) {
+  const byId = new Map(allItems.value.map((item) => [item.id, item]))
+  const seen = new Set()
+  let current = topic
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id)
+    if (current.target_grade !== null && current.target_grade !== undefined && current.target_grade !== '') {
+      return Number(current.target_grade)
+    }
+    current = current.parent_id ? byId.get(current.parent_id) : null
+  }
+  const exam = examById.value[topic.exam_id]
+  if (exam && exam.target_grade !== null && exam.target_grade !== undefined && exam.target_grade !== '') {
+    return Number(exam.target_grade)
+  }
+  return null
+}
+
+function theoryUnavailableReason(topic) {
+  if (!topic || (topic.node_type !== 'topic' && topic.node_type !== 'subtopic')) {
+    return 'Генерация теории доступна только для крупной темы и подтемы'
+  }
+  if (!theoryPromptFileFor(topic)) {
+    return 'В треке не задан файл промпта теории — задайте его в разделе «Треки»'
+  }
+  if (resolvedTargetGrade(topic) === null) {
+    return 'Не задан целевой класс — заполните его у темы, её предка или в разделе «Треки»'
+  }
+  return ''
+}
+
+function theoryFieldError(name) {
+  return theoryFields.value[name] || ''
+}
+
+async function openTheory(topic) {
+  theoryTopic.value = topic
+  theoryPromptText.value = ''
+  theoryPromptFile.value = theoryPromptFileFor(topic)
+  theoryAnswerText.value = ''
+  theoryError.value = ''
+  theoryFields.value = {}
+  theorySuccess.value = ''
+  theoryProgress.value = 'Загрузка промпта...'
+  theoryBusy.value = true
+  await nextTick()
+  theoryDialog.value?.showModal()
+  try {
+    const data = await api(`/admin/topics/${topic.id}/theory/prompt`, { method: 'POST' })
+    theoryPromptText.value = data.prompt || ''
+    theoryPromptFile.value = data.prompt_file || theoryPromptFile.value
+  } catch (err) {
+    theoryError.value = err.message
+    theoryFields.value = err.fields || {}
+  } finally {
+    theoryProgress.value = ''
+    theoryBusy.value = false
+  }
+}
+
+async function generateTheory() {
+  if (!theoryTopic.value) return
+  theoryError.value = ''
+  theoryFields.value = {}
+  theorySuccess.value = ''
+  theoryProgress.value = 'Модель готовит теорию...'
+  theoryBusy.value = true
+  try {
+    const data = await api(`/admin/topics/${theoryTopic.value.id}/theory/generate`, { method: 'POST' })
+    theoryAnswerText.value = data.answer || ''
+    if (!theoryAnswerText.value.trim()) {
+      theoryError.value = 'Модель вернула пустой ответ: повторите отправку в модель'
+    } else {
+      theorySuccess.value = `Ответ получен${data.model ? ` (${data.model})` : ''} — проверьте текст и при необходимости отредактируйте его.`
+    }
+  } catch (err) {
+    theoryError.value = err.message
+    theoryFields.value = err.fields || {}
+  } finally {
+    theoryProgress.value = ''
+    theoryBusy.value = false
+  }
+}
+
+function closeTheoryDialog() {
+  theoryDialog.value?.close()
+  theoryTopic.value = null
+  theoryPromptText.value = ''
+  theoryPromptFile.value = ''
+  theoryAnswerText.value = ''
+  theoryError.value = ''
+  theoryFields.value = {}
+  theoryProgress.value = ''
+  theorySuccess.value = ''
+}
+
+function insertTheory() {
+  if (!theoryTopic.value || !theoryAnswerText.value.trim()) return
+  const topicID = theoryTopic.value.id
+  const text = theoryAnswerText.value
+  closeTheoryDialog()
+  router.push({ path: '/theory', query: { topic_id: topicID }, state: { theoryDraft: text } })
 }
 
 async function openSubtopics(topic) {
@@ -605,10 +726,23 @@ onMounted(() => {
                 :title="promptFileFor(row) ? '' : 'В треке не задан файл промпта'"
                 @click="openSubtopics(row)"
               >Создать подтемы</button>
+              <button
+                v-if="row.node_type === 'topic' || row.node_type === 'subtopic'"
+                class="secondary"
+                :disabled="!!theoryUnavailableReason(row)"
+                :title="theoryUnavailableReason(row)"
+                @click="openTheory(row)"
+              >Сгенерировать теорию</button>
               <button class="secondary" @click="remove(row)">Удалить</button>
             </div>
             <small v-if="row.node_type === 'topic' && !promptFileFor(row)" class="admin-hint">
               Задайте файл промпта в разделе «Треки»
+            </small>
+            <small
+              v-if="(row.node_type === 'topic' || row.node_type === 'subtopic') && theoryUnavailableReason(row)"
+              class="admin-hint"
+            >
+              {{ theoryUnavailableReason(row) }}
             </small>
           </td>
         </tr>
@@ -696,6 +830,89 @@ onMounted(() => {
             Отмена
           </button>
         </div>
+      </footer>
+    </article>
+  </dialog>
+
+  <dialog ref="theoryDialog" class="review-dialog subtopics-dialog" @close="closeTheoryDialog">
+    <article v-if="theoryTopic">
+      <header class="review-work__head">
+        <div>
+          <h3>Генерация теории: {{ theoryTopic.title }}</h3>
+          <p class="review-work__meta">
+            Код {{ theoryTopic.code }} · класс: {{ resolvedTargetGrade(theoryTopic) ?? 'не задан' }} ·
+            файл промпта: {{ theoryPromptFile || 'не задан' }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="review-dialog__close"
+          aria-label="Закрыть"
+          :disabled="theoryBusy"
+          @click="closeTheoryDialog"
+        >×</button>
+      </header>
+
+      <div class="subtopics-dialog__body">
+        <p class="subtopics-dialog__warning">
+          Текст не сохраняется автоматически: после вставки в редактор проверьте его и создайте версию штатным действием.
+        </p>
+
+        <div aria-live="polite">
+          <p v-if="theoryProgress" class="subtopics-dialog__status" aria-busy="true">{{ theoryProgress }}</p>
+          <p v-else-if="theoryError" class="admin-error subtopics-dialog__status" role="alert">{{ theoryError }}</p>
+          <p v-else-if="theorySuccess" class="subtopics-dialog__status" role="status">{{ theorySuccess }}</p>
+          <p v-else-if="!theoryPromptText" class="admin-hint subtopics-dialog__status">Промпт ещё не загружен.</p>
+        </div>
+
+        <div v-if="theoryFieldError('target_grade')" class="admin-error subtopics-dialog__status" role="alert">
+          Целевой класс: {{ theoryFieldError('target_grade') }}
+        </div>
+        <div v-if="theoryFieldError('theory_prompt_file')" class="admin-error subtopics-dialog__status" role="alert">
+          Файл промпта теории: {{ theoryFieldError('theory_prompt_file') }}
+        </div>
+
+        <div class="subtopics-dialog__grid">
+          <section class="subtopics-dialog__pane">
+            <label>
+              Промпт (только для чтения)
+              <textarea :value="theoryPromptText" readonly></textarea>
+            </label>
+            <div v-if="theoryFieldError('prompt')" class="admin-error">{{ theoryFieldError('prompt') }}</div>
+          </section>
+
+          <section class="subtopics-dialog__pane">
+            <label>
+              Ответ модели (текст теории, можно редактировать)
+              <textarea
+                v-model="theoryAnswerText"
+                :readonly="theoryBusy"
+                :aria-invalid="theoryFieldError('answer') ? 'true' : 'false'"
+              ></textarea>
+            </label>
+            <div v-if="theoryFieldError('answer')" class="admin-error">{{ theoryFieldError('answer') }}</div>
+            <p v-if="!theoryBusy && !theoryAnswerText.trim()" class="admin-hint">
+              Ответ модели ещё не получен.
+            </p>
+            <p v-else-if="theoryBusy && theoryAnswerText.trim()" class="admin-hint">
+              Идёт запрос к модели: дождитесь ответа перед редактированием.
+            </p>
+          </section>
+        </div>
+      </div>
+
+      <footer class="review-dialog__footer">
+        <div class="admin-actions">
+          <button type="button" :disabled="theoryBusy || !theoryPromptText" @click="generateTheory">
+            {{ theoryBusy ? 'Подождите...' : 'Отправить в модель' }}
+          </button>
+          <button type="button" :disabled="theoryBusy || !theoryAnswerText.trim()" @click="insertTheory">
+            Вставить в редактор
+          </button>
+        </div>
+        <button type="button" class="secondary" :disabled="theoryBusy" @click="closeTheoryDialog">
+          Отмена
+        </button>
       </footer>
     </article>
   </dialog>

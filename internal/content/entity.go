@@ -142,6 +142,8 @@ type Exam struct {
 	Subject            string
 	Status             Status
 	SubtopicPromptFile string
+	TheoryPromptFile   string
+	TargetGrade        *int
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -352,6 +354,8 @@ type ExamInput struct {
 	Title              string
 	Subject            string
 	SubtopicPromptFile string
+	TheoryPromptFile   string
+	TargetGrade        *int
 }
 
 // ExamYearInput содержит данные учебного года.

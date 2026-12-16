@@ -522,7 +522,7 @@ func TestValidateSubtopicPromptFile(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := validateSubtopicPromptFile("subtopic_prompt_file", tt.value)
+			got, err := validatePromptFile("subtopic_prompt_file", tt.value)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("ожидалась ошибка")

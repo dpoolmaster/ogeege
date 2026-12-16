@@ -166,18 +166,28 @@ const examColumns = `
     subject,
     status,
     COALESCE(subtopic_prompt_file, ''),
+    COALESCE(theory_prompt_file, ''),
+    target_grade,
     created_at,
     updated_at
 `
 
 const createExamQuery = `
-INSERT INTO content.exams (id, code, title, subject, status, subtopic_prompt_file, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $7)
+INSERT INTO content.exams (
+    id, code, title, subject, status, subtopic_prompt_file, theory_prompt_file, target_grade, created_at, updated_at
+)
+VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $9)
 `
 
 const updateExamQuery = `
 UPDATE content.exams
-SET code = $2, title = $3, subject = $4, subtopic_prompt_file = NULLIF($5, ''), updated_at = $6
+SET code = $2,
+    title = $3,
+    subject = $4,
+    subtopic_prompt_file = NULLIF($5, ''),
+    theory_prompt_file = NULLIF($6, ''),
+    target_grade = $7,
+    updated_at = $8
 WHERE id = $1
 `
 
@@ -221,7 +231,8 @@ const deleteExamQuery = `DELETE FROM content.exams WHERE id = $1`
 // CreateExam сохраняет трек.
 func (r *PgRepository) CreateExam(ctx context.Context, q db.Querier, exam *Exam) error {
 	if _, err := q.Exec(ctx, createExamQuery,
-		exam.ID, exam.Code, exam.Title, exam.Subject, string(exam.Status), exam.SubtopicPromptFile, exam.CreatedAt,
+		exam.ID, exam.Code, exam.Title, exam.Subject, string(exam.Status), exam.SubtopicPromptFile,
+		exam.TheoryPromptFile, exam.TargetGrade, exam.CreatedAt,
 	); err != nil {
 		return wrapWriteError("создать трек", err)
 	}
@@ -232,7 +243,8 @@ func (r *PgRepository) CreateExam(ctx context.Context, q db.Querier, exam *Exam)
 // UpdateExam обновляет трек.
 func (r *PgRepository) UpdateExam(ctx context.Context, q db.Querier, exam *Exam) error {
 	if _, err := q.Exec(ctx, updateExamQuery,
-		exam.ID, exam.Code, exam.Title, exam.Subject, exam.SubtopicPromptFile, exam.UpdatedAt,
+		exam.ID, exam.Code, exam.Title, exam.Subject, exam.SubtopicPromptFile, exam.TheoryPromptFile,
+		exam.TargetGrade, exam.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить трек", err)
 	}
@@ -464,6 +476,8 @@ func scanExam(row rowScanner) (*Exam, error) {
 		&exam.Subject,
 		&exam.Status,
 		&exam.SubtopicPromptFile,
+		&exam.TheoryPromptFile,
+		&exam.TargetGrade,
 		&exam.CreatedAt,
 		&exam.UpdatedAt,
 	)
