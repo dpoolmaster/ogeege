@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { orderTopicsForTree, topicOptionLabel } from '../topics'
@@ -16,6 +16,9 @@ const content = ref('')
 const selectedId = ref('')
 const exams = ref([])
 const topics = ref([])
+const topicBar = ref(null)
+const topicBarHeight = ref(0)
+let topicBarObserver = null
 
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) || null)
 
@@ -173,7 +176,16 @@ async function publish(item) {
   }
 }
 
+function updateTopicBarHeight() {
+  topicBarHeight.value = topicBar.value?.offsetHeight || 0
+}
+
 onMounted(async () => {
+  updateTopicBarHeight()
+  topicBarObserver = new ResizeObserver(updateTopicBarHeight)
+  if (topicBar.value) {
+    topicBarObserver.observe(topicBar.value)
+  }
   await loadCatalog()
   const initial = route.query.topic_id
   if (typeof initial === 'string' && initial) {
@@ -186,37 +198,45 @@ onMounted(async () => {
     }
   }
 })
+
+onBeforeUnmount(() => {
+  topicBarObserver?.disconnect()
+})
 </script>
 
 <template>
-  <h2>Теория</h2>
-  <p v-if="error" class="admin-error">{{ error }}</p>
-  <form class="admin-form" @submit.prevent="changeTopic">
-    <div class="admin-field">
-      <span id="theory-topic-label">Тема</span>
-      <TopicSelect v-model="topicId" :groups="groups" aria-labelledby="theory-topic-label" @change="changeTopic" />
+  <div class="theory-page" :style="{ '--theory-topic-bar-height': `${topicBarHeight}px` }">
+    <h2>Теория</h2>
+    <p v-if="error" class="admin-error">{{ error }}</p>
+    <div ref="topicBar" class="theory-topic-bar">
+      <form class="admin-form" @submit.prevent="changeTopic">
+        <div class="admin-field">
+          <span id="theory-topic-label">Тема</span>
+          <TopicSelect v-model="topicId" :groups="groups" aria-labelledby="theory-topic-label" @change="changeTopic" />
+        </div>
+        <button type="submit">Загрузить версии</button>
+      </form>
     </div>
-    <button type="submit">Загрузить версии</button>
-  </form>
-  <Editor v-model="content" />
-  <div class="admin-actions admin-actions-bar">
-    <button :disabled="!topicId" @click="create">Создать версию</button>
-    <button v-if="selected && selected.status === 'draft'" @click="updateVersion">Сохранить изменения</button>
+    <Editor v-model="content" />
+    <div class="admin-actions admin-actions-bar">
+      <button :disabled="!topicId" @click="create">Создать версию</button>
+      <button v-if="selected && selected.status === 'draft'" @click="updateVersion">Сохранить изменения</button>
+    </div>
+    <table>
+      <thead><tr><th>Версия</th><th>Статус</th><th></th></tr></thead>
+      <tbody>
+        <tr
+          v-for="item in items"
+          :key="item.id"
+          class="theory-row"
+          :class="{ selected: item.id === selectedId }"
+          @click="selectVersion(item)"
+        >
+          <td>{{ item.version }}</td>
+          <td>{{ item.status }}</td>
+          <td><button v-if="item.status !== 'published'" @click.stop="publish(item)">Опубликовать</button></td>
+        </tr>
+      </tbody>
+    </table>
   </div>
-  <table>
-    <thead><tr><th>Версия</th><th>Статус</th><th></th></tr></thead>
-    <tbody>
-      <tr
-        v-for="item in items"
-        :key="item.id"
-        class="theory-row"
-        :class="{ selected: item.id === selectedId }"
-        @click="selectVersion(item)"
-      >
-        <td>{{ item.version }}</td>
-        <td>{{ item.status }}</td>
-        <td><button v-if="item.status !== 'published'" @click.stop="publish(item)">Опубликовать</button></td>
-      </tr>
-    </tbody>
-  </table>
 </template>

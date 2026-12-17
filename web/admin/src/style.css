@@ -610,6 +610,35 @@ body {
   margin-bottom: 0.5rem;
 }
 
+.theory-topic-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 0.35rem 0 0.5rem;
+  background: var(--pico-background-color);
+}
+
+.theory-topic-bar .admin-form {
+  align-items: end;
+  margin-bottom: 0;
+}
+
+.theory-topic-bar .admin-field {
+  margin-bottom: 0;
+}
+
+/* Высота закреплённой строки темы меняется при переносе на узком экране,
+   поэтому верх тулбара задаётся CSS-переменной из TheoryView. */
+.theory-page .editor-toolbar {
+  position: sticky;
+  top: var(--theory-topic-bar-height, 0px);
+  z-index: 9;
+  padding: 0.35rem 0;
+  margin-bottom: 0.5rem;
+  background: var(--pico-background-color);
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
 .editor-surface .ProseMirror {
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
