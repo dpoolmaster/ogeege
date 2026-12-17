@@ -581,11 +581,3 @@ func wrapWriteError(action string, err error) error {
 
 	return fmt.Errorf("%s: %w", action, err)
 }
-
-func nullableUUID(id uuid.UUID) any {
-	if id == uuid.Nil {
-		return nil
-	}
-
-	return id
-}

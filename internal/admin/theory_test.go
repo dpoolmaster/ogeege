@@ -162,6 +162,33 @@ func TestTheoryGenerationWritesAudit(t *testing.T) {
 	}
 }
 
+func TestTheoryGenerationNormalizesLaTeX(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	contentAdmin := &theoryContent{
+		topic:  &content.Topic{ID: topicID, NodeType: content.NodeSubtopic},
+		prompt: &content.TheoryPrompt{PromptFile: "prompts/theory-generator.md", Text: "промпт"},
+	}
+	generator := &theoryGenerator{result: &ai.GenerateTextResult{
+		Content: `Скидка 50%: $50%$, $$100% = 1$$ и уже $50\%$.`,
+		Model:   "test-model",
+	}}
+	service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+	service.SetTextGenerator(generator)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	result, err := service.GenerateTheory(context.Background(), actor, topicID)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	want := `Скидка 50%: $50\%$, $$100\% = 1$$ и уже $50\%$.`
+	if result.Content != want {
+		t.Fatalf("текст = %q, ожидалось %q", result.Content, want)
+	}
+	if generator.result.Content != `Скидка 50%: $50%$, $$100% = 1$$ и уже $50\%$.` {
+		t.Fatalf("исходный ответ модели изменён: %q", generator.result.Content)
+	}
+}
+
 func TestTheoryHandlerSuccess(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "m@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 	topicID := uuid.Must(uuid.NewV7())

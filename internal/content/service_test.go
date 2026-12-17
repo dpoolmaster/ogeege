@@ -17,14 +17,25 @@ import (
 
 type validationRepo struct {
 	Repository
-	exam    *Exam
-	year    *ExamYear
-	kim     *KimNumber
-	topic   *Topic
-	kimLink *KimTopic
-	topics  map[string]*Topic
-	theory  *Theory
-	updated *Theory
+	exam          *Exam
+	year          *ExamYear
+	kim           *KimNumber
+	topic         *Topic
+	kimLink       *KimTopic
+	topics        map[string]*Topic
+	theory        *Theory
+	updated       *Theory
+	latestVersion int
+	createdTheory *Theory
+}
+
+func (r *validationRepo) CreateTheory(_ context.Context, _ db.Querier, theory *Theory) error {
+	r.createdTheory = theory
+	return nil
+}
+
+func (r *validationRepo) GetLatestTheoryVersion(_ context.Context, _ db.Querier, _ uuid.UUID) (int, error) {
+	return r.latestVersion, nil
 }
 
 func (r *validationRepo) GetExam(_ context.Context, _ db.Querier, id uuid.UUID) (*Exam, error) {
@@ -260,6 +271,43 @@ func TestCreateExamRejectsUnknownSubject(t *testing.T) {
 	if validationErr.Field != "subject" {
 		t.Fatalf("поле = %q, ожидалось subject", validationErr.Field)
 	}
+}
+
+func TestManualTheoryInputDoesNotNormalizeLaTeX(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	theoryText := `Скидка 50% и формула $50%$`
+
+	t.Run("создание", func(t *testing.T) {
+		repo := &validationRepo{topic: &Topic{ID: topicID}}
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+		created, err := service.CreateTheoryVersion(context.Background(), TheoryInput{
+			TopicID: topicID, ContentMD: theoryText,
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if created.ContentMD != theoryText || repo.createdTheory == nil || repo.createdTheory.ContentMD != theoryText {
+			t.Fatalf("текст изменён при создании: %q", created.ContentMD)
+		}
+	})
+
+	t.Run("изменение", func(t *testing.T) {
+		theory := &Theory{
+			ID: uuid.Must(uuid.NewV7()), TopicID: topicID, ContentMD: "Старый текст",
+			Version: 1, Status: StatusDraft,
+		}
+		repo := &validationRepo{theory: theory}
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+		updated, err := service.UpdateTheory(context.Background(), theory.ID, TheoryInput{ContentMD: theoryText})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if updated.ContentMD != theoryText {
+			t.Fatalf("текст изменён при обновлении: %q", updated.ContentMD)
+		}
+	})
 }
 
 func TestUpdateTheory(t *testing.T) {

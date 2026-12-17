@@ -84,6 +84,24 @@ func TestRenderSanitizesHTML(t *testing.T) {
 			contains: "$x^2 + y^2$",
 			absent:   "<script>",
 		},
+		{
+			name:     "сохраняет экранированный процент в формуле",
+			source:   `Формула $50\%$ и $$1\%=\frac{1}{100}$$`,
+			contains: `$50\%$ и $$1\%=\frac{1}{100}$$`,
+			absent:   "<script>",
+		},
+		{
+			name:     "не превращает подчёркивания в формуле в курсив",
+			source:   `Формула $a_b + c_d$`,
+			contains: `$a_b + c_d$`,
+			absent:   "<em>",
+		},
+		{
+			name:     "экранирует HTML внутри формулы",
+			source:   `Формула $a < b$`,
+			contains: `$a &lt; b$`,
+			absent:   "<b>",
+		},
 	}
 
 	for _, tt := range tests {
@@ -97,6 +115,74 @@ func TestRenderSanitizesHTML(t *testing.T) {
 			}
 			if strings.Contains(got, tt.absent) {
 				t.Fatalf("в результате остался %q: %s", tt.absent, got)
+			}
+		})
+	}
+}
+
+func TestEscapeMathPercent(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "без процента", in: "x^2", want: "x^2"},
+		{name: "неэкранированный процент", in: "50%", want: `50\%`},
+		{name: "уже экранированный", in: `50\%`, want: `50\%`},
+		{name: "два слэша перед процентом", in: `\\%`, want: `\\\%`},
+		{name: "три слэша перед процентом", in: `\\\%`, want: `\\\%`},
+		{name: "несколько процентов", in: `a%b%c`, want: `a\%b\%c`},
+		{name: "слэш в конце", in: `x\`, want: `x\`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := EscapeMathPercent(tt.in)
+			if got != tt.want {
+				t.Fatalf("EscapeMathPercent(%q) = %q, ожидалось %q", tt.in, got, tt.want)
+			}
+			if again := EscapeMathPercent(got); again != got {
+				t.Fatalf("повторный вызов изменил результат: %q -> %q", got, again)
+			}
+		})
+	}
+}
+
+func TestNormalizeLaTeX(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "текст вне формул не меняется", in: "Скидка 50%", want: "Скидка 50%"},
+		{name: "строчная формула", in: `Ответ: $50%$.`, want: `Ответ: $50\%$.`},
+		{name: "выносная формула", in: `$$100% = 1$$`, want: `$$100\% = 1$$`},
+		{name: "уже экранированный процент", in: `$50\%$`, want: `$50\%$`},
+		{name: "чётное число слэшей", in: `$\\%$`, want: `$\\\%$`},
+		{name: "формула и текст", in: `Скидка 50%: $50%$`, want: `Скидка 50%: $50\%$`},
+		{name: "несколько формул", in: `$a%$ и $$b%$$`, want: `$a\%$ и $$b\%$$`},
+		{name: "fenced code block с обратными кавычками", in: "```\n$50%$\n```", want: "```\n$50%$\n```"},
+		{name: "fenced code block с тильдами", in: "~~~\n$x%$\n~~~", want: "~~~\n$x%$\n~~~"},
+		{name: "inline-код", in: "`$50%$`", want: "`$50%$`"},
+		{name: "экранированный доллар", in: `\$50%\$`, want: `\$50%\$`},
+		{name: "экранированный доллар внутри формулы", in: `$a \$ b %$`, want: `$a \$ b \%$`},
+		{name: "формула на нескольких строках", in: "$$\na % b\n$$", want: "$$\na \\% b\n$$"},
+		{name: "незакрытая формула не меняется", in: `$50%`, want: `$50%`},
+		{
+			name: "текст вокруг code block",
+			in:   "до $a%$\n```\n$x%$\n```\nпосле $b%$",
+			want: "до $a\\%$\n```\n$x%$\n```\nпосле $b\\%$",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := NormalizeLaTeX(tt.in)
+			if got != tt.want {
+				t.Fatalf("NormalizeLaTeX(%q) = %q, ожидалось %q", tt.in, got, tt.want)
+			}
+			if again := NormalizeLaTeX(got); again != got {
+				t.Fatalf("повторный вызов неидемпотентен: %q -> %q", got, again)
 			}
 		})
 	}

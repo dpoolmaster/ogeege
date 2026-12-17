@@ -571,6 +571,38 @@ func TestSubtopicsTheoryGenerationSequenceAndAudit(t *testing.T) {
 	}
 }
 
+func TestSubtopicsTheoryGenerationNormalizesLaTeX(t *testing.T) {
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	contentAdmin, _, topicID := batchFixture("prompts/theory-generator.md")
+	subtopicID := contentAdmin.addSubtopic(topicID, "fractions.percent", "Проценты", 1, false)
+	generator := &batchGenerator{handler: func(int, string) (*ai.GenerateTextResult, error) {
+		return &ai.GenerateTextResult{
+			Content: `Скидка 50%: $50%$, $$100% = 1$$ и уже $50\%$.`,
+			Model:   "test-model",
+		}, nil
+	}}
+	service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+	service.SetTextGenerator(generator)
+
+	if _, err := service.StartSubtopicsTheoryGeneration(context.Background(), actor, topicID); err != nil {
+		t.Fatalf("запуск: %v", err)
+	}
+	final := waitForBatchFinished(t, service, actor, topicID)
+	if final.Status != TheoryBatchCompleted {
+		t.Fatalf("статус = %q, ошибка = %q", final.Status, final.Error)
+	}
+
+	want := `Скидка 50%: $50\%$, $$100\% = 1$$ и уже $50\%$.`
+	createCalls := contentAdmin.snapshotCreateCalls()
+	if len(createCalls) != 1 || createCalls[0].ContentMD != want {
+		t.Fatalf("созданная версия = %+v, ожидался текст %q", createCalls, want)
+	}
+	saved := contentAdmin.theoriesFor(subtopicID)
+	if len(saved) != 1 || saved[0].ContentMD != want {
+		t.Fatalf("сохранённая теория = %+v", saved)
+	}
+}
+
 func TestSubtopicsTheoryItemErrorsDoNotStopBatch(t *testing.T) {
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
 	contentAdmin, _, topicID := batchFixture("prompts/theory-generator.md")

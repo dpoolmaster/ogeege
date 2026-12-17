@@ -7,9 +7,9 @@ import Image from '@tiptap/extension-image'
 import { createLowlight, common } from 'lowlight'
 import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
-import { marked } from 'marked'
 import renderMathInElement from 'katex/contrib/auto-render'
 import { api } from '../api'
+import { markdownToHtml, protectHtmlMath, restoreMathTokens } from '../markdown'
 import { sanitizeHtml } from '../sanitize'
 
 const props = defineProps({
@@ -27,8 +27,14 @@ const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fen
 turndown.use(gfm)
 const preview = ref(null)
 
+function serializeMarkdown() {
+  const protectedHtml = protectHtmlMath(editor.value.getHTML())
+  const markdown = turndown.turndown(protectedHtml.html)
+  return restoreMathTokens(markdown, protectedHtml.prefix, protectedHtml.segments)
+}
+
 const editor = useEditor({
-  content: marked.parse(props.modelValue || ''),
+  content: markdownToHtml(props.modelValue || ''),
   extensions: [
     StarterKit.configure({ codeBlock: false }),
     CodeBlockLowlight.configure({ lowlight }),
@@ -60,8 +66,8 @@ const editor = useEditor({
       return true
     }
   },
-  onUpdate: ({ editor }) => {
-    const markdown = turndown.turndown(editor.getHTML())
+  onUpdate: () => {
+    const markdown = serializeMarkdown()
     emit('update:modelValue', markdown)
     renderPreview(markdown)
   }
@@ -99,9 +105,9 @@ watch(
   () => props.modelValue,
   (value) => {
     if (editor.value) {
-      const current = turndown.turndown(editor.value.getHTML())
+      const current = serializeMarkdown()
       if (current !== value) {
-        editor.value.commands.setContent(marked.parse(value || ''))
+        editor.value.commands.setContent(markdownToHtml(value || ''), { emitUpdate: false })
       }
     }
     renderPreview(value)
@@ -114,7 +120,7 @@ function renderPreview(markdown) {
     if (!preview.value) {
       return
     }
-    preview.value.innerHTML = sanitizeHtml(marked.parse(markdown || ''))
+    preview.value.innerHTML = sanitizeHtml(markdownToHtml(markdown || ''))
     renderMathInElement(preview.value, {
       delimiters: [
         { left: '$$', right: '$$', display: true },

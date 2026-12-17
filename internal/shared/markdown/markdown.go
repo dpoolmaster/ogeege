@@ -4,6 +4,8 @@ package markdown
 import (
 	"errors"
 	"fmt"
+	stdhtml "html"
+	"strconv"
 	"strings"
 
 	"github.com/microcosm-cc/bluemonday"
@@ -21,18 +23,136 @@ var (
 )
 
 // Render преобразует Markdown в HTML и санитизирует результат по allowlist.
+//
+// Формулы LaTeX защищаются от Markdown-экранирования на время работы goldmark,
+// чтобы обратные слэши и знаки вроде `\%` дошли до KaTeX без изменений.
 func Render(source string) (string, error) {
+	protected, restore := protectMath(source)
 	var buf strings.Builder
-	if err := renderer.Convert([]byte(source), &buf); err != nil {
+	if err := renderer.Convert([]byte(protected), &buf); err != nil {
 		return "", fmt.Errorf("отрендерить Markdown: %w", err)
 	}
 
-	return policy.Sanitize(buf.String()), nil
+	return restore(policy.Sanitize(buf.String())), nil
 }
 
 // Sanitize очищает HTML по тому же allowlist, что и Render.
 func Sanitize(source string) string {
 	return policy.Sanitize(source)
+}
+
+// NormalizeLaTeX экранирует неэкранированный знак процента внутри
+// математических сегментов Markdown ($...$ и $$...$$).
+//
+// Текст вне формул, fenced code blocks, inline-код и экранированные \$ не
+// изменяются. Функция идемпотентна.
+func NormalizeLaTeX(source string) string {
+	var out strings.Builder
+	out.Grow(len(source))
+
+	for i := 0; i < len(source); {
+		line, next, hasNewline := nextLine(source, i)
+		if fenceChar, fenceLen, ok := openingFence(line); ok {
+			out.WriteString(line)
+			if hasNewline {
+				out.WriteByte('\n')
+			}
+			i = next
+			for i < len(source) {
+				inner, innerNext, innerNewline := nextLine(source, i)
+				out.WriteString(inner)
+				if innerNewline {
+					out.WriteByte('\n')
+				}
+				i = innerNext
+				if closingFence(inner, fenceChar, fenceLen) {
+					break
+				}
+			}
+			continue
+		}
+
+		// Копим подряд идущие строки вне ограждений, чтобы формулы могли
+		// переноситься между строками.
+		start := i
+		for i < len(source) {
+			line, next, hasNewline = nextLine(source, i)
+			if i != start {
+				if _, _, ok := openingFence(line); ok {
+					break
+				}
+			}
+			i = next
+			if !hasNewline {
+				break
+			}
+		}
+		out.WriteString(transformMathSegments(source[start:i], EscapeMathPercent))
+	}
+
+	return out.String()
+}
+
+func protectMath(source string) (string, func(string) string) {
+	prefix := "OGEMATHSEGMENT"
+	for strings.Contains(source, prefix) {
+		prefix += "X"
+	}
+	const suffix = "Z"
+
+	var segments []string
+	protected := transformMathSegments(source, func(inner string) string {
+		token := prefix + strconv.Itoa(len(segments)) + suffix
+		segments = append(segments, stdhtml.EscapeString(inner))
+
+		return token
+	})
+	restore := func(rendered string) string {
+		for index, segment := range segments {
+			token := prefix + strconv.Itoa(index) + suffix
+			rendered = strings.ReplaceAll(rendered, token, segment)
+		}
+
+		return rendered
+	}
+
+	return protected, restore
+}
+
+// EscapeMathPercent экранирует неэкранированный знак процента в уже
+// изолированном фрагменте LaTeX.
+//
+// Символы, экранированные обратным слэшем, копируются парами, поэтому
+// чётность числа слэшей перед процентом учитывается: `50%` -> `50\%`,
+// `50\%` остаётся без изменений, `\\%` -> `\\\%`.
+func EscapeMathPercent(formula string) string {
+	if !strings.Contains(formula, "%") {
+		return formula
+	}
+
+	var out strings.Builder
+	out.Grow(len(formula) + strings.Count(formula, "%"))
+	for i := 0; i < len(formula); {
+		switch formula[i] {
+		case '\\':
+			out.WriteByte(formula[i])
+			if i+1 < len(formula) {
+				out.WriteByte(formula[i+1])
+				i += 2
+			} else {
+				i++
+			}
+		case '%':
+			out.WriteByte('\\')
+			out.WriteByte('%')
+			i++
+		default:
+			out.WriteByte(formula[i])
+			i++
+		}
+	}
+
+	return out.String()
 }
 
 // ValidateFormulas проверяет сбалансированность формул LaTeX в Markdown.
@@ -71,6 +191,153 @@ func newPolicy() *bluemonday.Policy {
 	p.AllowElements("img")
 
 	return p
+}
+
+func nextLine(source string, start int) (string, int, bool) {
+	if end := strings.IndexByte(source[start:], '\n'); end >= 0 {
+		return source[start : start+end], start + end + 1, true
+	}
+
+	return source[start:], len(source), false
+}
+
+func openingFence(line string) (byte, int, bool) {
+	trimmed := line
+	spaces := 0
+	for len(trimmed) > 0 && trimmed[0] == ' ' && spaces < 4 {
+		trimmed = trimmed[1:]
+		spaces++
+	}
+	if spaces > 3 || len(trimmed) < 3 {
+		return 0, 0, false
+	}
+	char := trimmed[0]
+	if char != '`' && char != '~' {
+		return 0, 0, false
+	}
+	length := 0
+	for length < len(trimmed) && trimmed[length] == char {
+		length++
+	}
+	if length < 3 {
+		return 0, 0, false
+	}
+
+	return char, length, true
+}
+
+func closingFence(line string, char byte, minLength int) bool {
+	trimmed := line
+	spaces := 0
+	for len(trimmed) > 0 && trimmed[0] == ' ' && spaces < 4 {
+		trimmed = trimmed[1:]
+		spaces++
+	}
+	if spaces > 3 {
+		return false
+	}
+	length := 0
+	for length < len(trimmed) && trimmed[length] == char {
+		length++
+	}
+	if length < minLength {
+		return false
+	}
+
+	return strings.TrimSpace(trimmed[length:]) == ""
+}
+
+func transformMathSegments(text string, transform func(string) string) string {
+	var out strings.Builder
+	out.Grow(len(text))
+
+	for i := 0; i < len(text); {
+		switch text[i] {
+		case '\\':
+			out.WriteByte(text[i])
+			if i+1 < len(text) {
+				out.WriteByte(text[i+1])
+				i += 2
+			} else {
+				i++
+			}
+		case '`':
+			runLength := backtickRun(text, i)
+			if closeAt := findBacktickClose(text, i+runLength, runLength); closeAt >= 0 {
+				out.WriteString(text[i : closeAt+runLength])
+				i = closeAt + runLength
+				continue
+			}
+			out.WriteString(text[i : i+runLength])
+			i += runLength
+		case '$':
+			delimiter := "$"
+			start := i + 1
+			if i+1 < len(text) && text[i+1] == '$' {
+				delimiter = "$$"
+				start = i + 2
+			}
+			end := findMathDelimiter(text, start, delimiter)
+			if end < 0 {
+				out.WriteString(text[i:start])
+				i = start
+				continue
+			}
+			out.WriteString(delimiter)
+			out.WriteString(transform(text[start:end]))
+			out.WriteString(delimiter)
+			i = end + len(delimiter)
+		default:
+			out.WriteByte(text[i])
+			i++
+		}
+	}
+
+	return out.String()
+}
+
+func backtickRun(text string, start int) int {
+	length := 0
+	for start+length < len(text) && text[start+length] == '`' {
+		length++
+	}
+
+	return length
+}
+
+func findBacktickClose(text string, start, runLength int) int {
+	for i := start; i < len(text); {
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		length := backtickRun(text, i)
+		if length == runLength {
+			return i
+		}
+		i += length
+	}
+
+	return -1
+}
+
+func findMathDelimiter(text string, start int, delimiter string) int {
+	for i := start; i < len(text); {
+		if text[i] == '\\' {
+			if i+1 < len(text) {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(text[i:], delimiter) {
+			return i
+		}
+		i++
+	}
+
+	return -1
 }
 
 func mathSegments(source string) []string {

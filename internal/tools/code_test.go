@@ -131,6 +131,99 @@ func TestCleanMetaPostSource(t *testing.T) {
 	}
 }
 
+func TestNormalizeMetaPost(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "btex с формулой",
+			in:   `label.top(btex $30%$ etex, z.A);`,
+			want: `label.top(btex $30\%$ etex, z.A);`,
+		},
+		{
+			name: "btex без долларов",
+			in:   `label.bot(btex 50% etex, z.B);`,
+			want: `label.bot(btex 50\% etex, z.B);`,
+		},
+		{
+			name: "уже экранированный процент",
+			in:   `label.top(btex $50\%$ etex, z.A);`,
+			want: `label.top(btex $50\%$ etex, z.A);`,
+		},
+		{
+			name: "чётное число слэшей",
+			in:   `label.top(btex $\\%$ etex, z.A);`,
+			want: `label.top(btex $\\\%$ etex, z.A);`,
+		},
+		{
+			name: "комментарий не меняется",
+			in:   "% скидка 50% и btex $30%$ etex\nbeginfig(1); endfig;",
+			want: "% скидка 50% и btex $30%$ etex\nbeginfig(1); endfig;",
+		},
+		{
+			name: "комментарий в строке кода",
+			in:   "z.A = (0,0); % 50% рисунка\nbeginfig(1); endfig;",
+			want: "z.A = (0,0); % 50% рисунка\nbeginfig(1); endfig;",
+		},
+		{
+			name: "формула вне btex",
+			in:   `$x%$ и $$y%$$`,
+			want: `$x\%$ и $$y\%$$`,
+		},
+		{
+			name: "строка не меняется",
+			in:   `label("100% $x%$", z.A);`,
+			want: `label("100% $x%$", z.A);`,
+		},
+		{
+			name: "несколько btex",
+			in:   `label(btex $a%$ etex, z.A); label(btex b% etex, z.B);`,
+			want: `label(btex $a\%$ etex, z.A); label(btex b\% etex, z.B);`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := NormalizeMetaPost(tt.in)
+			if got != tt.want {
+				t.Fatalf("NormalizeMetaPost(%q) = %q, ожидалось %q", tt.in, got, tt.want)
+			}
+			if again := NormalizeMetaPost(got); again != got {
+				t.Fatalf("повторный вызов изменил результат: %q -> %q", got, again)
+			}
+		})
+	}
+}
+
+// TestNormalizeMetaPostRendersBtex проверяет, что после нормализации MetaPost
+// успешно рисует подписи с процентами в формулах и без обёртки $...$.
+func TestNormalizeMetaPostRendersBtex(t *testing.T) {
+	path, err := exec.LookPath("mpost")
+	if err != nil {
+		t.Skip("mpost не установлен")
+	}
+
+	source := NormalizeMetaPost(`u := 1cm;
+beginfig(1);
+  draw (0,0)--(2u,0);
+  % комментарий 50% остаётся
+  label.top(btex $30%$ etex, (u,0));
+  label.bot(btex 50% etex, (u,0));
+  setbounds currentpicture to (boundingbox currentpicture) enlarged (0.5cm);
+endfig;
+end;`)
+
+	svg, err := NewMPost(MPostOptions{Path: path, Timeout: 30 * time.Second}).Render(context.Background(), source)
+	if err != nil {
+		t.Fatalf("mpost: %v", err)
+	}
+	if !strings.Contains(string(svg), "<svg") {
+		t.Fatal("mpost вернул не SVG")
+	}
+}
+
 // realModelAnswer — сокращённый реальный ответ модели, который ломал mpost:
 // прелюдии вывода, `:=`, повторные присваивания одной вершины и пояснения
 // вокруг ограждения.

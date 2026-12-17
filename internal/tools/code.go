@@ -3,6 +3,8 @@ package tools
 import (
 	"fmt"
 	"strings"
+
+	"oge-ege/internal/shared/markdown"
 )
 
 // directivePrefixes — прелюдии, которые задают режим работы MetaPost.
@@ -46,6 +48,129 @@ func CleanMetaPostSource(raw string) (string, error) {
 	}
 
 	return cleaned, nil
+}
+
+// NormalizeMetaPost экранирует неэкранированный `%` в LaTeX-фрагментах
+// ответа модели до запуска MetaPost.
+//
+// Обрабатываются математические сегменты `$...$`/`$$...$$` и содержимое
+// `btex ... etex` (включая формулы без долларов). Комментарии MetaPost вне
+// `btex` и строковые литералы остаются без изменений.
+func NormalizeMetaPost(source string) string {
+	var out strings.Builder
+	out.Grow(len(source))
+
+	for i := 0; i < len(source); {
+		if isBtexKeyword(source, i) {
+			contentStart := i + len("btex")
+			end := indexEtexKeyword(source, contentStart)
+			if end < 0 {
+				out.WriteString(source[i:])
+				break
+			}
+			out.WriteString(source[i:contentStart])
+			out.WriteString(markdown.EscapeMathPercent(source[contentStart:end]))
+			out.WriteString("etex")
+			i = end + len("etex")
+			continue
+		}
+
+		switch source[i] {
+		case '"':
+			end := i + 1
+			for end < len(source) && source[end] != '"' {
+				end++
+			}
+			if end < len(source) {
+				end++
+			}
+			out.WriteString(source[i:end])
+			i = end
+		case '%':
+			end := strings.IndexByte(source[i:], '\n')
+			if end < 0 {
+				out.WriteString(source[i:])
+				return out.String()
+			}
+			out.WriteString(source[i : i+end+1])
+			i += end + 1
+		case '$':
+			delimiter := "$"
+			start := i + 1
+			if i+1 < len(source) && source[i+1] == '$' {
+				delimiter = "$$"
+				start = i + 2
+			}
+			end := findMathDelimiter(source, start, delimiter)
+			if end < 0 {
+				out.WriteString(source[i:start])
+				i = start
+				continue
+			}
+			out.WriteString(delimiter)
+			out.WriteString(markdown.EscapeMathPercent(source[start:end]))
+			out.WriteString(delimiter)
+			i = end + len(delimiter)
+		default:
+			out.WriteByte(source[i])
+			i++
+		}
+	}
+
+	return out.String()
+}
+
+func isBtexKeyword(source string, index int) bool {
+	if !strings.HasPrefix(source[index:], "btex") {
+		return false
+	}
+	if index > 0 && isMetaPostIdentChar(source[index-1]) {
+		return false
+	}
+
+	return index+len("btex") >= len(source) || !isMetaPostIdentChar(source[index+len("btex")])
+}
+
+func indexEtexKeyword(source string, start int) int {
+	for i := start; i+len("etex") <= len(source); i++ {
+		if !strings.HasPrefix(source[i:], "etex") {
+			continue
+		}
+		if i > 0 && isMetaPostIdentChar(source[i-1]) {
+			continue
+		}
+		if i+len("etex") < len(source) && isMetaPostIdentChar(source[i+len("etex")]) {
+			continue
+		}
+
+		return i
+	}
+
+	return -1
+}
+
+func isMetaPostIdentChar(char byte) bool {
+	return char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' ||
+		char >= '0' && char <= '9' || char == '_'
+}
+
+func findMathDelimiter(source string, start int, delimiter string) int {
+	for i := start; i < len(source); {
+		if source[i] == '\\' {
+			if i+1 < len(source) {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(source[i:], delimiter) {
+			return i
+		}
+		i++
+	}
+
+	return -1
 }
 
 // normalizeAssignment заменяет `:=` на `=` вне строковых литералов.

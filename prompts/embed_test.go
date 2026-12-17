@@ -55,6 +55,38 @@ func TestEmbeddedPromptHasSubstitutions(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPromptsEscapePercent(t *testing.T) {
+	tests := []struct {
+		path string
+		want []string
+	}{
+		{
+			path: "prompts/theory-generator.md",
+			want: []string{`\%`, `$50\% = 0{,}5$`, "вне формул", "как комментарий"},
+		},
+		{
+			path: "prompts/geometric_picture.md",
+			want: []string{`\%`, `btex $50\%$ etex`, "btex ... etex", "как комментарий"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			content, err := Resolve(tt.path)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+
+			text := string(content)
+			for _, want := range tt.want {
+				if !strings.Contains(text, want) {
+					t.Fatalf("в промпте нет правила экранирования процента %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestEmbeddedTheoryPromptHasSubstitutions(t *testing.T) {
 	content, err := Resolve("prompts/theory-generator.md")
 	if err != nil {

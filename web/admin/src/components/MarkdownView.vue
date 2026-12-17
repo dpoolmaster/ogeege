@@ -1,7 +1,7 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { marked } from 'marked'
 import renderMathInElement from 'katex/contrib/auto-render'
+import { markdownToHtml } from '../markdown'
 import { sanitizeHtml } from '../sanitize'
 
 const props = defineProps({
@@ -20,7 +20,7 @@ function render() {
       root.value.textContent = props.source || ''
       return
     }
-    root.value.innerHTML = sanitizeHtml(marked.parse(props.source || ''))
+    root.value.innerHTML = sanitizeHtml(markdownToHtml(props.source || ''))
     renderMathInElement(root.value, {
       delimiters: [
         { left: '$$', right: '$$', display: true },

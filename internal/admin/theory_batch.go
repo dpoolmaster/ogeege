@@ -11,6 +11,7 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
+	"oge-ege/internal/shared/markdown"
 )
 
 // theoryBatchRunState — изменяемое состояние пакетного запуска под мьютексом сервиса.
@@ -224,7 +225,7 @@ func (s *Service) processTheoryBatchItem(ctx context.Context, actor Actor, item 
 
 	updatedBy := actor.ID
 	theory, err := s.CreateTheoryVersion(ctx, actor, content.TheoryInput{
-		TopicID: item.topicID, ContentMD: result.Content, UpdatedBy: &updatedBy,
+		TopicID: item.topicID, ContentMD: markdown.NormalizeLaTeX(result.Content), UpdatedBy: &updatedBy,
 	})
 	if err != nil {
 		return nil, err

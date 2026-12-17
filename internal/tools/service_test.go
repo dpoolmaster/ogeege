@@ -282,6 +282,39 @@ func TestGenerate(t *testing.T) {
 		}
 	})
 
+	t.Run("нормализует LaTeX в MetaPost", func(t *testing.T) {
+		generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: `beginfig(1);
+  % комментарий 50% не меняется
+  label.top(btex $30%$ etex, z.A);
+  label.bot(btex 50% etex, z.B);
+endfig;
+end;`}}
+		renderer := &fakeRenderer{svg: []byte(validSVG)}
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, generator, renderer, store, repo, defaultLoader(t))
+		author := uuid.Must(uuid.NewV7())
+
+		result, err := service.Generate(context.Background(), "условие", author)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+
+		want := `beginfig(1);
+  % комментарий 50% не меняется
+  label.top(btex $30\%$ etex, z.A);
+  label.bot(btex 50\% etex, z.B);
+endfig;
+end;`
+		if len(renderer.sources) != 1 || renderer.sources[0] != want {
+			t.Fatalf("исходник для mpost = %q, ожидался %q", renderer.sources, want)
+		}
+		stored := repo.drawings[result.ID]
+		if stored == nil || stored.SourceMP != want {
+			t.Fatalf("сохранённый SourceMP = %+v, ожидался %q", stored, want)
+		}
+	})
+
 	t.Run("пустое условие", func(t *testing.T) {
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
 

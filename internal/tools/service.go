@@ -140,6 +140,7 @@ func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUI
 	if err != nil {
 		return nil, err
 	}
+	source = NormalizeMetaPost(source)
 
 	raw, err := s.renderer.Render(ctx, source)
 	if err != nil {
