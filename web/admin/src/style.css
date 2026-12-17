@@ -73,7 +73,7 @@ body {
 
 .admin-layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 220px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -122,6 +122,7 @@ body {
 .admin-content {
   width: 100%;
   max-width: 1200px;
+  min-width: 0;
   padding: 1rem 1.5rem 3rem;
 }
 
@@ -643,10 +644,21 @@ body {
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
   padding: 0.75rem;
+  min-width: 0;
   min-height: 12rem;
+  max-width: 100%;
+  overflow-x: auto;
   font-size: 1rem;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   outline: none;
+}
+
+.editor-surface .ProseMirror pre,
+.editor-preview pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .editor-surface .ProseMirror:focus {
@@ -660,7 +672,12 @@ body {
   cursor: not-allowed;
 }
 
+.theory-page {
+  min-width: 0;
+}
+
 .theory-illustrations {
+  min-width: 0;
   margin: 1rem 0;
   padding: 0.75rem;
   border: 1px solid var(--pico-muted-border-color);
@@ -698,6 +715,7 @@ body {
 .theory-illustrations__item {
   display: grid;
   gap: 0.25rem;
+  min-width: 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
@@ -716,11 +734,14 @@ body {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .theory-illustrations__brief {
   display: grid;
   gap: 0.25rem;
+  min-width: 0;
   margin: 0;
 }
 
@@ -730,6 +751,9 @@ body {
 }
 
 .theory-illustrations__brief textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin: 0;
   min-height: 4.5rem;
   resize: vertical;
@@ -764,23 +788,31 @@ body {
 }
 
 .editor-preview {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
   border: 1px dashed var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
   padding: 0.75rem;
   margin-top: 0.75rem;
   font-size: 1rem;
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .editor-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1rem;
+}
+
+.editor-grid > * {
+  min-width: 0;
 }
 
 @media (max-width: 900px) {
   .admin-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .admin-nav {
@@ -812,7 +844,7 @@ body {
   }
 
   .editor-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

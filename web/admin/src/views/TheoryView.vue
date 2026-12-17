@@ -536,6 +536,25 @@ function updateTopicBarHeight() {
   topicBarHeight.value = topicBar.value?.offsetHeight || 0
 }
 
+// consumeTheoryDraft забирает предзаполненный текст из состояния перехода и
+// сразу очищает его: history.state переживает перезагрузку, поэтому без
+// очистки на странице снова открывался бы старый несохранённый черновик
+// вместо действующей версии теории.
+function consumeTheoryDraft() {
+  const state = window.history.state
+  if (!state || typeof state !== 'object') {
+    return ''
+  }
+  const draft = state.theoryDraft
+  if ('theoryDraft' in state) {
+    const rest = { ...state }
+    delete rest.theoryDraft
+    window.history.replaceState(rest, '')
+  }
+
+  return typeof draft === 'string' && draft ? draft : ''
+}
+
 onMounted(async () => {
   updateTopicBarHeight()
   topicBarObserver = new ResizeObserver(updateTopicBarHeight)
@@ -546,8 +565,8 @@ onMounted(async () => {
   const initial = route.query.topic_id
   if (typeof initial === 'string' && initial) {
     topicId.value = initial
-    const draft = window.history.state?.theoryDraft
-    if (typeof draft === 'string' && draft) {
+    const draft = consumeTheoryDraft()
+    if (draft) {
       await loadDraft(draft)
     } else {
       await load()

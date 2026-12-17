@@ -32,3 +32,32 @@ func TestDrawingWriteLimit(t *testing.T) {
 		})
 	}
 }
+
+// TestRouteWriteLimits проверяет, что синхронная генерация иллюстрации теории
+// получает продлённый дедлайн: иначе браузер обрывает запрос с "Failed to fetch"
+// раньше, чем модель и MetaPost успевают вернуть результат.
+func TestRouteWriteLimits(t *testing.T) {
+	cfg := &config.Config{
+		HTTP:  config.HTTPConfig{WriteTimeout: 15 * time.Second},
+		AI:    config.AIConfig{Timeout: 190 * time.Second},
+		MPost: config.MPostConfig{Timeout: 30 * time.Second},
+	}
+	limits := routeWriteLimits(cfg)
+
+	paths := []string{
+		"/api/admin/tools/drawings",
+		"/api/admin/theory/:id/illustrations",
+	}
+	for _, path := range paths {
+		limit, ok := limits[path]
+		if !ok {
+			t.Fatalf("для маршрута %s не задан срок записи", path)
+		}
+		if limit <= cfg.HTTP.WriteTimeout {
+			t.Fatalf("маршрут %s: лимит %s не больше WriteTimeout %s", path, limit, cfg.HTTP.WriteTimeout)
+		}
+		if limit <= cfg.AI.Timeout+cfg.MPost.Timeout {
+			t.Fatalf("маршрут %s: лимит %s не покрывает таймауты модели и MetaPost", path, limit)
+		}
+	}
+}

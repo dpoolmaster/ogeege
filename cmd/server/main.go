@@ -386,17 +386,7 @@ func run() error {
 			"/api/admin/tasks/images":          storage.MaxUploadRequestBytes,
 			"/api/admin/tasks/:id/attachments": storage.MaxUploadRequestBytes,
 		},
-		RouteWriteLimits: map[string]time.Duration{
-			// Генерация подтем ждёт модель, а серверный WriteTimeout рассчитан
-			// на обычные запросы. Лимит покрывает все попытки клиента AI.
-			"/api/admin/topics/:id/subtopics/generate": aiWriteLimit(cfg.AI),
-			// Генерация теории тоже ждёт модель: без продления дедлайна
-			// браузер получал бы обрыв соединения вместо ответа.
-			"/api/admin/topics/:id/theory/generate": aiWriteLimit(cfg.AI),
-			// Генерация рисунка синхронно ждёт модель и MetaPost: без
-			// продления ответ обрывался бы после успешной работы.
-			"/api/admin/tools/drawings": drawingWriteLimit(cfg.AI, cfg.MPost),
-		},
+		RouteWriteLimits: routeWriteLimits(cfg),
 		Pinger:           pool,
 		MigrationChecker: db.NewMigrationChecker(db.NewPgMigrationStateReader(pool), latestMigration),
 		CSRF:             csrf.Middleware(),
@@ -695,6 +685,24 @@ func (a billingAudit) RecordAudit(ctx context.Context, actor billing.AuditActor,
 		before,
 		after,
 	)
+}
+
+// routeWriteLimits задаёт продление срока записи для маршрутов, которые
+// синхронно ждут модель AI и MetaPost дольше обычного WriteTimeout.
+func routeWriteLimits(cfg *config.Config) map[string]time.Duration {
+	return map[string]time.Duration{
+		// Генерация подтем ждёт модель, а серверный WriteTimeout рассчитан
+		// на обычные запросы. Лимит покрывает все попытки клиента AI.
+		"/api/admin/topics/:id/subtopics/generate": aiWriteLimit(cfg.AI),
+		// Генерация теории тоже ждёт модель: без продления дедлайна
+		// браузер получал бы обрыв соединения вместо ответа.
+		"/api/admin/topics/:id/theory/generate": aiWriteLimit(cfg.AI),
+		// Генерация рисунка синхронно ждёт модель и MetaPost: без
+		// продления ответ обрывался бы после успешной работы.
+		"/api/admin/tools/drawings": drawingWriteLimit(cfg.AI, cfg.MPost),
+		// Превью иллюстрации теории тоже синхронно ждёт модель и MetaPost.
+		"/api/admin/theory/:id/illustrations": drawingWriteLimit(cfg.AI, cfg.MPost),
+	}
 }
 
 // aiWriteLimit возвращает срок записи ответа для маршрута генерации подтем.
