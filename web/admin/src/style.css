@@ -718,6 +718,51 @@ body {
   gap: 0.5rem;
 }
 
+.theory-illustrations__brief {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.theory-illustrations__brief span {
+  color: var(--pico-muted-color);
+  font-size: 0.9rem;
+}
+
+.theory-illustrations__brief textarea {
+  margin: 0;
+  min-height: 4.5rem;
+  resize: vertical;
+}
+
+.theory-illustrations__preview {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border: 1px dashed var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-background-color);
+}
+
+.theory-illustrations__preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.theory-illustrations__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.theory-illustrations__actions button {
+  width: auto;
+  margin: 0;
+}
+
 .editor-preview {
   border: 1px dashed var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);

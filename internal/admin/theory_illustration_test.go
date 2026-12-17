@@ -91,10 +91,39 @@ func (g *illustrationGeneratorFake) GenerateIllustration(_ context.Context, in I
 		return g.result, nil
 	}
 
+	id := uuid.Must(uuid.NewV7())
+
 	return &IllustrationResult{
-		DrawingID: uuid.Must(uuid.NewV7()),
-		URL:       "/drawings/" + uuid.Must(uuid.NewV7()).String() + ".svg",
+		DrawingID: id,
+		URL:       "/drawings/" + id.String() + ".svg",
 	}, nil
+}
+
+type illustrationLibraryFake struct {
+	drawings    map[uuid.UUID]*IllustrationResult
+	getErr      error
+	deleteCalls []uuid.UUID
+	deleteErr   error
+}
+
+func newIllustrationLibraryFake() *illustrationLibraryFake {
+	return &illustrationLibraryFake{drawings: make(map[uuid.UUID]*IllustrationResult)}
+}
+
+func (l *illustrationLibraryFake) GetDrawing(_ context.Context, id uuid.UUID) (*IllustrationResult, error) {
+	if l.getErr != nil {
+		return nil, l.getErr
+	}
+	if drawing, ok := l.drawings[id]; ok {
+		return drawing, nil
+	}
+
+	return nil, ErrDrawingNotFound
+}
+
+func (l *illustrationLibraryFake) DeleteDrawing(_ context.Context, id uuid.UUID) error {
+	l.deleteCalls = append(l.deleteCalls, id)
+	return l.deleteErr
 }
 
 func TestGenerateTheoryIllustrationSuccess(t *testing.T) {
@@ -111,11 +140,13 @@ func TestGenerateTheoryIllustrationSuccess(t *testing.T) {
 	drawingID := uuid.Must(uuid.NewV7())
 	drawingURL := "/drawings/" + drawingID.String() + ".svg"
 	generator := &illustrationGeneratorFake{result: &IllustrationResult{DrawingID: drawingID, URL: drawingURL}}
+	library := newIllustrationLibraryFake()
 	service := newAdminService(contentAdmin, newFakeUsers(), repo)
 	service.SetIllustrationGenerator(generator)
+	service.SetDrawingLibrary(library)
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
 
-	result, err := service.GenerateTheoryIllustration(context.Background(), actor, theoryID, 0)
+	result, err := service.GenerateTheoryIllustration(context.Background(), actor, theoryID, 0, nil)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -130,17 +161,14 @@ func TestGenerateTheoryIllustrationSuccess(t *testing.T) {
 	if generator.userID != actor.ID {
 		t.Fatalf("userID = %s, ожидался %s", generator.userID, actor.ID)
 	}
-
-	wantImage := `![Высота \[CH\]](` + drawingURL + `)`
-	wantContent := strings.Replace(markdown, illustrationMarker("geometry", "Высота [CH]", "Треугольник ABC и высота CH."), wantImage, 1)
-	if result.ContentMD != wantContent || contentAdmin.updatedInput == nil || contentAdmin.updatedInput.ContentMD != wantContent {
-		t.Fatalf("текст черновика = %q, ожидалось %q", result.ContentMD, wantContent)
+	if result.DrawingID != drawingID || result.URL != drawingURL || result.Kind != "geometry" || result.Caption != "Высота [CH]" {
+		t.Fatalf("результат = %+v", result)
 	}
-	if contentAdmin.updatedInput.UpdatedBy == nil || *contentAdmin.updatedInput.UpdatedBy != actor.ID {
-		t.Fatal("актор не передан при сохранении черновика")
+	if contentAdmin.updateCalls != 0 || contentAdmin.theory.ContentMD != markdown {
+		t.Fatal("текст черновика изменён при генерации превью")
 	}
-	if result.Remaining != 1 || len(result.Illustrations) != 1 || result.Illustrations[0].Kind != "graph" {
-		t.Fatalf("оставшиеся маркеры = %+v", result.Illustrations)
+	if len(library.deleteCalls) != 0 {
+		t.Fatalf("удаления без замены: %+v", library.deleteCalls)
 	}
 
 	if len(repo.entries) != 1 {
@@ -148,7 +176,7 @@ func TestGenerateTheoryIllustrationSuccess(t *testing.T) {
 	}
 	entry := repo.entries[0]
 	if entry.Action != "generate_theory_illustration" || entry.Entity != "theory" || entry.EntityID == nil || *entry.EntityID != theoryID {
-		t.Fatalf("раньше аудит = %+v", entry)
+		t.Fatalf("аудит = %+v", entry)
 	}
 	for _, want := range []string{
 		`"topic_id":"` + topicID.String() + `"`, `"version":2`, `"kind":"geometry"`, `"drawing_id":"` + drawingID.String() + `"`,
@@ -157,6 +185,81 @@ func TestGenerateTheoryIllustrationSuccess(t *testing.T) {
 			t.Fatalf("в аудите нет %s: %s", want, entry.After)
 		}
 	}
+	if strings.Contains(string(entry.After), "replaced_drawing_id") {
+		t.Fatalf("в аудите лишний replaced_drawing_id: %s", entry.After)
+	}
+}
+
+func TestGenerateTheoryIllustrationReplacement(t *testing.T) {
+	theoryID := uuid.Must(uuid.NewV7())
+	markdown := theoryWithIllustrations(illustrationMarker("geometry", "Чертёж", "Отрезок AB."))
+	methodist := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	newService := func(t *testing.T) (*Service, *illustrationContent, *fakeAuditRepo, *illustrationLibraryFake) {
+		t.Helper()
+		contentAdmin := &illustrationContent{theory: &content.Theory{
+			ID: theoryID, TopicID: uuid.Must(uuid.NewV7()), ContentMD: markdown, Version: 1, Status: content.StatusDraft,
+		}}
+		repo := &fakeAuditRepo{}
+		library := newIllustrationLibraryFake()
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		service.SetIllustrationGenerator(&illustrationGeneratorFake{})
+		service.SetDrawingLibrary(library)
+
+		return service, contentAdmin, repo, library
+	}
+
+	t.Run("предыдущий рисунок удаляется после успешной генерации", func(t *testing.T) {
+		service, contentAdmin, repo, library := newService(t)
+		previousID := uuid.Must(uuid.NewV7())
+
+		result, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0, &previousID)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(library.deleteCalls) != 1 || library.deleteCalls[0] != previousID {
+			t.Fatalf("удаления = %+v, ожидалось удаление %s", library.deleteCalls, previousID)
+		}
+		if contentAdmin.updateCalls != 0 {
+			t.Fatal("текст черновика изменён")
+		}
+		if len(repo.entries) != 1 {
+			t.Fatalf("записей аудита = %d", len(repo.entries))
+		}
+		if !strings.Contains(string(repo.entries[0].After), `"replaced_drawing_id":"`+previousID.String()+`"`) {
+			t.Fatalf("в аудите нет replaced_drawing_id: %s", repo.entries[0].After)
+		}
+		if result.DrawingID == previousID {
+			t.Fatal("новый рисунок совпал с предыдущим")
+		}
+	})
+
+	t.Run("ошибка удаления предыдущего не отменяет генерацию", func(t *testing.T) {
+		service, _, _, library := newService(t)
+		previousID := uuid.Must(uuid.NewV7())
+		library.deleteErr = errors.New("рисунок используется")
+
+		if _, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0, &previousID); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(library.deleteCalls) != 1 {
+			t.Fatalf("удаления = %+v", library.deleteCalls)
+		}
+	})
+
+	t.Run("совпадающий идентификатор не удаляется", func(t *testing.T) {
+		service, _, _, library := newService(t)
+		sameID := uuid.Must(uuid.NewV7())
+		library.drawings[sameID] = &IllustrationResult{DrawingID: sameID, URL: "/drawings/" + sameID.String() + ".svg"}
+		service.SetIllustrationGenerator(&illustrationGeneratorFake{result: library.drawings[sameID]})
+
+		if _, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0, &sameID); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(library.deleteCalls) != 0 {
+			t.Fatalf("удаления = %+v", library.deleteCalls)
+		}
+	})
 }
 
 func TestGenerateTheoryIllustrationErrors(t *testing.T) {
@@ -176,6 +279,7 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 		generator := &illustrationGeneratorFake{}
 		service := newAdminService(contentAdmin, newFakeUsers(), repo)
 		service.SetIllustrationGenerator(generator)
+		service.SetDrawingLibrary(newIllustrationLibraryFake())
 
 		return service, contentAdmin, repo, generator
 	}
@@ -184,7 +288,7 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 		service, contentAdmin, repo, generator := newService(t)
 		generator.err = errors.New("MetaPost не построил рисунок")
 
-		_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0)
+		_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0, nil)
 		if err == nil || !strings.Contains(err.Error(), "MetaPost") {
 			t.Fatalf("ошибка = %v", err)
 		}
@@ -202,7 +306,7 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 	t.Run("неверный индекс", func(t *testing.T) {
 		for _, index := range []int{-1, 2, 99} {
 			service, contentAdmin, repo, generator := newService(t)
-			_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, index)
+			_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, index, nil)
 			var validationErr *content.ValidationError
 			if !errors.As(err, &validationErr) || validationErr.Field != "index" {
 				t.Fatalf("индекс %d: ошибка = %v, ожидалась ValidationError index", index, err)
@@ -217,7 +321,7 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 		service, contentAdmin, _, generator := newService(t)
 		contentAdmin.theory.ContentMD = theoryWithIllustrations("```illustration\nkind: geometry\ncaption: Чертёж\n```")
 
-		_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0)
+		_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0, nil)
 		var validationErr *content.ValidationError
 		if !errors.As(err, &validationErr) || validationErr.Field != "illustration" {
 			t.Fatalf("ошибка = %v, ожидалась ValidationError illustration", err)
@@ -231,7 +335,7 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 		service, contentAdmin, repo, generator := newService(t)
 		contentAdmin.theory.Status = content.StatusPublished
 
-		_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0)
+		_, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0, nil)
 		if !errors.Is(err, content.ErrConflict) {
 			t.Fatalf("ошибка = %v, ожидалась ErrConflict", err)
 		}
@@ -245,7 +349,7 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 			service, contentAdmin, repo, generator := newService(t)
 			actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: role}
 
-			_, err := service.GenerateTheoryIllustration(context.Background(), actor, theoryID, 0)
+			_, err := service.GenerateTheoryIllustration(context.Background(), actor, theoryID, 0, nil)
 			if !errors.Is(err, ErrForbidden) {
 				t.Fatalf("роль %s: ошибка = %v, ожидалась ErrForbidden", role, err)
 			}
@@ -254,16 +358,117 @@ func TestGenerateTheoryIllustrationErrors(t *testing.T) {
 			}
 		}
 	})
+}
 
-	t.Run("ошибка сохранения черновика", func(t *testing.T) {
-		service, contentAdmin, repo, _ := newService(t)
-		contentAdmin.updateErr = errors.New("база недоступна")
+func TestConfirmTheoryIllustration(t *testing.T) {
+	theoryID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
+	markdown := theoryWithIllustrations(
+		illustrationMarker("geometry", "Высота [CH]", "Треугольник ABC и высота CH."),
+		illustrationMarker("graph", "Парабола", "График y = x^2."),
+	)
+	methodist := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	drawingID := uuid.Must(uuid.NewV7())
+	drawingURL := "/drawings/" + drawingID.String() + ".svg"
 
-		if _, err := service.GenerateTheoryIllustration(context.Background(), methodist, theoryID, 0); err == nil {
-			t.Fatal("ожидалась ошибка сохранения")
+	newFixture := func(t *testing.T) (*Service, *illustrationContent, *fakeAuditRepo, *illustrationLibraryFake) {
+		t.Helper()
+		contentAdmin := &illustrationContent{theory: &content.Theory{
+			ID: theoryID, TopicID: topicID, ContentMD: markdown, Version: 3, Status: content.StatusDraft,
+		}}
+		repo := &fakeAuditRepo{}
+		library := newIllustrationLibraryFake()
+		library.drawings[drawingID] = &IllustrationResult{DrawingID: drawingID, URL: drawingURL}
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		service.SetDrawingLibrary(library)
+
+		return service, contentAdmin, repo, library
+	}
+
+	t.Run("успех", func(t *testing.T) {
+		service, contentAdmin, repo, _ := newFixture(t)
+
+		result, err := service.ConfirmTheoryIllustration(context.Background(), methodist, theoryID, 0, drawingID)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		wantImage := `![Высота \[CH\]](` + drawingURL + `)`
+		wantContent := strings.Replace(markdown, illustrationMarker("geometry", "Высота [CH]", "Треугольник ABC и высота CH."), wantImage, 1)
+		if result.ContentMD != wantContent || contentAdmin.updatedInput == nil || contentAdmin.updatedInput.ContentMD != wantContent {
+			t.Fatalf("текст черновика = %q, ожидалось %q", result.ContentMD, wantContent)
+		}
+		if contentAdmin.updatedInput.UpdatedBy == nil || *contentAdmin.updatedInput.UpdatedBy != methodist.ID {
+			t.Fatal("актор не передан при сохранении черновика")
+		}
+		if result.Remaining != 1 || len(result.Illustrations) != 1 || result.Illustrations[0].Kind != "graph" {
+			t.Fatalf("оставшиеся маркеры = %+v", result.Illustrations)
 		}
 		if len(repo.entries) != 0 {
-			t.Fatal("аудит записан при ошибке сохранения")
+			t.Fatalf("подтверждение не должно писать аудит: %+v", repo.entries)
+		}
+	})
+
+	t.Run("рисунок не найден", func(t *testing.T) {
+		service, contentAdmin, _, _ := newFixture(t)
+
+		_, err := service.ConfirmTheoryIllustration(context.Background(), methodist, theoryID, 0, uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrDrawingNotFound) {
+			t.Fatalf("ошибка = %v, ожидалась ErrDrawingNotFound", err)
+		}
+		if contentAdmin.updateCalls != 0 {
+			t.Fatal("черновик изменён при отсутствующем рисунке")
+		}
+	})
+
+	t.Run("неверная роль", func(t *testing.T) {
+		for _, role := range []auth.Role{auth.RoleStudent, auth.RoleParent} {
+			service, contentAdmin, _, _ := newFixture(t)
+			actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: role}
+
+			_, err := service.ConfirmTheoryIllustration(context.Background(), actor, theoryID, 0, drawingID)
+			if !errors.Is(err, ErrForbidden) {
+				t.Fatalf("роль %s: ошибка = %v, ожидалась ErrForbidden", role, err)
+			}
+			if contentAdmin.updateCalls != 0 {
+				t.Fatalf("роль %s: черновик изменён", role)
+			}
+		}
+	})
+
+	t.Run("не черновик", func(t *testing.T) {
+		service, contentAdmin, _, _ := newFixture(t)
+		contentAdmin.theory.Status = content.StatusPublished
+
+		_, err := service.ConfirmTheoryIllustration(context.Background(), methodist, theoryID, 0, drawingID)
+		if !errors.Is(err, content.ErrConflict) {
+			t.Fatalf("ошибка = %v, ожидалась ErrConflict", err)
+		}
+		if contentAdmin.updateCalls != 0 {
+			t.Fatal("опубликованная версия изменена")
+		}
+	})
+
+	t.Run("маркер отсутствует", func(t *testing.T) {
+		service, contentAdmin, _, _ := newFixture(t)
+
+		for _, index := range []int{-1, 2, 99} {
+			_, err := service.ConfirmTheoryIllustration(context.Background(), methodist, theoryID, index, drawingID)
+			var validationErr *content.ValidationError
+			if !errors.As(err, &validationErr) || validationErr.Field != "index" {
+				t.Fatalf("индекс %d: ошибка = %v, ожидалась ValidationError index", index, err)
+			}
+		}
+		if contentAdmin.updateCalls != 0 {
+			t.Fatal("черновик изменён без маркера")
+		}
+	})
+
+	t.Run("ошибка сохранения черновика", func(t *testing.T) {
+		service, contentAdmin, _, _ := newFixture(t)
+		contentAdmin.updateErr = errors.New("база недоступна")
+
+		if _, err := service.ConfirmTheoryIllustration(context.Background(), methodist, theoryID, 0, drawingID); err == nil {
+			t.Fatal("ожидалась ошибка сохранения")
 		}
 	})
 }
@@ -276,26 +481,126 @@ func TestTheoryIllustrationHandler(t *testing.T) {
 		illustrationMarker("geometry", "Чертёж", "Отрезок AB."),
 		illustrationMarker("chart", "Диаграмма", "Столбцы."),
 	)
+	drawingID := uuid.Must(uuid.NewV7())
+	drawingURL := "/drawings/" + drawingID.String() + ".svg"
 
-	newRouter := func(t *testing.T, user *auth.User, generator *illustrationGeneratorFake) (*illustrationContent, *gin.Engine) {
+	newRouter := func(t *testing.T, user *auth.User, generator *illustrationGeneratorFake, library *illustrationLibraryFake) (*illustrationContent, *gin.Engine) {
 		t.Helper()
 		contentAdmin := &illustrationContent{theory: &content.Theory{
 			ID: theoryID, TopicID: uuid.Must(uuid.NewV7()), ContentMD: markdown, Version: 1, Status: content.StatusDraft,
 		}}
 		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
 		service.SetIllustrationGenerator(generator)
+		if library == nil {
+			library = newIllustrationLibraryFake()
+		}
+		library.drawings[drawingID] = &IllustrationResult{DrawingID: drawingID, URL: drawingURL}
+		service.SetDrawingLibrary(library)
 
 		return contentAdmin, newAdminRouter(user, contentAdmin, service)
 	}
 
-	t.Run("успех", func(t *testing.T) {
-		drawingID := uuid.Must(uuid.NewV7())
-		generator := &illustrationGeneratorFake{result: &IllustrationResult{
-			DrawingID: drawingID, URL: "/drawings/" + drawingID.String() + ".svg",
-		}}
-		contentAdmin, router := newRouter(t, methodist, generator)
+	t.Run("генерация возвращает превью и не меняет текст", func(t *testing.T) {
+		generator := &illustrationGeneratorFake{result: &IllustrationResult{DrawingID: drawingID, URL: drawingURL}}
+		contentAdmin, router := newRouter(t, methodist, generator, nil)
 
 		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var response struct {
+			DrawingID string `json:"drawing_id"`
+			URL       string `json:"url"`
+			Kind      string `json:"kind"`
+			Caption   string `json:"caption"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("разобрать ответ: %v", err)
+		}
+		if response.DrawingID != drawingID.String() || response.URL != drawingURL || response.Kind != "geometry" || response.Caption != "Чертёж" {
+			t.Fatalf("ответ = %+v", response)
+		}
+		if contentAdmin.updatedInput != nil || contentAdmin.theory.ContentMD != markdown {
+			t.Fatal("черновик изменён при генерации превью")
+		}
+	})
+
+	t.Run("повторная генерация с replace_drawing_id", func(t *testing.T) {
+		generator := &illustrationGeneratorFake{}
+		library := newIllustrationLibraryFake()
+		contentAdmin, router := newRouter(t, methodist, generator, library)
+		previousID := uuid.Must(uuid.NewV7())
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations",
+			`{"index":0,"replace_drawing_id":"`+previousID.String()+`"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if len(library.deleteCalls) != 1 || library.deleteCalls[0] != previousID {
+			t.Fatalf("удаления = %+v", library.deleteCalls)
+		}
+		if contentAdmin.updatedInput != nil {
+			t.Fatal("черновик изменён")
+		}
+	})
+
+	t.Run("ошибки валидации генерации", func(t *testing.T) {
+		generator := &illustrationGeneratorFake{}
+		_, router := newRouter(t, methodist, generator, nil)
+
+		for _, body := range []string{
+			`{}`, `{"index":5}`, `{"index":-1}`, `{"index":"abc"}`,
+			`{"index":0,"replace_drawing_id":"bad"}`,
+		} {
+			rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", body)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("тело %s: статус = %d, ответ = %s", body, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("запрет ролей генерации", func(t *testing.T) {
+		generator := &illustrationGeneratorFake{}
+		_, router := newRouter(t, student, generator, nil)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if generator.calls != 0 {
+			t.Fatal("генератор вызван учеником")
+		}
+	})
+
+	t.Run("опубликованная версия", func(t *testing.T) {
+		generator := &illustrationGeneratorFake{}
+		contentAdmin, router := newRouter(t, methodist, generator, nil)
+		contentAdmin.theory.Status = content.StatusPublished
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("ошибка генерации", func(t *testing.T) {
+		generator := &illustrationGeneratorFake{err: ErrIllustrationFailed}
+		_, router := newRouter(t, methodist, generator, nil)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "illustration_failed") {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+	})
+
+	t.Run("подтверждение заменяет маркер и сохраняет черновик", func(t *testing.T) {
+		contentAdmin, router := newRouter(t, methodist, &illustrationGeneratorFake{}, nil)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations/confirm",
+			`{"index":0,"drawing_id":"`+drawingID.String()+`"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
@@ -311,10 +616,10 @@ func TestTheoryIllustrationHandler(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 			t.Fatalf("разобрать ответ: %v", err)
 		}
-		if !strings.Contains(response.ContentMD, "![Чертёж](/drawings/"+drawingID.String()+".svg)") {
+		if !strings.Contains(response.ContentMD, "![Чертёж]("+drawingURL+")") {
 			t.Fatalf("ответ не содержит обновлённый текст: %q", response.ContentMD)
 		}
-		if strings.Contains(response.ContentMD, "```illustration") && strings.Count(response.ContentMD, "```illustration") != 1 {
+		if strings.Count(response.ContentMD, "```illustration") != 1 {
 			t.Fatalf("в обновлённом тексте неверное число маркеров: %q", response.ContentMD)
 		}
 		if response.Remaining != 1 || len(response.Illustrations) != 1 || response.Illustrations[0].Kind != "chart" {
@@ -325,52 +630,51 @@ func TestTheoryIllustrationHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("ошибки валидации", func(t *testing.T) {
-		generator := &illustrationGeneratorFake{}
-		_, router := newRouter(t, methodist, generator)
+	t.Run("подтверждение: отсутствующий рисунок", func(t *testing.T) {
+		_, router := newRouter(t, methodist, &illustrationGeneratorFake{}, nil)
 
-		for _, body := range []string{`{}`, `{"index":5}`, `{"index":-1}`, `{"index":"abc"}`} {
-			rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", body)
-			if rec.Code != http.StatusUnprocessableEntity {
-				t.Fatalf("тело %s: статус = %d, ответ = %s", body, rec.Code, rec.Body.String())
-			}
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations/confirm",
+			`{"index":0,"drawing_id":"`+uuid.Must(uuid.NewV7()).String()+`"}`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
 	})
 
-	t.Run("запрет ролей", func(t *testing.T) {
-		generator := &illustrationGeneratorFake{}
-		_, router := newRouter(t, student, generator)
+	t.Run("подтверждение: неверная роль", func(t *testing.T) {
+		_, router := newRouter(t, student, &illustrationGeneratorFake{}, nil)
 
-		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations/confirm",
+			`{"index":0,"drawing_id":"`+drawingID.String()+`"}`)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
-		if generator.calls != 0 {
-			t.Fatal("генератор вызван учеником")
-		}
 	})
 
-	t.Run("опубликованная версия", func(t *testing.T) {
-		generator := &illustrationGeneratorFake{}
-		contentAdmin, router := newRouter(t, methodist, generator)
+	t.Run("подтверждение: не черновик", func(t *testing.T) {
+		contentAdmin, router := newRouter(t, methodist, &illustrationGeneratorFake{}, nil)
 		contentAdmin.theory.Status = content.StatusPublished
 
-		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
+		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations/confirm",
+			`{"index":0,"drawing_id":"`+drawingID.String()+`"}`)
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
 	})
 
-	t.Run("ошибка генерации", func(t *testing.T) {
-		generator := &illustrationGeneratorFake{err: ErrIllustrationFailed}
-		_, router := newRouter(t, methodist, generator)
+	t.Run("подтверждение: отсутствующий маркер и ошибки валидации", func(t *testing.T) {
+		_, router := newRouter(t, methodist, &illustrationGeneratorFake{}, nil)
 
-		rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations", `{"index":0}`)
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
-		}
-		if !strings.Contains(rec.Body.String(), "illustration_failed") {
-			t.Fatalf("тело = %s", rec.Body.String())
+		for _, body := range []string{
+			`{}`,
+			`{"index":0}`,
+			`{"index":0,"drawing_id":"bad"}`,
+			`{"index":5,"drawing_id":"` + drawingID.String() + `"}`,
+			`{"index":-1,"drawing_id":"` + drawingID.String() + `"}`,
+		} {
+			rec := perform(t, router, http.MethodPost, "/api/admin/theory/"+theoryID.String()+"/illustrations/confirm", body)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("тело %s: статус = %d, ответ = %s", body, rec.Code, rec.Body.String())
+			}
 		}
 	})
 }

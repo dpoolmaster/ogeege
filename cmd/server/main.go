@@ -220,6 +220,7 @@ func run() error {
 		Logger:     logger,
 	})
 	adminService.SetIllustrationGenerator(theoryIllustrationAdapter{tools: toolsService})
+	adminService.SetDrawingLibrary(theoryIllustrationAdapter{tools: toolsService})
 	toolsHandler := tools.NewHandler(toolsService, logger)
 
 	helpService := help.NewService()
@@ -641,6 +642,29 @@ func (a theoryIllustrationAdapter) GenerateIllustration(ctx context.Context, in 
 	}
 
 	return &admin.IllustrationResult{DrawingID: result.ID, URL: result.URL}, nil
+}
+
+// GetDrawing возвращает адрес сохранённого рисунка по идентификатору.
+func (a theoryIllustrationAdapter) GetDrawing(ctx context.Context, id uuid.UUID) (*admin.IllustrationResult, error) {
+	result, err := a.tools.GetDrawing(ctx, id)
+	if err != nil {
+		if errors.Is(err, tools.ErrNotFound) {
+			return nil, admin.ErrDrawingNotFound
+		}
+
+		return nil, fmt.Errorf("получить рисунок: %w", err)
+	}
+
+	return &admin.IllustrationResult{DrawingID: result.ID, URL: result.URL}, nil
+}
+
+// DeleteDrawing удаляет рисунок с проверкой ссылок инструмента.
+func (a theoryIllustrationAdapter) DeleteDrawing(ctx context.Context, id uuid.UUID) error {
+	if err := a.tools.Delete(ctx, id.String()); err != nil {
+		return fmt.Errorf("удалить рисунок: %w", err)
+	}
+
+	return nil
 }
 
 // DrawingReferences возвращает связанные места для рисунка.

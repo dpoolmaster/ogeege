@@ -29,6 +29,9 @@ var ErrForbidden = errors.New("недостаточно прав")
 // ErrIllustrationFailed возвращается, когда инструмент не смог создать рисунок.
 var ErrIllustrationFailed = errors.New("не удалось сгенерировать иллюстрацию")
 
+// ErrDrawingNotFound возвращается, когда рисунок для подтверждения не найден.
+var ErrDrawingNotFound = errors.New("рисунок не найден")
+
 // IllustrationInput описывает запрос генерации иллюстрации для теории.
 type IllustrationInput struct {
 	Kind    string
@@ -36,7 +39,7 @@ type IllustrationInput struct {
 	Caption string
 }
 
-// IllustrationResult — созданный рисунок для вставки в черновик.
+// IllustrationResult — созданный или сохранённый рисунок инструмента.
 type IllustrationResult struct {
 	DrawingID uuid.UUID
 	URL       string
@@ -49,8 +52,25 @@ type IllustrationGenerator interface {
 	GenerateIllustration(ctx context.Context, in IllustrationInput, userID uuid.UUID) (*IllustrationResult, error)
 }
 
-// TheoryIllustrationResult описывает итог генерации одной иллюстрации.
+// DrawingLibrary предоставляет доступ к сохранённым рисункам инструмента.
+// Интерфейс объявлен потребителем (admin); реализацию предоставляет tools
+// через адаптер, собранный в cmd/server/main.go.
+type DrawingLibrary interface {
+	GetDrawing(ctx context.Context, id uuid.UUID) (*IllustrationResult, error)
+	DeleteDrawing(ctx context.Context, id uuid.UUID) error
+}
+
+// TheoryIllustrationResult описывает созданный рисунок для превью.
 type TheoryIllustrationResult struct {
+	DrawingID uuid.UUID
+	URL       string
+	Kind      string
+	Caption   string
+}
+
+// TheoryIllustrationConfirmResult описывает черновик после подтверждения
+// иллюстрации.
+type TheoryIllustrationConfirmResult struct {
 	Theory        *content.Theory
 	ContentMD     string
 	Illustrations []content.TheoryIllustration

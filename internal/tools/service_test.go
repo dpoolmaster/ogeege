@@ -752,6 +752,45 @@ func TestDelete(t *testing.T) {
 	})
 }
 
+func TestGetDrawing(t *testing.T) {
+	t.Run("рисунок найден и содержит адрес", func(t *testing.T) {
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		repo.drawings[id] = &Drawing{
+			ID: id, StorageKey: DrawingKey(id), Kind: KindGraph,
+			Caption: "График", Source: SourceTheory,
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		result, err := service.GetDrawing(context.Background(), id)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if result.ID != id || result.URL != "/drawings/"+id.String()+".svg" {
+			t.Fatalf("рисунок = %+v", result)
+		}
+		if result.Kind != KindGraph || result.Caption != "График" || result.Source != SourceTheory {
+			t.Fatalf("поля рисунка = %+v", result)
+		}
+	})
+
+	t.Run("рисунок не найден", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+
+		if _, err := service.GetDrawing(context.Background(), uuid.Must(uuid.NewV7())); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ожидалась ошибка ErrNotFound, получено %v", err)
+		}
+	})
+
+	t.Run("некорректный идентификатор", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+
+		if _, err := service.GetDrawing(context.Background(), uuid.Nil); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ожидалась ошибка ErrInvalid, получено %v", err)
+		}
+	})
+}
+
 func TestListDrawings(t *testing.T) {
 	t.Run("страница рисунков", func(t *testing.T) {
 		repo := newFakeRepository()

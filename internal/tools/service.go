@@ -238,6 +238,24 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 	return resultFor(id, kind, caption, source), nil
 }
 
+// GetDrawing возвращает сохранённый рисунок по идентификатору вместе с
+// публичным адресом для вставки в текст.
+func (s *Service) GetDrawing(ctx context.Context, id uuid.UUID) (*DrawingResult, error) {
+	if id == uuid.Nil {
+		return nil, fmt.Errorf("%w: некорректный идентификатор рисунка", ErrInvalid)
+	}
+	if s.repo == nil {
+		return nil, errors.New("инструмент рисунков не настроен")
+	}
+
+	drawing, err := s.repo.GetDrawing(ctx, s.db, id)
+	if err != nil {
+		return nil, fmt.Errorf("прочитать рисунок: %w", err)
+	}
+
+	return resultFor(drawing.ID, drawing.Kind, drawing.Caption, drawing.Source), nil
+}
+
 // Delete удаляет рисунок по идентификатору из адреса запроса.
 //
 // Строка проверяется как UUID и превращается в ключ хранилища по строгому

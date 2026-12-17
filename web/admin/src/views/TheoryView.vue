@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { illustrationKindLabel } from '../labels'
+import { markerSignature, parseIllustrations, rewriteIllustrationBrief } from '../illustrations'
 import { orderTopicsForTree, topicOptionLabel } from '../topics'
 import Editor from '../components/Editor.vue'
 import TopicSelect from '../components/TopicSelect.vue'
@@ -23,8 +24,10 @@ let topicBarObserver = null
 
 const generating = ref(false)
 const generatingIndex = ref(-1)
+const generatingAction = ref('')
 const generationProgress = ref('')
-const generationError = ref({ index: null, message: '' })
+const generationError = ref({ index: null, message: '', action: 'generate' })
+const previews = ref({})
 
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) || null)
 
@@ -33,7 +36,19 @@ const illustrations = computed(() => {
   if (!item || item.status !== 'draft') {
     return []
   }
-  return Array.isArray(item.illustrations) ? item.illustrations : []
+  const markers = parseIllustrations(content.value)
+  const counts = new Map()
+  return markers.map((marker) => {
+    const signature = markerSignature(marker)
+    const occurrence = counts.get(signature) || 0
+    counts.set(signature, occurrence + 1)
+    return {
+      ...marker,
+      signature,
+      occurrence,
+      key: `${signature}#${occurrence}`
+    }
+  })
 })
 
 const groups = computed(() => {
@@ -63,6 +78,102 @@ function toOptions(sorted) {
     label: topicOptionLabel(topic),
     bold: topic.node_type === 'topic'
   }))
+}
+
+function resetGenerationState() {
+  generationError.value = { index: null, message: '', action: 'generate' }
+  generationProgress.value = ''
+}
+
+function deleteDrawingBestEffort(drawingId) {
+  if (!drawingId) {
+    return
+  }
+  api(`/admin/tools/drawings/${drawingId}`, { method: 'DELETE' }).catch(() => {})
+}
+
+function clearPreviews() {
+  const current = previews.value
+  previews.value = {}
+  for (const preview of Object.values(current)) {
+    deleteDrawingBestEffort(preview.drawingId)
+  }
+}
+
+function removePreview(key, deleteDrawing = true) {
+  const preview = previews.value[key]
+  if (!preview) {
+    return
+  }
+  const next = { ...previews.value }
+  delete next[key]
+  previews.value = next
+  if (deleteDrawing) {
+    deleteDrawingBestEffort(preview.drawingId)
+  }
+}
+
+function reconcilePreviews(markers) {
+  const markerGroups = new Map()
+  for (const marker of markers) {
+    if (!markerGroups.has(marker.signature)) {
+      markerGroups.set(marker.signature, [])
+    }
+    markerGroups.get(marker.signature).push(marker)
+  }
+
+  const previewGroups = new Map()
+  for (const [key, preview] of Object.entries(previews.value)) {
+    const signature = preview.signature || key.slice(0, key.lastIndexOf('#'))
+    if (!previewGroups.has(signature)) {
+      previewGroups.set(signature, [])
+    }
+    previewGroups.get(signature).push({ key, preview })
+  }
+
+  const next = {}
+  const orphanIds = []
+  for (const [signature, group] of previewGroups) {
+    group.sort((a, b) => (a.preview.occurrence || 0) - (b.preview.occurrence || 0))
+    const markerGroup = markerGroups.get(signature) || []
+    markerGroup.forEach((marker, index) => {
+      const entry = group[index]
+      if (entry) {
+        next[marker.key] = {
+          ...entry.preview,
+          signature,
+          occurrence: marker.occurrence
+        }
+      }
+    })
+    for (let index = markerGroup.length; index < group.length; index += 1) {
+      orphanIds.push(group[index].preview.drawingId)
+    }
+  }
+
+  previews.value = next
+  for (const drawingId of orphanIds) {
+    deleteDrawingBestEffort(drawingId)
+  }
+}
+
+watch(illustrations, (markers) => {
+  reconcilePreviews(markers)
+})
+
+function updateIllustrationBrief(marker, value) {
+  if (generating.value) {
+    return
+  }
+  const nextContent = rewriteIllustrationBrief(content.value, marker.index, value)
+  if (nextContent === content.value) {
+    return
+  }
+  removePreview(marker.key)
+  content.value = nextContent
+  if (generationError.value.index === marker.index) {
+    resetGenerationState()
+  }
 }
 
 async function loadCatalog() {
@@ -115,7 +226,8 @@ async function load() {
     return
   }
   error.value = ''
-  generationError.value = { index: null, message: '' }
+  clearPreviews()
+  resetGenerationState()
   try {
     await loadVersions()
     await loadActive()
@@ -129,7 +241,8 @@ async function loadDraft(draft) {
     return
   }
   error.value = ''
-  generationError.value = { index: null, message: '' }
+  clearPreviews()
+  resetGenerationState()
   try {
     await loadVersions()
     content.value = draft
@@ -151,9 +264,10 @@ function selectVersion(item) {
   if (generating.value) {
     return
   }
+  clearPreviews()
   content.value = item.content_md || ''
   selectedId.value = item.id
-  generationError.value = { index: null, message: '' }
+  resetGenerationState()
 }
 
 async function create() {
@@ -215,39 +329,123 @@ async function updateVersion() {
   }
 }
 
+function previewFromResponse(response, marker) {
+  return {
+    drawingId: response.drawing_id,
+    url: response.url,
+    kind: response.kind,
+    caption: response.caption,
+    signature: marker.signature,
+    occurrence: marker.occurrence
+  }
+}
+
 async function generateIllustration(index) {
   if (generating.value || !selected.value || selected.value.status !== 'draft') {
     return
   }
   error.value = ''
-  generationError.value = { index: null, message: '' }
+  resetGenerationState()
   generating.value = true
   generatingIndex.value = index
+  generatingAction.value = 'generate'
   generationProgress.value = 'Сохранение черновика...'
   try {
     if (!(await saveDraftEdits())) {
+      generationError.value = {
+        index,
+        message: error.value || 'Не удалось сохранить черновик',
+        action: 'generate'
+      }
       return
     }
-    const markers = illustrations.value
-    if (index < 0 || index >= markers.length) {
-      generationError.value = { index: null, message: 'Маркер иллюстрации не найден: обновите черновик' }
+    reconcilePreviews(illustrations.value)
+    const marker = illustrations.value[index]
+    if (!marker) {
+      generationError.value = { index: null, message: 'Маркер иллюстрации не найден: обновите черновик', action: 'generate' }
       return
     }
-    generationProgress.value = `Иллюстрация ${index + 1} из ${markers.length}`
+    const existing = previews.value[marker.key] || null
+    generationProgress.value = `Иллюстрация ${index + 1} из ${illustrations.value.length}`
+    const body = { index }
+    if (existing) {
+      body.replace_drawing_id = existing.drawingId
+    }
     const response = await api(`/admin/theory/${selected.value.id}/illustrations`, {
       method: 'POST',
-      body: JSON.stringify({ index })
+      body: JSON.stringify(body)
     })
+    const current = illustrations.value[index] || marker
+    previews.value = {
+      ...previews.value,
+      [current.key]: previewFromResponse(response, current)
+    }
+  } catch (err) {
+    generationError.value = {
+      index,
+      message: err.message || 'Не удалось сгенерировать иллюстрацию',
+      action: 'generate'
+    }
+  } finally {
+    generating.value = false
+    generatingIndex.value = -1
+    generatingAction.value = ''
+    generationProgress.value = ''
+  }
+}
+
+async function confirmIllustration(index) {
+  if (generating.value || !selected.value || selected.value.status !== 'draft') {
+    return
+  }
+  error.value = ''
+  resetGenerationState()
+  generating.value = true
+  generatingIndex.value = index
+  generatingAction.value = 'confirm'
+  generationProgress.value = 'Сохранение черновика...'
+  try {
+    if (!(await saveDraftEdits())) {
+      generationError.value = {
+        index,
+        message: error.value || 'Не удалось сохранить черновик',
+        action: 'confirm'
+      }
+      return
+    }
+    reconcilePreviews(illustrations.value)
+    const marker = illustrations.value[index]
+    if (!marker) {
+      generationError.value = { index: null, message: 'Маркер иллюстрации не найден: обновите черновик', action: 'confirm' }
+      return
+    }
+    const preview = previews.value[marker.key]
+    if (!preview) {
+      generationError.value = {
+        index,
+        message: 'Превью иллюстрации не найдено: сгенерируйте рисунок заново',
+        action: 'generate'
+      }
+      return
+    }
+    generationProgress.value = `Подтверждение иллюстрации ${index + 1} из ${illustrations.value.length}`
+    const response = await api(`/admin/theory/${selected.value.id}/illustrations/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ index, drawing_id: preview.drawingId })
+    })
+    removePreview(marker.key, false)
     content.value = response.content_md || ''
     await loadVersions()
   } catch (err) {
     generationError.value = {
       index,
-      message: err.message || 'Не удалось сгенерировать иллюстрацию'
+      message: err.message || 'Не удалось подтвердить иллюстрацию',
+      action: 'confirm'
     }
   } finally {
     generating.value = false
     generatingIndex.value = -1
+    generatingAction.value = ''
     generationProgress.value = ''
   }
 }
@@ -257,41 +455,46 @@ async function generateAllIllustrations() {
     return
   }
   error.value = ''
-  generationError.value = { index: null, message: '' }
+  resetGenerationState()
   generating.value = true
+  generatingAction.value = 'all'
   generationProgress.value = 'Сохранение черновика...'
   try {
     if (!(await saveDraftEdits())) {
-      return
-    }
-    const initial = illustrations.value.length
-    if (initial === 0) {
-      return
-    }
-    let generated = 0
-    for (;;) {
-      if (!illustrations.value.length) {
-        break
+      generationError.value = {
+        index: null,
+        message: error.value || 'Не удалось сохранить черновик',
+        action: 'generate'
       }
-      generationProgress.value = `Иллюстрация ${generated + 1} из ${initial}`
+      return
+    }
+    reconcilePreviews(illustrations.value)
+    const total = illustrations.value.length
+    if (total === 0) {
+      return
+    }
+    for (let index = 0; index < total; index += 1) {
+      const marker = illustrations.value[index]
+      if (!marker || previews.value[marker.key]) {
+        continue
+      }
+      generatingIndex.value = index
+      generationProgress.value = `Иллюстрация ${index + 1} из ${total}`
       try {
         const response = await api(`/admin/theory/${selected.value.id}/illustrations`, {
           method: 'POST',
-          body: JSON.stringify({ index: 0 })
+          body: JSON.stringify({ index })
         })
-        content.value = response.content_md || ''
-        generated += 1
-        await loadVersions()
-        const remaining = Number.isInteger(response.remaining)
-          ? response.remaining
-          : (response.illustrations || []).length
-        if (remaining === 0) {
-          break
+        const current = illustrations.value[index] || marker
+        previews.value = {
+          ...previews.value,
+          [current.key]: previewFromResponse(response, current)
         }
       } catch (err) {
         generationError.value = {
-          index: 0,
-          message: err.message || 'Не удалось сгенерировать иллюстрацию'
+          index,
+          message: err.message || 'Не удалось сгенерировать иллюстрацию',
+          action: 'generate'
         }
         break
       }
@@ -299,16 +502,21 @@ async function generateAllIllustrations() {
   } finally {
     generating.value = false
     generatingIndex.value = -1
+    generatingAction.value = ''
     generationProgress.value = ''
   }
 }
 
 function retryFailedIllustration() {
-  const index = generationError.value.index
+  const { index, action } = generationError.value
   if (index === null || index < 0) {
     return
   }
-  generateIllustration(index)
+  if (action === 'confirm') {
+    confirmIllustration(index)
+  } else {
+    generateIllustration(index)
+  }
 }
 
 async function publish(item) {
@@ -349,6 +557,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   topicBarObserver?.disconnect()
+  clearPreviews()
 })
 </script>
 
@@ -380,43 +589,67 @@ onBeforeUnmount(() => {
           :disabled="generating"
           @click="generateAllIllustrations"
         >
-          {{ generating ? 'Выполняется...' : 'Сгенерировать все' }}
+          {{ generating && generatingAction === 'all' ? 'Выполняется...' : 'Сгенерировать все' }}
         </button>
       </div>
       <p v-if="generating" class="admin-hint" role="status" aria-live="polite">{{ generationProgress }}</p>
       <p v-if="generationError.index === null && generationError.message" class="admin-error" role="alert">
         {{ generationError.message }}
-        <button type="button" class="secondary" :disabled="generating" @click="retryFailedIllustration">
-          Повторить
-        </button>
       </p>
       <ul class="theory-illustrations__list">
-        <li v-for="item in illustrations" :key="item.index" class="theory-illustrations__item">
+        <li v-for="item in illustrations" :key="item.key" class="theory-illustrations__item">
           <div class="theory-illustrations__meta">
             <strong>{{ illustrationKindLabel(item.kind) }}</strong>
             <span>{{ item.caption || 'Подпись не заполнена' }}</span>
           </div>
-          <p class="admin-hint">{{ item.brief || 'Описание не заполнено' }}</p>
+          <label class="theory-illustrations__brief">
+            <span>Описание</span>
+            <textarea
+              :value="item.brief"
+              rows="3"
+              :disabled="generating"
+              @input="updateIllustrationBrief(item, $event.target.value)"
+            ></textarea>
+          </label>
+          <div v-if="previews[item.key]" class="theory-illustrations__preview">
+            <img :src="previews[item.key].url" :alt="item.caption || 'Превью иллюстрации'" />
+          </div>
           <p
             v-if="generationError.index === item.index && generationError.message"
             class="admin-error"
             role="alert"
           >
             {{ generationError.message }}
+            <button type="button" class="secondary" :disabled="generating" @click="retryFailedIllustration">
+              Повторить
+            </button>
           </p>
-          <button
-            type="button"
-            :disabled="generating"
-            @click="generateIllustration(item.index)"
-          >
-            {{
-              generatingIndex === item.index
-                ? 'Генерация...'
-                : generationError.index === item.index
-                  ? 'Повторить'
+          <div class="theory-illustrations__actions">
+            <button
+              type="button"
+              :disabled="generating"
+              @click="generateIllustration(item.index)"
+            >
+              {{
+                generating && generatingAction === 'generate' && generatingIndex === item.index
+                  ? 'Генерация...'
                   : 'Сгенерировать'
-            }}
-          </button>
+              }}
+            </button>
+            <button
+              v-if="previews[item.key]"
+              type="button"
+              class="secondary"
+              :disabled="generating"
+              @click="confirmIllustration(item.index)"
+            >
+              {{
+                generating && generatingAction === 'confirm' && generatingIndex === item.index
+                  ? 'Подтверждение...'
+                  : 'Подтвердить'
+              }}
+            </button>
+          </div>
         </li>
       </ul>
     </section>

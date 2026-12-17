@@ -220,6 +220,7 @@ type Service struct {
 	learning      LearningAdmin
 	sessions      SessionInspector
 	illustrations IllustrationGenerator
+	drawings      DrawingLibrary
 	store         storage.Store
 	repo          Repository
 	database      db.Querier
@@ -270,6 +271,11 @@ func (s *Service) SetTextGenerator(generator TextGenerator) {
 // SetIllustrationGenerator подключает генерацию иллюстраций теории.
 func (s *Service) SetIllustrationGenerator(generator IllustrationGenerator) {
 	s.illustrations = generator
+}
+
+// SetDrawingLibrary подключает библиотеку рисунков инструмента.
+func (s *Service) SetDrawingLibrary(library DrawingLibrary) {
+	s.drawings = library
 }
 
 // SetMetricsProviders подключает счётчики платформы для раздела метрик.

@@ -79,6 +79,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.PATCH("/theory/:id", h.updateTheory)
 	group.POST("/theory/:id/publish", h.publishTheory)
 	group.POST("/theory/:id/illustrations", h.generateTheoryIllustration)
+	group.POST("/theory/:id/illustrations/confirm", h.confirmTheoryIllustration)
 
 	group.GET("/tasks", h.listTasks)
 	group.POST("/tasks", h.createTask)
@@ -941,11 +942,62 @@ func (h *Handler) generateTheoryIllustration(c *gin.Context) {
 		})
 		return
 	}
+	var replaceDrawingID *uuid.UUID
+	if req.ReplaceDrawingID != nil && strings.TrimSpace(*req.ReplaceDrawingID) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*req.ReplaceDrawingID))
+		if err != nil {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+				"replace_drawing_id": "некорректный идентификатор рисунка",
+			})
+			return
+		}
+		replaceDrawingID = &parsed
+	}
 	actor, ok := h.actor(c)
 	if !ok {
 		return
 	}
-	result, err := h.service.GenerateTheoryIllustration(c.Request.Context(), actor, id, *req.Index)
+	result, err := h.service.GenerateTheoryIllustration(c.Request.Context(), actor, id, *req.Index, replaceDrawingID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, theoryIllustrationGenerateResponse{
+		DrawingID: result.DrawingID,
+		URL:       result.URL,
+		Kind:      result.Kind,
+		Caption:   result.Caption,
+	})
+}
+
+func (h *Handler) confirmTheoryIllustration(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req theoryIllustrationConfirmRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	if req.Index == nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите индекс маркера иллюстрации",
+		})
+		return
+	}
+	drawingID, err := uuid.Parse(strings.TrimSpace(req.DrawingID))
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"drawing_id": "некорректный идентификатор рисунка",
+		})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.ConfirmTheoryIllustration(c.Request.Context(), actor, id, *req.Index, drawingID)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -2366,6 +2418,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	case errors.Is(err, ErrIllustrationFailed):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "illustration_failed", err.Error())
+	case errors.Is(err, ErrDrawingNotFound):
+		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Рисунок не найден")
 	case errors.Is(err, content.ErrSubtopicGenerationUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
 	case errors.Is(err, content.ErrTheoryGenerationUnavailable):
