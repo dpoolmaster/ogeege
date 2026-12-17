@@ -211,20 +211,21 @@ type SessionInspector interface {
 
 // Service содержит сценарии администрирования и аудита.
 type Service struct {
-	content  ContentAdmin
-	users    UserAdmin
-	accounts AccountDeleter
-	prompts  PromptAdmin
-	text     TextGenerator
-	reviews  ReviewAdmin
-	learning LearningAdmin
-	sessions SessionInspector
-	store    storage.Store
-	repo     Repository
-	database db.Querier
-	tx       TxManager
-	clock    clock.Clock
-	logger   *slog.Logger
+	content       ContentAdmin
+	users         UserAdmin
+	accounts      AccountDeleter
+	prompts       PromptAdmin
+	text          TextGenerator
+	reviews       ReviewAdmin
+	learning      LearningAdmin
+	sessions      SessionInspector
+	illustrations IllustrationGenerator
+	store         storage.Store
+	repo          Repository
+	database      db.Querier
+	tx            TxManager
+	clock         clock.Clock
+	logger        *slog.Logger
 
 	userCounter    UserCounter
 	sessionCounter SessionCounter
@@ -264,6 +265,11 @@ func (s *Service) SetSessionInspector(inspector SessionInspector) {
 // SetTextGenerator подключает генерацию текста по готовому промпту.
 func (s *Service) SetTextGenerator(generator TextGenerator) {
 	s.text = generator
+}
+
+// SetIllustrationGenerator подключает генерацию иллюстраций теории.
+func (s *Service) SetIllustrationGenerator(generator IllustrationGenerator) {
+	s.illustrations = generator
 }
 
 // SetMetricsProviders подключает счётчики платформы для раздела метрик.
@@ -874,7 +880,7 @@ func (s *Service) GenerateTheory(ctx context.Context, actor Actor, topicID uuid.
 	// Копия сохраняет исходный ответ модели нетронутым: в журнале AI уже
 	// записан сырой ответ провайдера, а в интерфейс уходит нормализованный.
 	normalized := *result
-	normalized.Content = markdown.NormalizeLaTeX(result.Content)
+	normalized.Content = content.NormalizeIllustrations(markdown.NormalizeLaTeX(result.Content))
 	s.recordAudit(ctx, actor, "generate_theory", "topic", &topicID, nil, promptAudit{PromptFile: prompt.PromptFile, Model: result.Model})
 
 	return &normalized, nil
@@ -886,6 +892,7 @@ func (s *Service) CreateTheoryVersion(ctx context.Context, actor Actor, in conte
 		return nil, err
 	}
 
+	in.ContentMD = content.NormalizeIllustrations(in.ContentMD)
 	theory, err := s.content.CreateTheoryVersion(ctx, in)
 	if err != nil {
 		return nil, err
@@ -905,6 +912,7 @@ func (s *Service) UpdateTheory(ctx context.Context, actor Actor, id uuid.UUID, i
 	if err != nil {
 		return nil, err
 	}
+	in.ContentMD = content.NormalizeIllustrations(in.ContentMD)
 	theory, err := s.content.UpdateTheory(ctx, id, in)
 	if err != nil {
 		return nil, err

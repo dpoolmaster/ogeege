@@ -80,6 +80,17 @@ type theoryRequest struct {
 	ContentMD string `json:"content_md" form:"content_md"`
 }
 
+type theoryIllustrationRequest struct {
+	Index *int `json:"index"`
+}
+
+type theoryIllustrationItem struct {
+	Index   int    `json:"index"`
+	Kind    string `json:"kind"`
+	Caption string `json:"caption"`
+	Brief   string `json:"brief"`
+}
+
 type subtopicApplyRequest struct {
 	Answer string `json:"answer"`
 }
@@ -354,14 +365,20 @@ type topicResponse struct {
 }
 
 type theoryResponse struct {
-	ID        uuid.UUID  `json:"id"`
-	TopicID   uuid.UUID  `json:"topic_id"`
-	ContentMD string     `json:"content_md"`
-	Version   int        `json:"version"`
-	Status    string     `json:"status"`
-	UpdatedBy *uuid.UUID `json:"updated_by"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID            uuid.UUID                `json:"id"`
+	TopicID       uuid.UUID                `json:"topic_id"`
+	ContentMD     string                   `json:"content_md"`
+	Version       int                      `json:"version"`
+	Status        string                   `json:"status"`
+	UpdatedBy     *uuid.UUID               `json:"updated_by"`
+	CreatedAt     time.Time                `json:"created_at"`
+	UpdatedAt     time.Time                `json:"updated_at"`
+	Illustrations []theoryIllustrationItem `json:"illustrations"`
+}
+
+type theoryIllustrationResponse struct {
+	theoryResponse
+	Remaining int `json:"remaining"`
 }
 
 type taskResponse struct {
@@ -605,9 +622,18 @@ func toTopicResponses(topics []content.Topic) []topicResponse {
 }
 
 func toTheoryResponse(theory *content.Theory) theoryResponse {
+	markers := content.ParseIllustrations(theory.ContentMD)
+	illustrations := make([]theoryIllustrationItem, 0, len(markers))
+	for index, marker := range markers {
+		illustrations = append(illustrations, theoryIllustrationItem{
+			Index: index, Kind: marker.Kind, Caption: marker.Caption, Brief: marker.Brief,
+		})
+	}
+
 	return theoryResponse{
 		ID: theory.ID, TopicID: theory.TopicID, ContentMD: theory.ContentMD, Version: theory.Version,
 		Status: string(theory.Status), UpdatedBy: theory.UpdatedBy, CreatedAt: theory.CreatedAt, UpdatedAt: theory.UpdatedAt,
+		Illustrations: illustrations,
 	}
 }
 

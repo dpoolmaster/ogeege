@@ -68,6 +68,18 @@ func TestEmbeddedPromptsEscapePercent(t *testing.T) {
 			path: "prompts/geometric_picture.md",
 			want: []string{`\%`, `btex $50\%$ etex`, "btex ... etex", "как комментарий"},
 		},
+		{
+			path: "prompts/illustration-chart.md",
+			want: []string{`\%`, `btex $50\%$ etex`, "btex ... etex", "как комментарий"},
+		},
+		{
+			path: "prompts/illustration-graph.md",
+			want: []string{`\%`, `btex $50\%$ etex`, "btex ... etex", "как комментарий"},
+		},
+		{
+			path: "prompts/illustration-scheme.md",
+			want: []string{`\%`, `btex $50\%$ etex`, "btex ... etex", "как комментарий"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -99,9 +111,36 @@ func TestEmbeddedTheoryPromptHasSubstitutions(t *testing.T) {
 			t.Fatalf("в промпте нет подстановки %s", placeholder)
 		}
 	}
-	for _, want := range []string{"Markdown", "LaTeX", "жирный", "курсив", "заголовки", "списки", "блоки кода", "только текст теории"} {
+	for _, want := range []string{
+		"Markdown", "LaTeX", "жирный", "курсив", "заголовки", "списки", "блоки кода", "только текст теории",
+		"```illustration", "kind:", "caption:", "brief:", "geometry", "chart", "graph", "scheme", "MetaPost",
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("в промпте нет требования %q", want)
 		}
+	}
+}
+
+func TestEmbeddedIllustrationPromptsHaveDescriptionPlaceholder(t *testing.T) {
+	for _, path := range []string{
+		"prompts/illustration-chart.md",
+		"prompts/illustration-graph.md",
+		"prompts/illustration-scheme.md",
+	} {
+		t.Run(path, func(t *testing.T) {
+			content, err := Resolve(path)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			text := string(content)
+			if !strings.Contains(text, "{{task_text}}") {
+				t.Fatal("в промпте нет подстановки {{task_text}}")
+			}
+			for _, want := range []string{"MetaPost", "z.A", "=", "dot", "setbounds", "btex ... etex", "outputformat"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("в промпте нет требования %q", want)
+				}
+			}
+		})
 	}
 }

@@ -1,0 +1,154 @@
+package content
+
+import (
+	"strings"
+
+	"oge-ege/internal/shared/markdown"
+)
+
+// MaxTheoryIllustrations — максимальное число маркеров иллюстраций в теории.
+const MaxTheoryIllustrations = 5
+
+const illustrationFenceOpen = "```illustration"
+
+// TheoryIllustration описывает маркер иллюстрации в тексте теории.
+//
+// Start и End — байтовые границы всего fenced-блока в исходном тексте
+// (End не включает завершающий перевод строки), чтобы заменить маркер на
+// Markdown-изображение без пересборки остального текста.
+type TheoryIllustration struct {
+	Kind    string
+	Caption string
+	Brief   string
+	Start   int
+	End     int
+}
+
+// Complete сообщает, заполнены ли обязательные поля маркера.
+func (i TheoryIllustration) Complete() bool {
+	return strings.TrimSpace(i.Kind) != "" &&
+		strings.TrimSpace(i.Caption) != "" &&
+		strings.TrimSpace(i.Brief) != ""
+}
+
+// ParseIllustrations находит все маркеры иллюстраций в тексте теории.
+//
+// Маркер ищется по строкам, поэтому байтовые границы точны даже при
+// многобайтовых символах. Незакрытый блок считается маркером до конца текста:
+// он всё равно блокирует публикацию и позволяет методисту увидеть проблему.
+func ParseIllustrations(contentMD string) []TheoryIllustration {
+	var (
+		markers []TheoryIllustration
+		current *TheoryIllustration
+	)
+
+	forEachLine(contentMD, func(start, contentEnd, _ int) {
+		line := strings.TrimRight(contentMD[start:contentEnd], "\r")
+		trimmed := strings.TrimSpace(line)
+
+		if current == nil {
+			if trimmed == illustrationFenceOpen {
+				current = &TheoryIllustration{Start: start}
+			}
+			return
+		}
+
+		if trimmed == "```" {
+			current.End = contentEnd
+			markers = append(markers, *current)
+			current = nil
+			return
+		}
+
+		key, value, ok := strings.Cut(trimmed, ":")
+		if !ok {
+			return
+		}
+		value = strings.TrimSpace(value)
+		switch strings.TrimSpace(key) {
+		case "kind":
+			if current.Kind == "" {
+				current.Kind = value
+			}
+		case "caption":
+			if current.Caption == "" {
+				current.Caption = value
+			}
+		case "brief":
+			if current.Brief == "" {
+				current.Brief = value
+			}
+		}
+	})
+
+	if current != nil {
+		current.End = len(contentMD)
+		markers = append(markers, *current)
+	}
+
+	return markers
+}
+
+// HasIllustrations сообщает, есть ли в тексте маркеры иллюстраций.
+func HasIllustrations(contentMD string) bool {
+	return len(ParseIllustrations(contentMD)) > 0
+}
+
+// NormalizeIllustrations оставляет в тексте первые три маркера иллюстраций,
+// удаляя лишние блоки.
+func NormalizeIllustrations(contentMD string) string {
+	markers := ParseIllustrations(contentMD)
+	if len(markers) <= MaxTheoryIllustrations {
+		return contentMD
+	}
+
+	var out strings.Builder
+	out.Grow(len(contentMD))
+	cursor := 0
+	for _, marker := range markers[MaxTheoryIllustrations:] {
+		if marker.Start < cursor {
+			continue
+		}
+		out.WriteString(contentMD[cursor:marker.Start])
+		end := marker.End
+		if end < len(contentMD) && contentMD[end] == '\r' {
+			end++
+		}
+		if end < len(contentMD) && contentMD[end] == '\n' {
+			end++
+		}
+		cursor = end
+	}
+	out.WriteString(contentMD[cursor:])
+
+	return out.String()
+}
+
+// EscapeIllustrationCaption экранирует подпись иллюстрации для alt-текста
+// Markdown-изображения.
+func EscapeIllustrationCaption(caption string) string {
+	return markdown.EscapeImageAlt(caption)
+}
+
+// forEachLine перебирает строки текста, передавая байтовые границы начала
+// строки, конца содержимого без перевода строки и начала следующей строки.
+func forEachLine(text string, fn func(start, contentEnd, next int)) {
+	for start := 0; start < len(text); {
+		rel := strings.IndexByte(text[start:], '\n')
+		if rel < 0 {
+			contentEnd := len(text)
+			if contentEnd > start && text[contentEnd-1] == '\r' {
+				contentEnd--
+			}
+			fn(start, contentEnd, len(text))
+			return
+		}
+		newline := start + rel
+		contentEnd := newline
+		if contentEnd > start && text[contentEnd-1] == '\r' {
+			contentEnd--
+		}
+		fn(start, contentEnd, newline+1)
+		start = newline + 1
+	}
+}

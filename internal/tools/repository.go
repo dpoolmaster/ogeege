@@ -16,11 +16,14 @@ INSERT INTO tools.drawings (
     id,
     storage_key,
     task_text,
+    kind,
+    caption,
+    source,
     source_mp,
     svg_size,
     created_by,
     created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 const getDrawingQuery = `
@@ -28,6 +31,9 @@ SELECT
     id,
     storage_key,
     task_text,
+    kind,
+    caption,
+    source,
     source_mp,
     svg_size,
     created_by,
@@ -41,6 +47,9 @@ SELECT
     id,
     storage_key,
     task_text,
+    kind,
+    caption,
+    source,
     source_mp,
     svg_size,
     created_by,
@@ -59,6 +68,9 @@ SELECT
     id,
     storage_key,
     task_text,
+    kind,
+    caption,
+    source,
     source_mp,
     svg_size,
     created_by,
@@ -68,9 +80,33 @@ ORDER BY created_at DESC, id DESC
 LIMIT $1 OFFSET $2
 `
 
+const listDrawingsPageBySourceQuery = `
+SELECT
+    id,
+    storage_key,
+    task_text,
+    kind,
+    caption,
+    source,
+    source_mp,
+    svg_size,
+    created_by,
+    created_at
+FROM tools.drawings
+WHERE source = $3
+ORDER BY created_at DESC, id DESC
+LIMIT $1 OFFSET $2
+`
+
 const countDrawingsQuery = `
 SELECT COUNT(*)
 FROM tools.drawings
+`
+
+const countDrawingsBySourceQuery = `
+SELECT COUNT(*)
+FROM tools.drawings
+WHERE source = $1
 `
 
 // clearDrawingAuthorQuery отвязывает рисунки от обезличенной учётной записи.
@@ -87,8 +123,8 @@ type DrawingRepository interface {
 	CreateDrawing(ctx context.Context, q db.Querier, drawing *Drawing) error
 	GetDrawing(ctx context.Context, q db.Querier, id uuid.UUID) (*Drawing, error)
 	GetDrawingByKey(ctx context.Context, q db.Querier, storageKey string) (*Drawing, error)
-	ListDrawingsPage(ctx context.Context, q db.Querier, limit, offset int) ([]Drawing, error)
-	CountDrawings(ctx context.Context, q db.Querier) (int, error)
+	ListDrawingsPage(ctx context.Context, q db.Querier, source string, limit, offset int) ([]Drawing, error)
+	CountDrawings(ctx context.Context, q db.Querier, source string) (int, error)
 	DeleteDrawing(ctx context.Context, q db.Querier, id uuid.UUID) error
 	ClearDrawingAuthor(ctx context.Context, q db.Querier, userID uuid.UUID) error
 }
@@ -109,6 +145,9 @@ func (r *PgDrawingRepository) CreateDrawing(ctx context.Context, q db.Querier, d
 		drawing.ID,
 		drawing.StorageKey,
 		drawing.TaskText,
+		drawing.Kind,
+		drawing.Caption,
+		drawing.Source,
 		drawing.SourceMP,
 		drawing.SVGSize,
 		drawing.CreatedBy,
@@ -142,8 +181,16 @@ func (r *PgDrawingRepository) GetDrawingByKey(ctx context.Context, q db.Querier,
 }
 
 // ListDrawingsPage возвращает страницу рисунков от новых к старым.
-func (r *PgDrawingRepository) ListDrawingsPage(ctx context.Context, q db.Querier, limit, offset int) ([]Drawing, error) {
-	rows, err := q.Query(ctx, listDrawingsPageQuery, limit, offset)
+func (r *PgDrawingRepository) ListDrawingsPage(ctx context.Context, q db.Querier, source string, limit, offset int) ([]Drawing, error) {
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if source == "" {
+		rows, err = q.Query(ctx, listDrawingsPageQuery, limit, offset)
+	} else {
+		rows, err = q.Query(ctx, listDrawingsPageBySourceQuery, limit, offset, source)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("выбрать страницу рисунков: %w", err)
 	}
@@ -164,10 +211,19 @@ func (r *PgDrawingRepository) ListDrawingsPage(ctx context.Context, q db.Querier
 	return drawings, nil
 }
 
-// CountDrawings возвращает общее число сохранённых рисунков.
-func (r *PgDrawingRepository) CountDrawings(ctx context.Context, q db.Querier) (int, error) {
-	var total int
-	if err := q.QueryRow(ctx, countDrawingsQuery).Scan(&total); err != nil {
+// CountDrawings возвращает число сохранённых рисунков, при необходимости
+// только указанного источника.
+func (r *PgDrawingRepository) CountDrawings(ctx context.Context, q db.Querier, source string) (int, error) {
+	var (
+		total int
+		err   error
+	)
+	if source == "" {
+		err = q.QueryRow(ctx, countDrawingsQuery).Scan(&total)
+	} else {
+		err = q.QueryRow(ctx, countDrawingsBySourceQuery, source).Scan(&total)
+	}
+	if err != nil {
 		return 0, fmt.Errorf("посчитать рисунки: %w", err)
 	}
 
@@ -198,6 +254,9 @@ func scanDrawing(row pgx.Row) (*Drawing, error) {
 		&drawing.ID,
 		&drawing.StorageKey,
 		&drawing.TaskText,
+		&drawing.Kind,
+		&drawing.Caption,
+		&drawing.Source,
 		&drawing.SourceMP,
 		&drawing.SVGSize,
 		&drawing.CreatedBy,

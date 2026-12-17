@@ -741,6 +741,12 @@ type ImageUsageChecker interface {
 	ImageUsage(ctx context.Context, key string) (int, error)
 }
 
+// DrawingUsageChecker сообщает, сколько снимков сессий ссылаются на рисунок.
+// Интерфейс объявлен потребителем (content); реализуется learning.
+type DrawingUsageChecker interface {
+	DrawingUsage(ctx context.Context, url string) (int, error)
+}
+
 // UsageChecker сообщает, используется ли сущность контента в других модулях.
 // Интерфейс объявлен потребителем (content); реализуется learning и profile.
 type UsageChecker interface {

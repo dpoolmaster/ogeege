@@ -56,6 +56,7 @@ type Service struct {
 	usage         UsageChecker
 	goalUsage     GoalUsageChecker
 	imageUsage    ImageUsageChecker
+	drawingUsage  DrawingUsageChecker
 	forecastUsage ForecastUsageChecker
 	billingUsage  BillingUsageChecker
 }

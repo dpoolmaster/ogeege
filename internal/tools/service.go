@@ -15,23 +15,22 @@ import (
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
+	"oge-ege/internal/shared/markdown"
 	"oge-ege/prompts"
 )
 
 const (
-	// promptPath — встроенный шаблон промпта генерации рисунка.
-	promptPath = "prompts/geometric_picture.md"
-	// promptPlaceholder — плейсхолдер условия задачи в шаблоне.
+	// promptPlaceholder — плейсхолдер описания в шаблонах промптов.
 	promptPlaceholder = "{{task_text}}"
 	// drawingPrefix — префикс ключей рисунков в объектном хранилище.
 	drawingPrefix = "drawings/"
-	// maxTaskText ограничивает условие задачи: длинный текст не улучшает
+	// maxTaskText ограничивает описание: длинный текст не улучшает
 	// рисунок, но раздувает промпт и журнал AI.
 	maxTaskText = 4000
 	// SVGContentType — тип содержимого сохранённого рисунка.
 	SVGContentType = "image/svg+xml"
-	// MarkdownPrefix — подпись рисунка в коде для вставки в Markdown.
-	MarkdownPrefix = "![Рисунок к задаче]"
+	// MarkdownPrefix — подпись ручного рисунка в коде для вставки в Markdown.
+	MarkdownPrefix = "![" + DefaultCaption + "]"
 	// DefaultPageSize — размер страницы списка рисунков по умолчанию.
 	DefaultPageSize = 20
 	// MaxPageSize — предел размера страницы списка рисунков.
@@ -64,19 +63,21 @@ type Options struct {
 	Renderer   Renderer
 	Clock      clock.Clock
 	Prompts    PromptLoader
+	References ReferenceChecker
 	Logger     *slog.Logger
 }
 
 // Service содержит сценарии инструмента рисунков.
 type Service struct {
-	repo     DrawingRepository
-	db       db.Querier
-	store    ObjectStore
-	ai       TextGenerator
-	renderer Renderer
-	clock    clock.Clock
-	prompts  PromptLoader
-	logger   *slog.Logger
+	repo       DrawingRepository
+	db         db.Querier
+	store      ObjectStore
+	ai         TextGenerator
+	renderer   Renderer
+	clock      clock.Clock
+	prompts    PromptLoader
+	references ReferenceChecker
+	logger     *slog.Logger
 }
 
 // NewService создаёт сервис инструмента рисунков.
@@ -87,14 +88,15 @@ func NewService(opts Options) *Service {
 	}
 
 	return &Service{
-		repo:     opts.Repository,
-		db:       opts.DB,
-		store:    opts.Store,
-		ai:       opts.AI,
-		renderer: opts.Renderer,
-		clock:    opts.Clock,
-		prompts:  loader,
-		logger:   opts.Logger,
+		repo:       opts.Repository,
+		db:         opts.DB,
+		store:      opts.Store,
+		ai:         opts.AI,
+		renderer:   opts.Renderer,
+		clock:      opts.Clock,
+		prompts:    loader,
+		references: opts.References,
+		logger:     opts.Logger,
 	}
 }
 
@@ -103,13 +105,21 @@ type DrawingResult struct {
 	ID       uuid.UUID
 	URL      string
 	Markdown string
+	Kind     string
+	Caption  string
+	Source   string
 }
 
-// Generate превращает условие задачи в сохранённый SVG-рисунок.
-//
-// Сценарий синхронный: модель получает подставленный промпт, ответ очищается
-// от markdown-ограждений, mpost строит SVG во временном каталоге, результат
-// проходит allowlist-очистку и только после этого попадает в хранилище.
+// GenerateInput описывает структурированный запрос генерации рисунка.
+type GenerateInput struct {
+	Kind    string
+	Brief   string
+	Caption string
+	Source  string
+}
+
+// Generate превращает условие задачи в сохранённый SVG-рисунок с
+// параметрами ручного сценария по умолчанию.
 func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUID) (*DrawingResult, error) {
 	taskText = strings.TrimSpace(taskText)
 	if taskText == "" {
@@ -118,6 +128,45 @@ func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUI
 	if len([]rune(taskText)) > maxTaskText {
 		return nil, fmt.Errorf("%w: условие задачи длиннее %d символов", ErrInvalid, maxTaskText)
 	}
+
+	return s.GenerateDrawing(ctx, GenerateInput{
+		Kind:    DefaultKind,
+		Brief:   taskText,
+		Caption: DefaultCaption,
+		Source:  DefaultSource,
+	}, userID)
+}
+
+// GenerateDrawing превращает структурированный запрос в сохранённый SVG-рисунок.
+//
+// Сценарий синхронный: модель получает подставленный промпт, ответ очищается
+// от markdown-ограждений, mpost строит SVG во временном каталоге, результат
+// проходит allowlist-очистку и только после этого попадает в хранилище.
+func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID uuid.UUID) (*DrawingResult, error) {
+	kind := strings.TrimSpace(in.Kind)
+	promptPath, ok := illustrationPrompt(kind)
+	if !ok {
+		return nil, fmt.Errorf("%w: неизвестный вид иллюстрации, допустимые: %s", ErrInvalid, strings.Join(IllustrationKindCodes(), ", "))
+	}
+
+	brief := strings.TrimSpace(in.Brief)
+	if brief == "" {
+		return nil, fmt.Errorf("%w: заполните описание иллюстрации", ErrInvalid)
+	}
+	if len([]rune(brief)) > maxTaskText {
+		return nil, fmt.Errorf("%w: описание иллюстрации длиннее %d символов", ErrInvalid, maxTaskText)
+	}
+
+	caption := markdown.NormalizeImageAlt(in.Caption)
+	if caption == "" {
+		return nil, fmt.Errorf("%w: заполните подпись рисунка", ErrInvalid)
+	}
+
+	source := strings.TrimSpace(in.Source)
+	if !ValidSource(source) {
+		return nil, fmt.Errorf("%w: неизвестный источник рисунка, допустимые: %s, %s", ErrInvalid, SourceTask, SourceTheory)
+	}
+
 	if s.ai == nil {
 		return nil, fmt.Errorf("%w: генерация недоступна", ErrAIUnavailable)
 	}
@@ -129,20 +178,20 @@ func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUI
 	if err != nil {
 		return nil, fmt.Errorf("прочитать промпт рисунка: %w", err)
 	}
-	promptText := strings.ReplaceAll(string(template), promptPlaceholder, taskText)
+	promptText := strings.ReplaceAll(string(template), promptPlaceholder, brief)
 
 	generated, err := s.ai.GenerateText(ctx, promptText, userID)
 	if err != nil {
 		return nil, mapAIError(err)
 	}
 
-	source, err := CleanMetaPostSource(generated.Content)
+	sourceMP, err := CleanMetaPostSource(generated.Content)
 	if err != nil {
 		return nil, err
 	}
-	source = NormalizeMetaPost(source)
+	sourceMP = NormalizeMetaPost(sourceMP)
 
-	raw, err := s.renderer.Render(ctx, source)
+	raw, err := s.renderer.Render(ctx, sourceMP)
 	if err != nil {
 		return nil, err
 	}
@@ -167,8 +216,11 @@ func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUI
 	drawing := &Drawing{
 		ID:         id,
 		StorageKey: key,
-		TaskText:   taskText,
-		SourceMP:   source,
+		TaskText:   brief,
+		Kind:       kind,
+		Caption:    caption,
+		Source:     source,
+		SourceMP:   sourceMP,
 		SVGSize:    int64(len(svg)),
 		CreatedBy:  &author,
 		CreatedAt:  s.clock.Now(),
@@ -183,7 +235,7 @@ func (s *Service) Generate(ctx context.Context, taskText string, userID uuid.UUI
 		return nil, fmt.Errorf("сохранить сведения о рисунке: %w", err)
 	}
 
-	return resultFor(id), nil
+	return resultFor(id, kind, caption, source), nil
 }
 
 // Delete удаляет рисунок по идентификатору из адреса запроса.
@@ -204,6 +256,16 @@ func (s *Service) Delete(ctx context.Context, rawID string) error {
 	}
 	if s.store == nil {
 		return errors.New("инструмент рисунков не настроен")
+	}
+
+	if s.references != nil {
+		references, err := s.references.DrawingReferences(ctx, DrawingURL(id))
+		if err != nil {
+			return fmt.Errorf("проверить ссылки на рисунок: %w", err)
+		}
+		if len(references) > 0 {
+			return &ReferenceConflictError{References: references}
+		}
 	}
 
 	if err := s.store.Delete(ctx, key); err != nil {
@@ -253,17 +315,23 @@ type DrawingPage struct {
 // ListDrawings возвращает страницу рисунков от новых к старым.
 //
 // Номер страницы приводится к значению не меньше первой, размер — к
-// допустимому. Запрошенная страница за пределами данных возвращает пустой
-// список и фактическое число рисунков, а не ошибку.
-func (s *Service) ListDrawings(ctx context.Context, page, pageSize int) (*DrawingPage, error) {
+// допустимому. Пустой source означает все источники; остальные значения
+// проверяются по allowlist task/theory. Запрошенная страница за пределами
+// данных возвращает пустой список и фактическое число рисунков, а не ошибку.
+func (s *Service) ListDrawings(ctx context.Context, page, pageSize int, source string) (*DrawingPage, error) {
+	source = strings.TrimSpace(source)
+	if source != "" && !ValidSource(source) {
+		return nil, fmt.Errorf("%w: неизвестный источник рисунков, допустимые: %s, %s", ErrInvalid, SourceTask, SourceTheory)
+	}
+
 	page = normalizePage(page)
 	pageSize = NormalizePageSize(pageSize)
 
-	items, err := s.repo.ListDrawingsPage(ctx, s.db, pageSize, (page-1)*pageSize)
+	items, err := s.repo.ListDrawingsPage(ctx, s.db, source, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, err
 	}
-	total, err := s.repo.CountDrawings(ctx, s.db)
+	total, err := s.repo.CountDrawings(ctx, s.db, source)
 	if err != nil {
 		return nil, err
 	}
@@ -321,13 +389,30 @@ func DrawingURL(id uuid.UUID) string {
 	return "/" + DrawingKey(id)
 }
 
-// DrawingMarkdown возвращает код для вставки рисунка в текст задания.
+// DrawingMarkdown возвращает код для вставки ручного рисунка в текст.
 func DrawingMarkdown(id uuid.UUID) string {
-	return MarkdownPrefix + "(" + DrawingURL(id) + ")"
+	return DrawingMarkdownFor(id, DefaultCaption)
 }
 
-func resultFor(id uuid.UUID) *DrawingResult {
-	return &DrawingResult{ID: id, URL: DrawingURL(id), Markdown: DrawingMarkdown(id)}
+// DrawingMarkdownFor возвращает Markdown-изображение с экранированной
+// подписью; пустая подпись заменяется подписью по умолчанию.
+func DrawingMarkdownFor(id uuid.UUID, caption string) string {
+	if markdown.NormalizeImageAlt(caption) == "" {
+		caption = DefaultCaption
+	}
+
+	return "![" + markdown.EscapeImageAlt(caption) + "](" + DrawingURL(id) + ")"
+}
+
+func resultFor(id uuid.UUID, kind, caption, source string) *DrawingResult {
+	return &DrawingResult{
+		ID:       id,
+		URL:      DrawingURL(id),
+		Markdown: DrawingMarkdownFor(id, caption),
+		Kind:     kind,
+		Caption:  caption,
+		Source:   source,
+	}
 }
 
 // logError пишет внутреннюю причину в журнал, не раскрывая её пользователю.

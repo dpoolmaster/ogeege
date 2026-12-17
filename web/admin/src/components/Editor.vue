@@ -14,7 +14,8 @@ import { sanitizeHtml } from '../sanitize'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  uploadUrl: { type: String, default: '' }
+  uploadUrl: { type: String, default: '' },
+  disabled: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:modelValue', 'uploading', 'error'])
 
@@ -102,6 +103,14 @@ async function uploadImages(files) {
 }
 
 watch(
+  () => props.disabled,
+  (value) => {
+    editor.value?.setEditable(!value)
+  },
+  { immediate: true }
+)
+
+watch(
   () => props.modelValue,
   (value) => {
     if (editor.value) {
@@ -150,15 +159,15 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <div v-if="editor" class="editor-toolbar">
-      <button type="button" @click="editor.chain().focus().toggleBold().run()">Ж</button>
-      <button type="button" @click="editor.chain().focus().toggleItalic().run()">К</button>
-      <button type="button" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
-      <button type="button" @click="editor.chain().focus().toggleBulletList().run()">Список</button>
-      <button type="button" @click="editor.chain().focus().toggleCodeBlock().run()">Код</button>
-      <button type="button" @click="insertFormula">Формула</button>
+      <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleBold().run()">Ж</button>
+      <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleItalic().run()">К</button>
+      <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
+      <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleBulletList().run()">Список</button>
+      <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleCodeBlock().run()">Код</button>
+      <button type="button" :disabled="disabled" @click="insertFormula">Формула</button>
     </div>
     <div class="editor-grid">
-      <EditorContent :editor="editor" class="editor-surface" />
+      <EditorContent :editor="editor" class="editor-surface" :class="{ 'editor-surface--disabled': disabled }" />
       <div ref="preview" class="editor-preview"></div>
     </div>
     <p v-if="uploading" class="admin-hint" role="status">Загрузка изображения…</p>

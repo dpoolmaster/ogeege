@@ -2,6 +2,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
+	"oge-ege/internal/content"
 )
 
 // PlatformMetrics содержит показатели платформы без персональных данных.
@@ -23,6 +25,37 @@ type PlatformMetrics struct {
 
 // ErrForbidden возвращается при недостаточных правах.
 var ErrForbidden = errors.New("недостаточно прав")
+
+// ErrIllustrationFailed возвращается, когда инструмент не смог создать рисунок.
+var ErrIllustrationFailed = errors.New("не удалось сгенерировать иллюстрацию")
+
+// IllustrationInput описывает запрос генерации иллюстрации для теории.
+type IllustrationInput struct {
+	Kind    string
+	Brief   string
+	Caption string
+}
+
+// IllustrationResult — созданный рисунок для вставки в черновик.
+type IllustrationResult struct {
+	DrawingID uuid.UUID
+	URL       string
+}
+
+// IllustrationGenerator генерирует рисунок по виду, описанию и подписи.
+// Интерфейс объявлен потребителем (admin); реализацию предоставляет tools
+// через адаптер, собранный в cmd/server/main.go.
+type IllustrationGenerator interface {
+	GenerateIllustration(ctx context.Context, in IllustrationInput, userID uuid.UUID) (*IllustrationResult, error)
+}
+
+// TheoryIllustrationResult описывает итог генерации одной иллюстрации.
+type TheoryIllustrationResult struct {
+	Theory        *content.Theory
+	ContentMD     string
+	Illustrations []content.TheoryIllustration
+	Remaining     int
+}
 
 // Actor — автор административного действия.
 type Actor struct {

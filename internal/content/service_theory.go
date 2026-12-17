@@ -19,6 +19,7 @@ func (s *Service) CreateTheoryVersion(ctx context.Context, in TheoryInput) (*The
 	if err != nil {
 		return nil, err
 	}
+	content = NormalizeIllustrations(content)
 	if err := validateLaTeX(content); err != nil {
 		return nil, err
 	}
@@ -65,6 +66,7 @@ func (s *Service) UpdateTheory(ctx context.Context, id uuid.UUID, in TheoryInput
 	if err != nil {
 		return nil, err
 	}
+	content = NormalizeIllustrations(content)
 	if err := validateLaTeX(content); err != nil {
 		return nil, err
 	}
@@ -85,6 +87,9 @@ func (s *Service) PublishTheory(ctx context.Context, id uuid.UUID) (*Theory, err
 	theory, err := s.repo.GetTheory(ctx, s.db, id)
 	if err != nil {
 		return nil, err
+	}
+	if markers := ParseIllustrations(theory.ContentMD); len(markers) > 0 {
+		return nil, invalid("content_md", fmt.Sprintf("в тексте осталось нерешённых иллюстраций: %d", len(markers)))
 	}
 	if err := validateLaTeX(theory.ContentMD); err != nil {
 		return nil, err

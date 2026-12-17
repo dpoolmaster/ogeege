@@ -2,12 +2,22 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { drawingSourceLabel, illustrationKindLabel } from '../labels'
 import HelpButton from '../components/HelpButton.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const pageSizes = [10, 20, 50, 100]
+const sourceFilters = [
+  { value: '', label: 'Все источники' },
+  { value: 'task', label: 'Задания' },
+  { value: 'theory', label: 'Теория' }
+]
+
+function normalizeSource(value) {
+  return value === 'task' || value === 'theory' ? value : ''
+}
 
 function normalizePage(value) {
   const page = Number.parseInt(value, 10)
@@ -34,7 +44,7 @@ const listLoading = ref(false)
 const listError = ref('')
 const listSuccess = ref('')
 const deletingId = ref('')
-const page = reactive({ page: 1, page_size: 20 })
+const page = reactive({ page: 1, page_size: 20, source: '' })
 
 const canGenerate = computed(() => taskText.value.trim() !== '' && !loading.value)
 
@@ -111,10 +121,15 @@ async function copyText(text, message) {
 function applyRouteQuery() {
   page.page = normalizePage(route.query.page)
   page.page_size = normalizePageSize(route.query.page_size)
+  page.source = normalizeSource(route.query.source)
 }
 
-function queryForPage(value) {
-  return { page: String(value), page_size: String(page.page_size) }
+function queryForPage(value, source = page.source) {
+  const query = { page: String(value), page_size: String(page.page_size) }
+  if (source) {
+    query.source = source
+  }
+  return query
 }
 
 function goToPage(value) {
@@ -126,6 +141,11 @@ function onPageSizeChange() {
   router.push({ query: queryForPage(1) })
 }
 
+function onSourceChange() {
+  page.page = 1
+  router.push({ query: queryForPage(1, page.source) })
+}
+
 async function loadList() {
   listError.value = ''
   listLoading.value = true
@@ -133,6 +153,9 @@ async function loadList() {
     page: String(page.page),
     page_size: String(page.page_size)
   })
+  if (page.source) {
+    params.set('source', page.source)
+  }
   try {
     const data = await api('/admin/tools/drawings?' + params.toString())
     items.value = data.items || []
@@ -313,11 +336,25 @@ onMounted(() => {
           type="button"
           class="drawings-zoom"
           aria-label="Открыть рисунок целиком"
-          @click="openViewer({ url: result.url, markdown: result.markdown, task_text: taskText })"
+          @click="openViewer({
+            url: result.url,
+            markdown: result.markdown,
+            task_text: taskText,
+            kind: result.kind,
+            caption: result.caption,
+            source: result.source
+          })"
         >
-          <img :src="result.url" alt="Сгенерированный рисунок к задаче" />
+          <img :src="result.url" :alt="result.caption || 'Сгенерированный рисунок'" />
         </button>
       </div>
+      <p class="admin-hint">
+        Вид: {{ illustrationKindLabel(result.kind) }} · Подпись: {{ result.caption }} ·
+        Источник:
+        <span class="drawings-badge" :class="'drawings-badge--' + (result.source || 'task')">
+          {{ drawingSourceLabel(result.source) }}
+        </span>
+      </p>
 
       <h3>Код для вставки в Markdown</h3>
       <pre class="drawings-code" aria-label="Код для вставки в Markdown">{{ result.markdown }}</pre>
@@ -341,18 +378,30 @@ onMounted(() => {
       Список сгенерированных рисунков от новых к старым. Удаление убирает файл из хранилища и запись из базы.
     </p>
 
+    <div class="drawings-filter">
+      <label class="admin-wide">
+        Источник
+        <select v-model="page.source" @change="onSourceChange">
+          <option v-for="filter in sourceFilters" :key="filter.value" :value="filter.value">
+            {{ filter.label }}
+          </option>
+        </select>
+      </label>
+    </div>
+
     <p v-if="listError" class="admin-error" role="alert">{{ listError }}</p>
     <p v-if="listSuccess" class="admin-success" role="status">{{ listSuccess }}</p>
     <p v-if="listLoading" aria-busy="true">Загрузка...</p>
     <p v-else-if="items.length === 0" class="admin-empty">
-      Рисунков пока нет. Сгенерируйте первый в форме выше.
+      {{ page.source ? 'Рисунков с выбранным источником нет.' : 'Рисунков пока нет. Сгенерируйте первый в форме выше.' }}
     </p>
     <div v-else class="admin-table-scroll">
       <table>
         <thead>
           <tr>
             <th scope="col">Рисунок</th>
-            <th scope="col">Условие задачи</th>
+            <th scope="col">Вид и подпись</th>
+            <th scope="col">Описание</th>
             <th scope="col">Создан</th>
             <th scope="col">Действия</th>
           </tr>
@@ -363,11 +412,18 @@ onMounted(() => {
               <button
                 type="button"
                 class="drawings-zoom"
-                :aria-label="'Открыть рисунок целиком: ' + item.task_text"
+                :aria-label="'Открыть рисунок целиком: ' + (item.caption || item.task_text)"
                 @click="openViewer(item)"
               >
-                <img :src="item.url" alt="Рисунок к задаче" loading="lazy" />
+                <img :src="item.url" :alt="item.caption || 'Рисунок'" loading="lazy" />
               </button>
+            </td>
+            <td class="drawings-list-text">
+              <span class="drawings-badge" :class="'drawings-badge--' + (item.source || 'task')">
+                {{ drawingSourceLabel(item.source) }}
+              </span>
+              <strong class="drawings-list-kind">{{ illustrationKindLabel(item.kind) }}</strong>
+              <span class="drawings-list-caption">{{ item.caption || '—' }}</span>
             </td>
             <td class="drawings-list-text">
               <button type="button" class="drawings-text-button" @click="openViewer(item)">
@@ -412,17 +468,24 @@ onMounted(() => {
     <dialog ref="viewerDialog" class="drawings-viewer-dialog" @close="viewer.item = null" @click="closeViewerOnBackdrop">
       <article v-if="viewer.item">
         <header>
-          <strong>Рисунок к задаче</strong>
+          <strong>{{ viewer.item.caption || 'Рисунок' }}</strong>
           <button type="button" class="admin-help-close" aria-label="Закрыть" @click="closeViewer">×</button>
         </header>
         <div class="drawings-viewer__image">
-          <img :src="viewer.item.url" alt="Рисунок к задаче" />
+          <img :src="viewer.item.url" :alt="viewer.item.caption || 'Рисунок'" />
         </div>
+        <p class="admin-hint">
+          Вид: {{ illustrationKindLabel(viewer.item.kind) }} ·
+          Источник:
+          <span class="drawings-badge" :class="'drawings-badge--' + (viewer.item.source || 'task')">
+            {{ drawingSourceLabel(viewer.item.source) }}
+          </span>
+        </p>
         <div class="admin-actions admin-actions-bar">
           <a class="drawings-viewer__link" :href="viewer.item.url" target="_blank" rel="noopener">Открыть в новой вкладке</a>
           <button type="button" class="secondary" @click="copyViewerCode">Копировать код</button>
         </div>
-        <h4 class="drawings-viewer__heading">Условие задачи</h4>
+        <h4 class="drawings-viewer__heading">Описание</h4>
         <p class="drawings-viewer__task">{{ viewer.item.task_text || '—' }}</p>
         <h4 class="drawings-viewer__heading">Код для вставки в Markdown</h4>
         <pre class="drawings-code" aria-label="Код для вставки в Markdown">{{ viewer.item.markdown }}</pre>

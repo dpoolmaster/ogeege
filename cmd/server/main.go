@@ -216,8 +216,10 @@ func run() error {
 		AI:         aiService,
 		Renderer:   tools.NewMPost(tools.MPostOptions{Path: cfg.MPost.Path, Timeout: cfg.MPost.Timeout}),
 		Clock:      clk,
+		References: drawingReferencesAdapter{content: contentService},
 		Logger:     logger,
 	})
+	adminService.SetIllustrationGenerator(theoryIllustrationAdapter{tools: toolsService})
 	toolsHandler := tools.NewHandler(toolsService, logger)
 
 	helpService := help.NewService()
@@ -245,6 +247,7 @@ func run() error {
 	contentService.SetUsageChecker(learningService, profileService)
 	contentService.SetBillingUsageChecker(billingService)
 	contentService.SetImageUsageChecker(learningService)
+	contentService.SetDrawingUsageChecker(learningService)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	var adminAIUsage admin.AIUsageCounter
 	if cfg.AI.Enabled {
@@ -602,6 +605,59 @@ type storageObjectSource struct {
 
 type billingAudit struct {
 	service *admin.Service
+}
+
+// drawingReferencesAdapter переводит ссылки content в тип tools, не позволяя
+// модулю tools импортировать content.
+type drawingReferencesAdapter struct {
+	content *content.Service
+}
+
+// theoryIllustrationAdapter связывает генерацию иллюстраций admin с
+// инструментом рисунков через интерфейс, объявленный в admin.
+type theoryIllustrationAdapter struct {
+	tools *tools.Service
+}
+
+// GenerateIllustration создаёт рисунок для теории и переводит ошибки
+// инструмента в ошибки, понятные административному API.
+func (a theoryIllustrationAdapter) GenerateIllustration(ctx context.Context, in admin.IllustrationInput, userID uuid.UUID) (*admin.IllustrationResult, error) {
+	result, err := a.tools.GenerateDrawing(ctx, tools.GenerateInput{
+		Kind: in.Kind, Brief: in.Brief, Caption: in.Caption, Source: tools.SourceTheory,
+	}, userID)
+	if err != nil {
+		switch {
+		case errors.Is(err, tools.ErrAIUnavailable):
+			return nil, fmt.Errorf("%w: %v", ai.ErrDisabled, err)
+		case errors.Is(err, tools.ErrAITimeout):
+			return nil, fmt.Errorf("%w: %v", ai.ErrTimeout, err)
+		case errors.Is(err, tools.ErrAIBudget):
+			return nil, fmt.Errorf("%w: %v", ai.ErrBudgetExhausted, err)
+		case errors.Is(err, tools.ErrInvalid), errors.Is(err, tools.ErrRender), errors.Is(err, tools.ErrStorage):
+			return nil, fmt.Errorf("%w: %v", admin.ErrIllustrationFailed, err)
+		default:
+			return nil, err
+		}
+	}
+
+	return &admin.IllustrationResult{DrawingID: result.ID, URL: result.URL}, nil
+}
+
+// DrawingReferences возвращает связанные места для рисунка.
+func (a drawingReferencesAdapter) DrawingReferences(ctx context.Context, url string) ([]tools.Reference, error) {
+	references, err := a.content.DrawingReferences(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]tools.Reference, 0, len(references))
+	for _, reference := range references {
+		result = append(result, tools.Reference{
+			Kind: reference.Kind, Field: reference.Field, Count: reference.Count,
+		})
+	}
+
+	return result, nil
 }
 
 // RecordAudit пишет аудит billing через admin и не передаёт секреты провайдера.

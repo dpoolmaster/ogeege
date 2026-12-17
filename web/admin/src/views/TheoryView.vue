@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { illustrationKindLabel } from '../labels'
 import { orderTopicsForTree, topicOptionLabel } from '../topics'
 import Editor from '../components/Editor.vue'
 import TopicSelect from '../components/TopicSelect.vue'
@@ -20,7 +21,20 @@ const topicBar = ref(null)
 const topicBarHeight = ref(0)
 let topicBarObserver = null
 
+const generating = ref(false)
+const generatingIndex = ref(-1)
+const generationProgress = ref('')
+const generationError = ref({ index: null, message: '' })
+
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) || null)
+
+const illustrations = computed(() => {
+  const item = selected.value
+  if (!item || item.status !== 'draft') {
+    return []
+  }
+  return Array.isArray(item.illustrations) ? item.illustrations : []
+})
 
 const groups = computed(() => {
   const byExam = new Map()
@@ -101,6 +115,7 @@ async function load() {
     return
   }
   error.value = ''
+  generationError.value = { index: null, message: '' }
   try {
     await loadVersions()
     await loadActive()
@@ -114,6 +129,7 @@ async function loadDraft(draft) {
     return
   }
   error.value = ''
+  generationError.value = { index: null, message: '' }
   try {
     await loadVersions()
     content.value = draft
@@ -132,8 +148,12 @@ function changeTopic() {
 }
 
 function selectVersion(item) {
+  if (generating.value) {
+    return
+  }
   content.value = item.content_md || ''
   selectedId.value = item.id
+  generationError.value = { index: null, message: '' }
 }
 
 async function create() {
@@ -145,28 +165,156 @@ async function create() {
     })
     selectedId.value = created.id
     await loadVersions()
+    if (created.content_md !== content.value) {
+      content.value = created.content_md || ''
+    }
   } catch (err) {
     error.value = err.message
   }
 }
 
-async function updateVersion() {
-  if (!selected.value) {
-    return
+async function saveDraftEdits() {
+  if (!selected.value || selected.value.status !== 'draft') {
+    return false
   }
-  error.value = ''
+  if (content.value === (selected.value.content_md || '')) {
+    return true
+  }
   try {
-    await api(`/admin/theory/${selected.value.id}`, {
+    const updated = await api(`/admin/theory/${selected.value.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ content_md: content.value })
     })
     await loadVersions()
+    if (updated.content_md !== content.value) {
+      content.value = updated.content_md || ''
+    }
+    return true
+  } catch (err) {
+    error.value = err.message
+    return false
+  }
+}
+
+async function updateVersion() {
+  if (!selected.value || generating.value) {
+    return
+  }
+  error.value = ''
+  try {
+    const updated = await api(`/admin/theory/${selected.value.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content_md: content.value })
+    })
+    await loadVersions()
+    if (updated.content_md !== content.value) {
+      content.value = updated.content_md || ''
+    }
   } catch (err) {
     error.value = err.message
   }
 }
 
+async function generateIllustration(index) {
+  if (generating.value || !selected.value || selected.value.status !== 'draft') {
+    return
+  }
+  error.value = ''
+  generationError.value = { index: null, message: '' }
+  generating.value = true
+  generatingIndex.value = index
+  generationProgress.value = 'Сохранение черновика...'
+  try {
+    if (!(await saveDraftEdits())) {
+      return
+    }
+    const markers = illustrations.value
+    if (index < 0 || index >= markers.length) {
+      generationError.value = { index: null, message: 'Маркер иллюстрации не найден: обновите черновик' }
+      return
+    }
+    generationProgress.value = `Иллюстрация ${index + 1} из ${markers.length}`
+    const response = await api(`/admin/theory/${selected.value.id}/illustrations`, {
+      method: 'POST',
+      body: JSON.stringify({ index })
+    })
+    content.value = response.content_md || ''
+    await loadVersions()
+  } catch (err) {
+    generationError.value = {
+      index,
+      message: err.message || 'Не удалось сгенерировать иллюстрацию'
+    }
+  } finally {
+    generating.value = false
+    generatingIndex.value = -1
+    generationProgress.value = ''
+  }
+}
+
+async function generateAllIllustrations() {
+  if (generating.value || !selected.value || selected.value.status !== 'draft') {
+    return
+  }
+  error.value = ''
+  generationError.value = { index: null, message: '' }
+  generating.value = true
+  generationProgress.value = 'Сохранение черновика...'
+  try {
+    if (!(await saveDraftEdits())) {
+      return
+    }
+    const initial = illustrations.value.length
+    if (initial === 0) {
+      return
+    }
+    let generated = 0
+    for (;;) {
+      if (!illustrations.value.length) {
+        break
+      }
+      generationProgress.value = `Иллюстрация ${generated + 1} из ${initial}`
+      try {
+        const response = await api(`/admin/theory/${selected.value.id}/illustrations`, {
+          method: 'POST',
+          body: JSON.stringify({ index: 0 })
+        })
+        content.value = response.content_md || ''
+        generated += 1
+        await loadVersions()
+        const remaining = Number.isInteger(response.remaining)
+          ? response.remaining
+          : (response.illustrations || []).length
+        if (remaining === 0) {
+          break
+        }
+      } catch (err) {
+        generationError.value = {
+          index: 0,
+          message: err.message || 'Не удалось сгенерировать иллюстрацию'
+        }
+        break
+      }
+    }
+  } finally {
+    generating.value = false
+    generatingIndex.value = -1
+    generationProgress.value = ''
+  }
+}
+
+function retryFailedIllustration() {
+  const index = generationError.value.index
+  if (index === null || index < 0) {
+    return
+  }
+  generateIllustration(index)
+}
+
 async function publish(item) {
+  if (generating.value) {
+    return
+  }
   error.value = ''
   try {
     await api(`/admin/theory/${item.id}/publish`, { method: 'POST' })
@@ -207,20 +355,77 @@ onBeforeUnmount(() => {
 <template>
   <div class="theory-page" :style="{ '--theory-topic-bar-height': `${topicBarHeight}px` }">
     <h2>Теория</h2>
-    <p v-if="error" class="admin-error">{{ error }}</p>
+    <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
     <div ref="topicBar" class="theory-topic-bar">
       <form class="admin-form" @submit.prevent="changeTopic">
         <div class="admin-field">
           <span id="theory-topic-label">Тема</span>
           <TopicSelect v-model="topicId" :groups="groups" aria-labelledby="theory-topic-label" @change="changeTopic" />
         </div>
-        <button type="submit">Загрузить версии</button>
+        <button type="submit" :disabled="generating">Загрузить версии</button>
       </form>
     </div>
-    <Editor v-model="content" />
+    <Editor v-model="content" :disabled="generating" />
+
+    <section
+      v-if="selected && selected.status === 'draft' && illustrations.length > 0"
+      class="theory-illustrations"
+      aria-label="Иллюстрации"
+    >
+      <div class="theory-illustrations__head">
+        <h3>Иллюстрации ({{ illustrations.length }})</h3>
+        <button
+          type="button"
+          class="backup-action"
+          :disabled="generating"
+          @click="generateAllIllustrations"
+        >
+          {{ generating ? 'Выполняется...' : 'Сгенерировать все' }}
+        </button>
+      </div>
+      <p v-if="generating" class="admin-hint" role="status" aria-live="polite">{{ generationProgress }}</p>
+      <p v-if="generationError.index === null && generationError.message" class="admin-error" role="alert">
+        {{ generationError.message }}
+        <button type="button" class="secondary" :disabled="generating" @click="retryFailedIllustration">
+          Повторить
+        </button>
+      </p>
+      <ul class="theory-illustrations__list">
+        <li v-for="item in illustrations" :key="item.index" class="theory-illustrations__item">
+          <div class="theory-illustrations__meta">
+            <strong>{{ illustrationKindLabel(item.kind) }}</strong>
+            <span>{{ item.caption || 'Подпись не заполнена' }}</span>
+          </div>
+          <p class="admin-hint">{{ item.brief || 'Описание не заполнено' }}</p>
+          <p
+            v-if="generationError.index === item.index && generationError.message"
+            class="admin-error"
+            role="alert"
+          >
+            {{ generationError.message }}
+          </p>
+          <button
+            type="button"
+            :disabled="generating"
+            @click="generateIllustration(item.index)"
+          >
+            {{
+              generatingIndex === item.index
+                ? 'Генерация...'
+                : generationError.index === item.index
+                  ? 'Повторить'
+                  : 'Сгенерировать'
+            }}
+          </button>
+        </li>
+      </ul>
+    </section>
+
     <div class="admin-actions admin-actions-bar">
-      <button :disabled="!topicId" @click="create">Создать версию</button>
-      <button v-if="selected && selected.status === 'draft'" @click="updateVersion">Сохранить изменения</button>
+      <button :disabled="!topicId || generating" @click="create">Создать версию</button>
+      <button v-if="selected && selected.status === 'draft'" :disabled="generating" @click="updateVersion">
+        Сохранить изменения
+      </button>
     </div>
     <table>
       <thead><tr><th>Версия</th><th>Статус</th><th></th></tr></thead>
@@ -234,7 +439,11 @@ onBeforeUnmount(() => {
         >
           <td>{{ item.version }}</td>
           <td>{{ item.status }}</td>
-          <td><button v-if="item.status !== 'published'" @click.stop="publish(item)">Опубликовать</button></td>
+          <td>
+            <button v-if="item.status !== 'published'" :disabled="generating" @click.stop="publish(item)">
+              Опубликовать
+            </button>
+          </td>
         </tr>
       </tbody>
     </table>

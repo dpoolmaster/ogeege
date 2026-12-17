@@ -29,6 +29,16 @@ func (s *Service) ImageUsage(ctx context.Context, key string) (int, error) {
 	return count, nil
 }
 
+// DrawingUsage сообщает, сколько снимков сессий ссылаются на рисунок.
+func (s *Service) DrawingUsage(ctx context.Context, url string) (int, error) {
+	count, err := s.repo.CountSessionItemsWithImage(ctx, s.db, url)
+	if err != nil {
+		return 0, fmt.Errorf("проверить рисунок в снимках сессий: %w", err)
+	}
+
+	return count, nil
+}
+
 // VariantUsage сообщает, используется ли вариант в обучении.
 func (s *Service) VariantUsage(ctx context.Context, variantID uuid.UUID) (content.Usage, error) {
 	count, err := s.repo.CountVariantSessions(ctx, s.db, variantID)

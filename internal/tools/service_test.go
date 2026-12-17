@@ -151,13 +151,16 @@ func (r *fakeRepository) DeleteDrawing(_ context.Context, _ db.Querier, id uuid.
 
 // ListDrawingsPage отдаёт страницу рисунков в порядке убывания времени
 // создания; срез сортируется по id, чтобы порядок не зависел от карты.
-func (r *fakeRepository) ListDrawingsPage(_ context.Context, _ db.Querier, limit, offset int) ([]Drawing, error) {
+func (r *fakeRepository) ListDrawingsPage(_ context.Context, _ db.Querier, source string, limit, offset int) ([]Drawing, error) {
 	if r.listErr != nil {
 		return nil, r.listErr
 	}
 
 	all := make([]Drawing, 0, len(r.drawings))
 	for _, drawing := range r.drawings {
+		if source != "" && drawing.Source != source {
+			continue
+		}
 		all = append(all, *drawing)
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -179,12 +182,21 @@ func (r *fakeRepository) ListDrawingsPage(_ context.Context, _ db.Querier, limit
 }
 
 // CountDrawings возвращает число рисунков в фейковом хранилище.
-func (r *fakeRepository) CountDrawings(_ context.Context, _ db.Querier) (int, error) {
+func (r *fakeRepository) CountDrawings(_ context.Context, _ db.Querier, source string) (int, error) {
 	if r.countErr != nil {
 		return 0, r.countErr
 	}
+	if source == "" {
+		return len(r.drawings), nil
+	}
+	total := 0
+	for _, drawing := range r.drawings {
+		if drawing.Source == source {
+			total++
+		}
+	}
 
-	return len(r.drawings), nil
+	return total, nil
 }
 
 func (r *fakeRepository) ClearDrawingAuthor(_ context.Context, _ db.Querier, userID uuid.UUID) error {
@@ -217,11 +229,16 @@ func defaultLoader(t *testing.T) PromptLoader {
 	t.Helper()
 
 	return func(path string) ([]byte, error) {
-		if path != promptPath {
+		switch path {
+		case "prompts/geometric_picture.md",
+			"prompts/illustration-chart.md",
+			"prompts/illustration-graph.md",
+			"prompts/illustration-scheme.md":
+			return []byte("Описание: {{task_text}}"), nil
+		default:
 			t.Fatalf("неожиданный путь промпта %q", path)
+			return nil, errors.New("неизвестный промпт")
 		}
-
-		return []byte("Условие: {{task_text}}"), nil
 	}
 }
 
@@ -264,6 +281,12 @@ func TestGenerate(t *testing.T) {
 		}
 		if stored.TaskText != "Дан треугольник ABC" {
 			t.Fatalf("сведения о рисунке = %+v", stored)
+		}
+		if stored.Kind != KindGeometry || stored.Caption != DefaultCaption || stored.Source != SourceTask {
+			t.Fatalf("значения ручного сценария = %+v", stored)
+		}
+		if result.Kind != KindGeometry || result.Caption != DefaultCaption || result.Source != SourceTask {
+			t.Fatalf("DTO результата = %+v", result)
 		}
 		if stored.SVGSize != int64(len(store.objects[stored.StorageKey])) {
 			t.Fatalf("размер SVG = %d, объекта = %d", stored.SVGSize, len(store.objects[stored.StorageKey]))
@@ -443,6 +466,108 @@ end;`
 	})
 }
 
+func TestGenerateDrawingByKind(t *testing.T) {
+	tests := []struct {
+		kind       string
+		promptPath string
+	}{
+		{kind: KindGeometry, promptPath: "prompts/geometric_picture.md"},
+		{kind: KindChart, promptPath: "prompts/illustration-chart.md"},
+		{kind: KindGraph, promptPath: "prompts/illustration-graph.md"},
+		{kind: KindScheme, promptPath: "prompts/illustration-scheme.md"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kind, func(t *testing.T) {
+			var gotPath string
+			loader := func(path string) ([]byte, error) {
+				gotPath = path
+				return []byte("Описание иллюстрации: {{task_text}}"), nil
+			}
+			generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig;"}}
+			renderer := &fakeRenderer{svg: []byte(validSVG)}
+			repo := newFakeRepository()
+			service := newTestService(t, generator, renderer, newFakeStore(), repo, loader)
+			author := uuid.Must(uuid.NewV7())
+
+			result, err := service.GenerateDrawing(context.Background(), GenerateInput{
+				Kind:    tt.kind,
+				Brief:   "  Прямоугольный треугольник ABC  ",
+				Caption: "  Высота [CH]\\AB\nк гипотенузе  ",
+				Source:  SourceTheory,
+			}, author)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if gotPath != tt.promptPath {
+				t.Fatalf("промпт вида = %q, ожидался %q", gotPath, tt.promptPath)
+			}
+			if len(generator.prompts) != 1 || !strings.Contains(generator.prompts[0], "Прямоугольный треугольник ABC") {
+				t.Fatalf("подставленный промпт = %v", generator.prompts)
+			}
+			if strings.Contains(generator.prompts[0], promptPlaceholder) {
+				t.Fatalf("плейсхолдер не заменён: %q", generator.prompts[0])
+			}
+			wantMarkdown := `![Высота \[CH\]\\AB к гипотенузе](/drawings/` + result.ID.String() + `.svg)`
+			if result.Markdown != wantMarkdown {
+				t.Fatalf("Markdown = %q, ожидалось %q", result.Markdown, wantMarkdown)
+			}
+			if result.Kind != tt.kind || result.Caption != `Высота [CH]\AB к гипотенузе` || result.Source != SourceTheory {
+				t.Fatalf("результат = %+v", result)
+			}
+			stored := repo.drawings[result.ID]
+			if stored == nil || stored.Kind != tt.kind || stored.Source != SourceTheory || stored.Caption != result.Caption {
+				t.Fatalf("сохранённый рисунок = %+v", stored)
+			}
+		})
+	}
+}
+
+func TestGenerateDrawingValidation(t *testing.T) {
+	tests := []struct {
+		name  string
+		input GenerateInput
+	}{
+		{
+			name:  "неизвестный вид",
+			input: GenerateInput{Kind: "photo", Brief: "описание", Caption: "подпись", Source: SourceTask},
+		},
+		{
+			name:  "пустой вид",
+			input: GenerateInput{Kind: "", Brief: "описание", Caption: "подпись", Source: SourceTask},
+		},
+		{
+			name:  "пустое описание",
+			input: GenerateInput{Kind: KindGeometry, Brief: "  ", Caption: "подпись", Source: SourceTask},
+		},
+		{
+			name:  "пустая подпись",
+			input: GenerateInput{Kind: KindGeometry, Brief: "описание", Caption: "  ", Source: SourceTask},
+		},
+		{
+			name:  "неизвестный источник",
+			input: GenerateInput{Kind: KindGeometry, Brief: "описание", Caption: "подпись", Source: "lesson"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig;"}}
+			store := newFakeStore()
+			repo := newFakeRepository()
+			service := newTestService(t, generator, &fakeRenderer{svg: []byte(validSVG)}, store, repo, defaultLoader(t))
+
+			_, err := service.GenerateDrawing(context.Background(), tt.input, uuid.Must(uuid.NewV7()))
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
+			}
+			if len(generator.prompts) != 0 || len(store.objects) != 0 || len(repo.drawings) != 0 {
+				t.Fatal("генерация выполнена при ошибке валидации")
+			}
+		})
+	}
+}
+
 func TestGenerateErrorMessagesAreSafe(t *testing.T) {
 	generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig;"}}
 	store := newFakeStore()
@@ -460,6 +585,94 @@ func TestGenerateErrorMessagesAreSafe(t *testing.T) {
 			t.Fatalf("сообщение раскрывает %q: %s", leak, message)
 		}
 	}
+}
+
+type fakeReferenceChecker struct {
+	references []Reference
+	err        error
+	url        string
+}
+
+func (f *fakeReferenceChecker) DrawingReferences(_ context.Context, url string) ([]Reference, error) {
+	f.url = url
+	return f.references, f.err
+}
+
+func TestDeleteWithReferences(t *testing.T) {
+	t.Run("есть ссылки — конфликт, объект и запись не тронуты", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		key := DrawingKey(id)
+		store.objects[key] = []byte(validSVG)
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: key}
+		checker := &fakeReferenceChecker{references: []Reference{
+			{Kind: "theory", Field: "content_md", Count: 2},
+			{Kind: "tasks", Field: "statement_md", Count: 1},
+		}}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		service.references = checker
+
+		err := service.Delete(context.Background(), id.String())
+		var conflict *ReferenceConflictError
+		if !errors.As(err, &conflict) {
+			t.Fatalf("ошибка = %v, ожидался ReferenceConflictError", err)
+		}
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("ошибка не распознаётся как ErrConflict: %v", err)
+		}
+		if checker.url != DrawingURL(id) {
+			t.Fatalf("проверен адрес %q, ожидался %q", checker.url, DrawingURL(id))
+		}
+		if len(conflict.References) != 2 {
+			t.Fatalf("ссылки = %+v", conflict.References)
+		}
+		if _, ok := store.objects[key]; !ok {
+			t.Fatal("объект удалён из хранилища при конфликте")
+		}
+		if _, ok := repo.drawings[id]; !ok {
+			t.Fatal("запись удалена при конфликте")
+		}
+	})
+
+	t.Run("нет ссылок — удаление", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		key := DrawingKey(id)
+		store.objects[key] = []byte(validSVG)
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: key}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		service.references = &fakeReferenceChecker{}
+
+		if err := service.Delete(context.Background(), id.String()); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if _, ok := store.objects[key]; ok {
+			t.Fatal("объект остался в хранилище")
+		}
+		if _, ok := repo.drawings[id]; ok {
+			t.Fatal("запись осталась в базе")
+		}
+	})
+
+	t.Run("ошибка проверки ссылок", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		key := DrawingKey(id)
+		store.objects[key] = []byte(validSVG)
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: key}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		service.references = &fakeReferenceChecker{err: errors.New("база недоступна")}
+
+		if err := service.Delete(context.Background(), id.String()); err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+		if _, ok := store.objects[key]; !ok {
+			t.Fatal("объект удалён при ошибке проверки ссылок")
+		}
+	})
 }
 
 func TestDelete(t *testing.T) {
@@ -554,7 +767,7 @@ func TestListDrawings(t *testing.T) {
 		}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 
-		page, err := service.ListDrawings(context.Background(), 1, 10)
+		page, err := service.ListDrawings(context.Background(), 1, 10, "")
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -575,7 +788,7 @@ func TestListDrawings(t *testing.T) {
 		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id), CreatedAt: time.Now().UTC()}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 
-		page, err := service.ListDrawings(context.Background(), 5, 20)
+		page, err := service.ListDrawings(context.Background(), 5, 20, "")
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -588,7 +801,7 @@ func TestListDrawings(t *testing.T) {
 		repo := newFakeRepository()
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 
-		page, err := service.ListDrawings(context.Background(), 0, 777)
+		page, err := service.ListDrawings(context.Background(), 0, 777, "")
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -602,8 +815,57 @@ func TestListDrawings(t *testing.T) {
 		repo.listErr = errors.New("база недоступна")
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 
-		if _, err := service.ListDrawings(context.Background(), 1, 20); err == nil {
+		if _, err := service.ListDrawings(context.Background(), 1, 20, ""); err == nil {
 			t.Fatal("ожидалась ошибка")
+		}
+	})
+
+	t.Run("фильтр по источнику", func(t *testing.T) {
+		repo := newFakeRepository()
+		base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		for i, source := range []string{SourceTask, SourceTheory, SourceTheory} {
+			id := uuid.Must(uuid.NewV7())
+			repo.drawings[id] = &Drawing{
+				ID: id, StorageKey: DrawingKey(id), Source: source,
+				CreatedAt: base.Add(time.Duration(i) * time.Minute),
+			}
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 1, 20, SourceTheory)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if page.Total != 2 || len(page.Items) != 2 {
+			t.Fatalf("страница = %+v", page)
+		}
+		for _, item := range page.Items {
+			if item.Source != SourceTheory {
+				t.Fatalf("в выдаче чужой источник: %+v", item)
+			}
+		}
+	})
+
+	t.Run("пустой результат для источника", func(t *testing.T) {
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id), Source: SourceTask, CreatedAt: time.Now().UTC()}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 1, 20, SourceTheory)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if page.Total != 0 || len(page.Items) != 0 {
+			t.Fatalf("страница = %+v", page)
+		}
+	})
+
+	t.Run("неизвестный источник", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+
+		if _, err := service.ListDrawings(context.Background(), 1, 20, "lesson"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
 		}
 	})
 }

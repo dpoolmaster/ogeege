@@ -41,6 +41,9 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		ID:         id,
 		StorageKey: "drawings/" + id.String() + ".svg",
 		TaskText:   "Дан треугольник ABC",
+		Kind:       KindGeometry,
+		Caption:    DefaultCaption,
+		Source:     SourceTask,
 		SourceMP:   "beginfig(1); endfig;",
 		SVGSize:    512,
 		CreatedBy:  &author,
@@ -57,6 +60,9 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 	}
 	if stored.StorageKey != drawing.StorageKey || stored.TaskText != drawing.TaskText || stored.SourceMP != drawing.SourceMP || stored.SVGSize != drawing.SVGSize {
 		t.Fatalf("рисунок = %+v", stored)
+	}
+	if stored.Kind != KindGeometry || stored.Caption != DefaultCaption || stored.Source != SourceTask {
+		t.Fatalf("вид, подпись и источник = %+v", stored)
 	}
 	if stored.CreatedBy == nil || *stored.CreatedBy != author {
 		t.Fatalf("автор = %v", stored.CreatedBy)
@@ -89,6 +95,9 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		ID:         uuid.Must(uuid.NewV7()),
 		StorageKey: "drawings/" + uuid.Must(uuid.NewV7()).String() + ".svg",
 		TaskText:   "условие",
+		Kind:       KindGeometry,
+		Caption:    DefaultCaption,
+		Source:     SourceTask,
 		SourceMP:   "beginfig(1); endfig;",
 		SVGSize:    10,
 		CreatedBy:  &author,
@@ -136,10 +145,17 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 	first := uuid.Must(uuid.NewV7())
 	second := uuid.Must(uuid.NewV7())
 	for i, id := range []uuid.UUID{first, second} {
+		source := SourceTask
+		if i == 1 {
+			source = SourceTheory
+		}
 		drawing := &Drawing{
 			ID:         id,
 			StorageKey: "drawings/" + id.String() + ".svg",
 			TaskText:   "условие " + id.String(),
+			Kind:       KindGeometry,
+			Caption:    DefaultCaption,
+			Source:     source,
 			SourceMP:   "beginfig(1); endfig;",
 			SVGSize:    10,
 			CreatedAt:  base.Add(time.Duration(i) * time.Minute),
@@ -149,7 +165,7 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 		}
 	}
 
-	total, err := repo.CountDrawings(ctx, pool)
+	total, err := repo.CountDrawings(ctx, pool, "")
 	if err != nil {
 		t.Fatalf("посчитать рисунки: %v", err)
 	}
@@ -157,7 +173,7 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 		t.Fatalf("всего = %d", total)
 	}
 
-	page, err := repo.ListDrawingsPage(ctx, pool, 1, 0)
+	page, err := repo.ListDrawingsPage(ctx, pool, "", 1, 0)
 	if err != nil {
 		t.Fatalf("прочитать страницу: %v", err)
 	}
@@ -165,11 +181,26 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 		t.Fatalf("страница = %+v", page)
 	}
 
-	next, err := repo.ListDrawingsPage(ctx, pool, 1, 1)
+	next, err := repo.ListDrawingsPage(ctx, pool, "", 1, 1)
 	if err != nil {
 		t.Fatalf("прочитать вторую страницу: %v", err)
 	}
 	if len(next) != 1 || next[0].ID != first {
 		t.Fatalf("вторая страница = %+v", next)
+	}
+
+	theoryTotal, err := repo.CountDrawings(ctx, pool, SourceTheory)
+	if err != nil {
+		t.Fatalf("посчитать рисунки теории: %v", err)
+	}
+	if theoryTotal != 1 {
+		t.Fatalf("рисунков теории = %d", theoryTotal)
+	}
+	theoryPage, err := repo.ListDrawingsPage(ctx, pool, SourceTheory, 10, 0)
+	if err != nil {
+		t.Fatalf("прочитать рисунки теории: %v", err)
+	}
+	if len(theoryPage) != 1 || theoryPage[0].ID != second {
+		t.Fatalf("рисунки теории = %+v", theoryPage)
 	}
 }

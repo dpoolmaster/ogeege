@@ -17,6 +17,7 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/auth"
+	"oge-ege/internal/shared/httpserver"
 )
 
 func newTestRouter(t *testing.T, service *Service, user *auth.User) *gin.Engine {
@@ -75,6 +76,9 @@ func TestHandlerGenerate(t *testing.T) {
 		}
 		if !strings.Contains(response.Markdown, response.URL) {
 			t.Fatalf("Markdown = %q", response.Markdown)
+		}
+		if response.Kind != KindGeometry || response.Caption != DefaultCaption || response.Source != SourceTask {
+			t.Fatalf("поля ответа = %+v", response)
 		}
 	})
 
@@ -147,6 +151,9 @@ func TestHandlerList(t *testing.T) {
 			ID:         id,
 			StorageKey: DrawingKey(id),
 			TaskText:   "Дан треугольник ABC",
+			Kind:       KindGeometry,
+			Caption:    "Высота [CH]",
+			Source:     SourceTheory,
 			CreatedAt:  time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
 		}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
@@ -168,11 +175,49 @@ func TestHandlerList(t *testing.T) {
 			t.Fatalf("элементов = %d", len(response.Items))
 		}
 		item := response.Items[0]
-		if item.ID != id.String() || item.URL != DrawingURL(id) || item.Markdown != DrawingMarkdown(id) {
+		if item.ID != id.String() || item.URL != DrawingURL(id) || item.Markdown != DrawingMarkdownFor(id, "Высота [CH]") {
 			t.Fatalf("элемент = %+v", item)
 		}
 		if item.TaskText != "Дан треугольник ABC" || item.CreatedAt.IsZero() {
 			t.Fatalf("элемент = %+v", item)
+		}
+		if item.Kind != KindGeometry || item.Caption != "Высота [CH]" || item.Source != SourceTheory {
+			t.Fatalf("поля рисунка = %+v", item)
+		}
+	})
+
+	t.Run("фильтр по источнику", func(t *testing.T) {
+		repo := newFakeRepository()
+		taskID := uuid.Must(uuid.NewV7())
+		theoryID := uuid.Must(uuid.NewV7())
+		repo.drawings[taskID] = &Drawing{ID: taskID, StorageKey: DrawingKey(taskID), Source: SourceTask, Kind: KindGeometry, Caption: DefaultCaption, CreatedAt: time.Now().UTC()}
+		repo.drawings[theoryID] = &Drawing{ID: theoryID, StorageKey: DrawingKey(theoryID), Source: SourceTheory, Kind: KindChart, Caption: "Диаграмма", CreatedAt: time.Now().UTC().Add(time.Minute)}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings?source=theory", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var response drawingListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("разобрать ответ: %v", err)
+		}
+		if response.Total != 1 || len(response.Items) != 1 || response.Items[0].ID != theoryID.String() {
+			t.Fatalf("ответ = %+v", response)
+		}
+	})
+
+	t.Run("неизвестный источник", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings?source=lesson", "")
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "source") {
+			t.Fatalf("тело = %s", rec.Body.String())
 		}
 	})
 
@@ -248,6 +293,161 @@ func TestHandlerRemove(t *testing.T) {
 		rec := performRequest(t, router, http.MethodDelete, "/api/admin/tools/drawings/"+uuid.Must(uuid.NewV7()).String(), "")
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("рисунок используется — конфликт со списком ссылок", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV7())
+		store := newFakeStore()
+		store.objects[DrawingKey(id)] = []byte(validSVG)
+		repo := newFakeRepository()
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		service.references = &fakeReferenceChecker{references: []Reference{
+			{Kind: "theory", Field: "content_md", Count: 2},
+		}}
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodDelete, "/api/admin/tools/drawings/"+id.String(), "")
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		body := rec.Body.String()
+		for _, want := range []string{`"code":"conflict"`, `"kind":"theory"`, `"filter":"content_md"`, `"count":2`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("в теле нет %s: %s", want, body)
+			}
+		}
+		if _, ok := store.objects[DrawingKey(id)]; !ok {
+			t.Fatal("объект удалён при конфликте")
+		}
+		if _, ok := repo.drawings[id]; !ok {
+			t.Fatal("запись удалена при конфликте")
+		}
+	})
+}
+
+func TestHandlerDeleteAccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	newProtectedRouter := func(t *testing.T, service *Service) *gin.Engine {
+		t.Helper()
+
+		csrf := httpserver.NewCSRF("test-secret", false, func(c *gin.Context) string {
+			return c.GetHeader("X-Subject")
+		})
+		router := gin.New()
+		router.Use(csrf.Middleware())
+		router.GET("/token", func(c *gin.Context) {
+			c.String(http.StatusOK, csrf.Token(c))
+		})
+		router.Use(func(c *gin.Context) {
+			role := c.GetHeader("X-Role")
+			if role != "" {
+				auth.WithUser(c, &auth.User{
+					ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru",
+					Role: auth.Role(role), Status: auth.StatusActive,
+				})
+			}
+			c.Next()
+		})
+		handler := NewHandler(service, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		handler.Register(router.Group("/api/admin", auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin)))
+
+		return router
+	}
+
+	fetchToken := func(t *testing.T, router *gin.Engine) (string, *http.Cookie) {
+		t.Helper()
+
+		req := httptest.NewRequest(http.MethodGet, "/token", nil)
+		req.Header.Set("X-Subject", "session-1")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("токен: статус %d", rec.Code)
+		}
+		token := strings.TrimSpace(rec.Body.String())
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.Name == "csrf_token" {
+				return token, cookie
+			}
+		}
+		t.Fatal("cookie CSRF не установлена")
+
+		return "", nil
+	}
+
+	deleteRequest := func(router *gin.Engine, id, role, token string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, "/api/admin/tools/drawings/"+id, nil)
+		req.Header.Set("X-Subject", "session-1")
+		req.Header.Set("X-Role", role)
+		if token != "" {
+			req.Header.Set("X-CSRF-Token", token)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	t.Run("без CSRF-токена", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV7())
+		store := newFakeStore()
+		store.objects[DrawingKey(id)] = []byte(validSVG)
+		repo := newFakeRepository()
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newProtectedRouter(t, service)
+		_, cookie := fetchToken(t, router)
+
+		rec := deleteRequest(router, id.String(), string(auth.RoleMethodist), "", cookie)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if _, ok := store.objects[DrawingKey(id)]; !ok {
+			t.Fatal("объект удалён без CSRF-токена")
+		}
+	})
+
+	t.Run("роль ученика", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV7())
+		store := newFakeStore()
+		store.objects[DrawingKey(id)] = []byte(validSVG)
+		repo := newFakeRepository()
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newProtectedRouter(t, service)
+		token, cookie := fetchToken(t, router)
+
+		rec := deleteRequest(router, id.String(), string(auth.RoleStudent), token, cookie)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if _, ok := store.objects[DrawingKey(id)]; !ok {
+			t.Fatal("объект удалён учеником")
+		}
+	})
+
+	t.Run("методист с CSRF-токеном", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV7())
+		store := newFakeStore()
+		store.objects[DrawingKey(id)] = []byte(validSVG)
+		repo := newFakeRepository()
+		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newProtectedRouter(t, service)
+		token, cookie := fetchToken(t, router)
+
+		rec := deleteRequest(router, id.String(), string(auth.RoleMethodist), token, cookie)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if _, ok := store.objects[DrawingKey(id)]; ok {
+			t.Fatal("объект остался в хранилище")
 		}
 	})
 }

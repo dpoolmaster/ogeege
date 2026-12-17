@@ -52,6 +52,9 @@ type drawingResponse struct {
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Markdown string `json:"markdown"`
+	Kind     string `json:"kind"`
+	Caption  string `json:"caption"`
+	Source   string `json:"source"`
 }
 
 type drawingListItem struct {
@@ -59,6 +62,9 @@ type drawingListItem struct {
 	URL       string    `json:"url"`
 	Markdown  string    `json:"markdown"`
 	TaskText  string    `json:"task_text"`
+	Kind      string    `json:"kind"`
+	Caption   string    `json:"caption"`
+	Source    string    `json:"source"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -81,7 +87,15 @@ func (h *Handler) list(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.ListDrawings(c.Request.Context(), page, pageSize)
+	source := strings.TrimSpace(c.Query("source"))
+	if source != "" && !ValidSource(source) {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"source": "допустимые значения: task, theory",
+		})
+		return
+	}
+
+	result, err := h.service.ListDrawings(c.Request.Context(), page, pageSize, source)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -92,8 +106,11 @@ func (h *Handler) list(c *gin.Context) {
 		items = append(items, drawingListItem{
 			ID:        drawing.ID.String(),
 			URL:       DrawingURL(drawing.ID),
-			Markdown:  DrawingMarkdown(drawing.ID),
+			Markdown:  DrawingMarkdownFor(drawing.ID, drawing.Caption),
 			TaskText:  drawing.TaskText,
+			Kind:      drawing.Kind,
+			Caption:   drawing.Caption,
+			Source:    drawing.Source,
 			CreatedAt: drawing.CreatedAt,
 		})
 	}
@@ -147,6 +164,9 @@ func (h *Handler) generate(c *gin.Context) {
 		ID:       result.ID.String(),
 		URL:      result.URL,
 		Markdown: result.Markdown,
+		Kind:     result.Kind,
+		Caption:  result.Caption,
+		Source:   result.Source,
 	})
 }
 
@@ -187,7 +207,18 @@ func (h *Handler) serveDrawing(c *gin.Context) {
 // Тексты ошибок сервиса уже безопасны для пользователя; внутренние причины
 // остаются в журнале и не попадают в ответ.
 func (h *Handler) writeError(c *gin.Context, err error) {
+	var conflict *ReferenceConflictError
 	switch {
+	case errors.As(err, &conflict):
+		details := make([]httpserver.ErrorDetail, 0, len(conflict.References))
+		for _, reference := range conflict.References {
+			details = append(details, httpserver.ErrorDetail{
+				Kind: reference.Kind, Filter: reference.Field, Count: reference.Count,
+			})
+		}
+		httpserver.AbortWithDetails(c, http.StatusConflict, "conflict", conflict.Error(), details)
+	case errors.Is(err, ErrConflict):
+		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, ErrInvalid):
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
 			"task_text": err.Error(),

@@ -374,6 +374,34 @@ func mathSegments(source string) []string {
 	return segments
 }
 
+// MaxImageAltRunes ограничивает длину alt-текста Markdown-изображения.
+const MaxImageAltRunes = 200
+
+// NormalizeImageAlt очищает alt-текст изображения: заменяет переводы строк и
+// повторяющиеся пробелы одним пробелом и обрезает по разумной длине.
+func NormalizeImageAlt(caption string) string {
+	cleaned := strings.Join(strings.Fields(caption), " ")
+	runes := []rune(cleaned)
+	if len(runes) > MaxImageAltRunes {
+		cleaned = strings.TrimSpace(string(runes[:MaxImageAltRunes]))
+	}
+
+	return cleaned
+}
+
+// EscapeImageAlt очищает alt-текст и экранирует символы, ломающие синтаксис
+// Markdown-изображения.
+func EscapeImageAlt(caption string) string {
+	cleaned := NormalizeImageAlt(caption)
+	replacer := strings.NewReplacer(
+		`\`, `\\`,
+		`[`, `\[`,
+		`]`, `\]`,
+	)
+
+	return replacer.Replace(cleaned)
+}
+
 func validateFormula(formula string) error {
 	if strings.TrimSpace(formula) == "" {
 		return errors.New("пустая формула LaTeX")
