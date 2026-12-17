@@ -85,10 +85,10 @@ func TestMPostRenderTimeout(t *testing.T) {
 	}
 }
 
-// TestMPostRenderEnlargesLabels проверяет, что прелюд увеличивает текстовые
-// подписи: defaultscale = 1 в plain.mp даёт около 10pt, а в тексте задания
-// такая подпись читается как мелкий шрифт. MetaPost выводит масштаб подписи
-// отдельной группой matrix(3,...) вокруг text.
+// TestMPostRenderEnlargesLabels проверяет, что прелюд умеренно увеличивает
+// текстовые подписи: defaultscale = 1 в plain.mp даёт около 10pt, а в тексте
+// задания такая подпись читается как мелкий шрифт. MetaPost выводит масштаб
+// подписи отдельной группой matrix(2.1,...) вокруг text.
 func TestMPostRenderEnlargesLabels(t *testing.T) {
 	path, err := exec.LookPath("mpost")
 	if err != nil {
@@ -108,7 +108,7 @@ end;
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
 
-	if !strings.Contains(string(svg), "matrix(3.") {
+	if !strings.Contains(string(svg), "matrix(2.1") {
 		t.Fatalf("подпись не увеличена:\n%s", svg)
 	}
 }

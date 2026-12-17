@@ -392,7 +392,7 @@ func TestConfirmTheoryIllustration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
-		wantImage := `![Высота \[CH\]](` + drawingURL + `)`
+		wantImage := "![Высота \\[CH\\]](" + drawingURL + ")\n\n*Высота \\[CH\\]*"
 		wantContent := strings.Replace(markdown, illustrationMarker("geometry", "Высота [CH]", "Треугольник ABC и высота CH."), wantImage, 1)
 		if result.ContentMD != wantContent || contentAdmin.updatedInput == nil || contentAdmin.updatedInput.ContentMD != wantContent {
 			t.Fatalf("текст черновика = %q, ожидалось %q", result.ContentMD, wantContent)
@@ -616,7 +616,7 @@ func TestTheoryIllustrationHandler(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 			t.Fatalf("разобрать ответ: %v", err)
 		}
-		if !strings.Contains(response.ContentMD, "![Чертёж]("+drawingURL+")") {
+		if !strings.Contains(response.ContentMD, "![Чертёж]("+drawingURL+")\n\n*Чертёж*") {
 			t.Fatalf("ответ не содержит обновлённый текст: %q", response.ContentMD)
 		}
 		if strings.Count(response.ContentMD, "```illustration") != 1 {

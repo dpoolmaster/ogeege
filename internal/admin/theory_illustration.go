@@ -134,7 +134,11 @@ func (s *Service) ConfirmTheoryIllustration(
 		return nil, fmt.Errorf("%w: инструмент рисунков не вернул адрес", ErrIllustrationFailed)
 	}
 
-	imageMarkdown := "![" + content.EscapeIllustrationCaption(marker.Caption) + "](" + drawing.URL + ")"
+	caption := content.EscapeIllustrationCaption(marker.Caption)
+	// Подпись остаётся в alt-тексте изображения для доступности и дублируется
+	// отдельной строкой под рисунком: Markdown сам по себе не выводит alt
+	// визуально, а методист и ученик должны видеть подпись из маркера.
+	imageMarkdown := "![" + caption + "](" + drawing.URL + ")\n\n*" + caption + "*"
 	newContent := theory.ContentMD[:marker.Start] + imageMarkdown + theory.ContentMD[marker.End:]
 
 	updatedBy := actor.ID
