@@ -936,9 +936,22 @@ func (h *Handler) generateTheoryIllustration(c *gin.Context) {
 	if !h.bind(c, &req) {
 		return
 	}
-	if req.Index == nil {
+	sourceDrawingID, hasSource := parseOptionalUUIDField(req.SourceDrawingID)
+	if req.SourceDrawingID != nil && strings.TrimSpace(*req.SourceDrawingID) != "" && !hasSource {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
-			"index": "укажите индекс маркера иллюстрации",
+			"source_drawing_id": "некорректный идентификатор рисунка",
+		})
+		return
+	}
+	if req.Index == nil && !hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите индекс маркера иллюстрации или исходный рисунок",
+		})
+		return
+	}
+	if req.Index != nil && hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите либо индекс маркера, либо исходный рисунок",
 		})
 		return
 	}
@@ -957,7 +970,16 @@ func (h *Handler) generateTheoryIllustration(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := h.service.GenerateTheoryIllustration(c.Request.Context(), actor, id, *req.Index, replaceDrawingID)
+	var (
+		result *TheoryIllustrationResult
+		err    error
+	)
+	if hasSource {
+		result, err = h.service.GenerateTheoryIllustrationForImage(c.Request.Context(), actor, id, sourceDrawingID,
+			IllustrationInput{Kind: req.Kind, Caption: req.Caption, Brief: req.Brief}, replaceDrawingID)
+	} else {
+		result, err = h.service.GenerateTheoryIllustration(c.Request.Context(), actor, id, *req.Index, replaceDrawingID)
+	}
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -980,9 +1002,22 @@ func (h *Handler) confirmTheoryIllustration(c *gin.Context) {
 	if !h.bind(c, &req) {
 		return
 	}
-	if req.Index == nil {
+	sourceDrawingID, hasSource := parseOptionalUUIDField(req.SourceDrawingID)
+	if req.SourceDrawingID != nil && strings.TrimSpace(*req.SourceDrawingID) != "" && !hasSource {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
-			"index": "укажите индекс маркера иллюстрации",
+			"source_drawing_id": "некорректный идентификатор рисунка",
+		})
+		return
+	}
+	if req.Index == nil && !hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите индекс маркера иллюстрации или исходный рисунок",
+		})
+		return
+	}
+	if req.Index != nil && hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите либо индекс маркера, либо исходный рисунок",
 		})
 		return
 	}
@@ -997,7 +1032,12 @@ func (h *Handler) confirmTheoryIllustration(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := h.service.ConfirmTheoryIllustration(c.Request.Context(), actor, id, *req.Index, drawingID)
+	var result *TheoryIllustrationConfirmResult
+	if hasSource {
+		result, err = h.service.ConfirmTheoryIllustrationImage(c.Request.Context(), actor, id, sourceDrawingID, drawingID)
+	} else {
+		result, err = h.service.ConfirmTheoryIllustration(c.Request.Context(), actor, id, *req.Index, drawingID)
+	}
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -2511,6 +2551,18 @@ func parseStatus(value string) *content.Status {
 	}
 
 	return &status
+}
+
+func parseOptionalUUIDField(value *string) (uuid.UUID, bool) {
+	if value == nil {
+		return uuid.Nil, false
+	}
+	parsed, ok := optionalUUID(*value)
+	if !ok {
+		return uuid.Nil, false
+	}
+
+	return *parsed, true
 }
 
 func optionalUUID(value string) (*uuid.UUID, bool) {

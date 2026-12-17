@@ -113,6 +113,32 @@ end;
 	}
 }
 
+// TestMPostRenderEnlargesFormulaLabels проверяет, что подписи-формулы
+// btex ... etex (например, $A_1$) увеличиваются вместе с обычными строками:
+// plain.mp сам по себе масштабирует только строковые подписи.
+func TestMPostRenderEnlargesFormulaLabels(t *testing.T) {
+	path, err := exec.LookPath("mpost")
+	if err != nil {
+		t.Skip("mpost не установлен")
+	}
+
+	source := `beginfig(1);
+  z.A = (0,0); z.B = (3cm,0);
+  draw z.A -- z.B;
+  label.rt(btex $A_1$ etex, z.B);
+endfig;
+end;
+`
+	svg, err := NewMPost(MPostOptions{Path: path, Timeout: 30 * time.Second}).Render(context.Background(), source)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	if !strings.Contains(string(svg), "matrix(2.1") {
+		t.Fatalf("подпись-формула не увеличена:\n%s", svg)
+	}
+}
+
 // TestMPostRenderRemovesTempDir проверяет, что каталог операции удаляется
 // независимо от результата: в TMPDIR не остаётся каталогов mpost-*.
 func TestMPostRenderRemovesTempDir(t *testing.T) {

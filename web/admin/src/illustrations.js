@@ -91,6 +91,70 @@ export function markerSignature(marker) {
   return JSON.stringify([marker.kind, marker.caption, marker.brief])
 }
 
+const drawingURLPattern = /^\/drawings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.svg$/i
+
+function unescapeImageAlt(value) {
+  return String(value).replace(/\\([\\[\]])/g, '$1')
+}
+
+// parseDrawingImages находит Markdown-изображения уже вставленных рисунков.
+// Возвращает байтовые границы и идентификатор рисунка из адреса, чтобы
+// панель могла показать такие иллюстрации для перегенерации.
+export function parseDrawingImages(content) {
+  const text = typeof content === 'string' ? content : ''
+  const images = []
+  let offset = 0
+
+  while (offset + 1 < text.length) {
+    const start = text.indexOf('![', offset)
+    if (start < 0) {
+      break
+    }
+
+    let altEnd = start + 2
+    while (altEnd < text.length) {
+      if (text[altEnd] === '\\') {
+        altEnd += 2
+        continue
+      }
+      if (text[altEnd] === ']') {
+        break
+      }
+      altEnd += 1
+    }
+    if (altEnd + 1 >= text.length || text[altEnd] !== ']' || text[altEnd + 1] !== '(') {
+      offset = start + 2
+      continue
+    }
+
+    const urlStart = altEnd + 2
+    let urlEnd = urlStart
+    while (urlEnd < text.length && text[urlEnd] !== ')' && text[urlEnd] !== '\n' && text[urlEnd] !== '\r') {
+      urlEnd += 1
+    }
+    if (urlEnd >= text.length || text[urlEnd] !== ')') {
+      offset = start + 2
+      continue
+    }
+
+    const url = text.slice(urlStart, urlEnd).trim()
+    const match = url.match(drawingURLPattern)
+    if (match) {
+      images.push({
+        index: images.length,
+        drawingId: match[1].toLowerCase(),
+        url,
+        caption: unescapeImageAlt(text.slice(start + 2, altEnd)),
+        start,
+        end: urlEnd + 1
+      })
+    }
+    offset = urlEnd + 1
+  }
+
+  return images
+}
+
 export function rewriteIllustrationBrief(content, index, brief) {
   const text = typeof content === 'string' ? content : ''
   const marker = parseIllustrations(text)[index]

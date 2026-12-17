@@ -3,6 +3,8 @@ package content
 import (
 	"strings"
 
+	"github.com/google/uuid"
+
 	"oge-ege/internal/shared/markdown"
 )
 
@@ -128,6 +130,78 @@ func NormalizeIllustrations(contentMD string) string {
 // Markdown-изображения.
 func EscapeIllustrationCaption(caption string) string {
 	return markdown.EscapeImageAlt(caption)
+}
+
+// DrawingImageURL возвращает адрес сохранённого рисунка в Markdown.
+func DrawingImageURL(id uuid.UUID) string {
+	return "/drawings/" + id.String() + ".svg"
+}
+
+// HasDrawingImage сообщает, есть ли в тексте Markdown-изображение с указанным
+// адресом рисунка.
+func HasDrawingImage(contentMD, url string) bool {
+	_, _, ok := findDrawingImage(contentMD, url)
+
+	return ok
+}
+
+// ReplaceDrawingImage заменяет первое Markdown-изображение с адресом url на
+// replacement, сохраняя окружающий текст без изменений.
+func ReplaceDrawingImage(contentMD, url, replacement string) (string, bool) {
+	start, end, ok := findDrawingImage(contentMD, url)
+	if !ok {
+		return contentMD, false
+	}
+
+	var out strings.Builder
+	out.Grow(len(contentMD) - (end - start) + len(replacement))
+	out.WriteString(contentMD[:start])
+	out.WriteString(replacement)
+	out.WriteString(contentMD[end:])
+
+	return out.String(), true
+}
+
+// findDrawingImage находит первое изображение вида ![alt](url).
+func findDrawingImage(contentMD, url string) (int, int, bool) {
+	for offset := 0; offset+1 < len(contentMD); {
+		rel := strings.Index(contentMD[offset:], "![")
+		if rel < 0 {
+			return 0, 0, false
+		}
+		start := offset + rel
+		altEnd := start + 2
+		for altEnd < len(contentMD) {
+			if contentMD[altEnd] == '\\' {
+				altEnd += 2
+				continue
+			}
+			if contentMD[altEnd] == ']' {
+				break
+			}
+			altEnd++
+		}
+		if altEnd+1 >= len(contentMD) || contentMD[altEnd] != ']' || contentMD[altEnd+1] != '(' {
+			offset = start + 2
+			continue
+		}
+		urlStart := altEnd + 2
+		urlEnd := urlStart
+		for urlEnd < len(contentMD) && contentMD[urlEnd] != ')' &&
+			contentMD[urlEnd] != '\n' && contentMD[urlEnd] != '\r' {
+			urlEnd++
+		}
+		if urlEnd >= len(contentMD) || contentMD[urlEnd] != ')' {
+			offset = start + 2
+			continue
+		}
+		if strings.TrimSpace(contentMD[urlStart:urlEnd]) == url {
+			return start, urlEnd + 1, true
+		}
+		offset = urlEnd + 1
+	}
+
+	return 0, 0, false
 }
 
 // forEachLine перебирает строки текста, передавая байтовые границы начала

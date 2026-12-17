@@ -36,8 +36,24 @@ filenametemplate "%j.svg";
 % несколько сантиметров: в тексте задания она читается как мелкий шрифт.
 % Масштаб 2.1 (примерно 70% от прежнего увеличения втрое) делает подписи
 % (label, dotlabel) умеренно крупнее, не перегружая рисунок, и не меняет
-% его геометрию. Формулы btex ... etex остаются в своём кегле.
+% его геометрию.
 defaultscale := 2.1;
+
+% plain.mp масштабирует defaultscale только строковые подписи, а готовые
+% картинки TeX из btex ... etex (например, $A_1$) оставляет в кегле 10pt.
+% Поэтому подписи с индексами выглядели заметно мельче обычных букв.
+% Повторяем thelabel из plain.mp, масштабируя и картинки формул.
+vardef thelabel@#(expr s,z) =
+  save p; picture p;
+  if picture s: p = s scaled defaultscale
+  else: p = s infont defaultfont scaled defaultscale
+  fi;
+  p shifted (z + labeloffset*laboff@# -
+     (labxf@#*lrcorner p + labyf@#*ulcorner p
+       + (1-labxf@#-labyf@#)*llcorner p
+     )
+  )
+enddef;
 
 % TeX Live ставит MetaPost без mpboxes, поэтому операторов setbounds,
 % boundingbox и enlarged в plain.mp нет: модель их использует, и mpost

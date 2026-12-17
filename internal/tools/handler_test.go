@@ -255,6 +255,54 @@ func TestHandlerList(t *testing.T) {
 	})
 }
 
+func TestHandlerGet(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+
+	t.Run("рисунок возвращается с описанием", func(t *testing.T) {
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		repo.drawings[id] = &Drawing{
+			ID: id, StorageKey: DrawingKey(id), TaskText: "Дан треугольник ABC",
+			Kind: KindGeometry, Caption: "Высота [CH]", Source: SourceTheory,
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings/"+id.String(), "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var response drawingDetailResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("разобрать ответ: %v", err)
+		}
+		if response.ID != id.String() || response.URL != DrawingURL(id) || response.TaskText != "Дан треугольник ABC" ||
+			response.Kind != KindGeometry || response.Caption != "Высота [CH]" || response.Source != SourceTheory {
+			t.Fatalf("ответ = %+v", response)
+		}
+	})
+
+	t.Run("некорректный идентификатор", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings/not-a-uuid", "")
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("рисунок не найден", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings/"+uuid.Must(uuid.NewV7()).String(), "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
 func TestHandlerRemove(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 

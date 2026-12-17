@@ -757,8 +757,8 @@ func TestGetDrawing(t *testing.T) {
 		repo := newFakeRepository()
 		id := uuid.Must(uuid.NewV7())
 		repo.drawings[id] = &Drawing{
-			ID: id, StorageKey: DrawingKey(id), Kind: KindGraph,
-			Caption: "График", Source: SourceTheory,
+			ID: id, StorageKey: DrawingKey(id), TaskText: "График y = x^2",
+			Kind: KindGraph, Caption: "График", Source: SourceTheory,
 		}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 
@@ -769,7 +769,7 @@ func TestGetDrawing(t *testing.T) {
 		if result.ID != id || result.URL != "/drawings/"+id.String()+".svg" {
 			t.Fatalf("рисунок = %+v", result)
 		}
-		if result.Kind != KindGraph || result.Caption != "График" || result.Source != SourceTheory {
+		if result.Kind != KindGraph || result.Caption != "График" || result.Brief != "График y = x^2" || result.Source != SourceTheory {
 			t.Fatalf("поля рисунка = %+v", result)
 		}
 	})

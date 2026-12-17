@@ -105,6 +105,7 @@ type DrawingResult struct {
 	ID       uuid.UUID
 	URL      string
 	Markdown string
+	Brief    string
 	Kind     string
 	Caption  string
 	Source   string
@@ -235,7 +236,7 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 		return nil, fmt.Errorf("сохранить сведения о рисунке: %w", err)
 	}
 
-	return resultFor(id, kind, caption, source), nil
+	return resultFor(id, kind, caption, brief, source), nil
 }
 
 // GetDrawing возвращает сохранённый рисунок по идентификатору вместе с
@@ -253,7 +254,7 @@ func (s *Service) GetDrawing(ctx context.Context, id uuid.UUID) (*DrawingResult,
 		return nil, fmt.Errorf("прочитать рисунок: %w", err)
 	}
 
-	return resultFor(drawing.ID, drawing.Kind, drawing.Caption, drawing.Source), nil
+	return resultFor(drawing.ID, drawing.Kind, drawing.Caption, drawing.TaskText, drawing.Source), nil
 }
 
 // Delete удаляет рисунок по идентификатору из адреса запроса.
@@ -422,11 +423,12 @@ func DrawingMarkdownFor(id uuid.UUID, caption string) string {
 	return "![" + markdown.EscapeImageAlt(caption) + "](" + DrawingURL(id) + ")"
 }
 
-func resultFor(id uuid.UUID, kind, caption, source string) *DrawingResult {
+func resultFor(id uuid.UUID, kind, caption, brief, source string) *DrawingResult {
 	return &DrawingResult{
 		ID:       id,
 		URL:      DrawingURL(id),
 		Markdown: DrawingMarkdownFor(id, caption),
+		Brief:    brief,
 		Kind:     kind,
 		Caption:  caption,
 		Source:   source,

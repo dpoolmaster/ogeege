@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
 	"oge-ege/internal/shared/httpserver"
@@ -32,6 +33,7 @@ func NewHandler(service *Service, logger *slog.Logger) *Handler {
 // остаётся в сборке маршрутов, а не внутри обработчика.
 func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/tools/drawings", h.list)
+	group.GET("/tools/drawings/:id", h.get)
 	group.POST("/tools/drawings", h.generate)
 	group.DELETE("/tools/drawings/:id", h.remove)
 }
@@ -73,6 +75,43 @@ type drawingListResponse struct {
 	Total    int               `json:"total"`
 	Page     int               `json:"page"`
 	PageSize int               `json:"page_size"`
+}
+
+type drawingDetailResponse struct {
+	ID       string `json:"id"`
+	URL      string `json:"url"`
+	Markdown string `json:"markdown"`
+	TaskText string `json:"task_text"`
+	Kind     string `json:"kind"`
+	Caption  string `json:"caption"`
+	Source   string `json:"source"`
+}
+
+func (h *Handler) get(c *gin.Context) {
+	id, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"id": "некорректный идентификатор рисунка",
+		})
+		return
+	}
+
+	result, err := h.service.GetDrawing(c.Request.Context(), id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, drawingDetailResponse{
+		ID:       result.ID.String(),
+		URL:      result.URL,
+		Markdown: result.Markdown,
+		TaskText: result.Brief,
+		Kind:     result.Kind,
+		Caption:  result.Caption,
+		Source:   result.Source,
+	})
 }
 
 func (h *Handler) list(c *gin.Context) {

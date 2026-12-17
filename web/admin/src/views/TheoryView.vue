@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { illustrationKindLabel } from '../labels'
-import { markerSignature, parseIllustrations, rewriteIllustrationBrief } from '../illustrations'
+import { markerSignature, parseDrawingImages, parseIllustrations, rewriteIllustrationBrief } from '../illustrations'
 import { orderTopicsForTree, topicOptionLabel } from '../topics'
 import Editor from '../components/Editor.vue'
 import TopicSelect from '../components/TopicSelect.vue'
@@ -23,11 +23,14 @@ const topicBarHeight = ref(0)
 let topicBarObserver = null
 
 const generating = ref(false)
-const generatingIndex = ref(-1)
+const generatingKey = ref('')
 const generatingAction = ref('')
 const generationProgress = ref('')
-const generationError = ref({ index: null, message: '', action: 'generate' })
+const generationError = ref({ key: '', message: '', action: 'generate' })
 const previews = ref({})
+const drawingMeta = ref({})
+const drawingRequests = new Set()
+let drawingMetaEpoch = 0
 
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) || null)
 
@@ -50,6 +53,44 @@ const illustrations = computed(() => {
     }
   })
 })
+
+const contentDrawings = computed(() => {
+  if (!selected.value || selected.value.status !== 'draft') {
+    return []
+  }
+  const seen = new Set()
+  const drawings = []
+  for (const image of parseDrawingImages(content.value)) {
+    if (seen.has(image.url)) {
+      continue
+    }
+    seen.add(image.url)
+    drawings.push(image)
+  }
+  return drawings
+})
+
+const drawingIllustrations = computed(() => {
+  return contentDrawings.value.map((image) => {
+    const meta = drawingMeta.value[image.drawingId]
+    return {
+      type: 'drawing',
+      key: `drawing:${image.url}`,
+      drawingId: image.drawingId,
+      url: image.url,
+      kind: meta?.kind || '',
+      caption: meta?.caption || image.caption || '',
+      brief: meta?.brief || '',
+      loading: meta ? Boolean(meta.loading) : true,
+      error: meta?.error || ''
+    }
+  })
+})
+
+const panelIllustrations = computed(() => [
+  ...illustrations.value.map((item) => ({ ...item, type: 'marker' })),
+  ...drawingIllustrations.value
+])
 
 const groups = computed(() => {
   const byExam = new Map()
@@ -81,7 +122,7 @@ function toOptions(sorted) {
 }
 
 function resetGenerationState() {
-  generationError.value = { index: null, message: '', action: 'generate' }
+  generationError.value = { key: '', message: '', action: 'generate' }
   generationProgress.value = ''
 }
 
@@ -100,6 +141,12 @@ function clearPreviews() {
   }
 }
 
+function clearDrawingMeta() {
+  drawingMetaEpoch += 1
+  drawingRequests.clear()
+  drawingMeta.value = {}
+}
+
 function removePreview(key, deleteDrawing = true) {
   const preview = previews.value[key]
   if (!preview) {
@@ -113,53 +160,106 @@ function removePreview(key, deleteDrawing = true) {
   }
 }
 
-function reconcilePreviews(markers) {
-  const markerGroups = new Map()
-  for (const marker of markers) {
-    if (!markerGroups.has(marker.signature)) {
-      markerGroups.set(marker.signature, [])
-    }
-    markerGroups.get(marker.signature).push(marker)
-  }
-
-  const previewGroups = new Map()
-  for (const [key, preview] of Object.entries(previews.value)) {
-    const signature = preview.signature || key.slice(0, key.lastIndexOf('#'))
-    if (!previewGroups.has(signature)) {
-      previewGroups.set(signature, [])
-    }
-    previewGroups.get(signature).push({ key, preview })
-  }
-
+function reconcilePreviews() {
+  const allowed = new Set(panelIllustrations.value.map((item) => item.key))
   const next = {}
   const orphanIds = []
-  for (const [signature, group] of previewGroups) {
-    group.sort((a, b) => (a.preview.occurrence || 0) - (b.preview.occurrence || 0))
-    const markerGroup = markerGroups.get(signature) || []
-    markerGroup.forEach((marker, index) => {
-      const entry = group[index]
-      if (entry) {
-        next[marker.key] = {
-          ...entry.preview,
-          signature,
-          occurrence: marker.occurrence
-        }
-      }
-    })
-    for (let index = markerGroup.length; index < group.length; index += 1) {
-      orphanIds.push(group[index].preview.drawingId)
+  for (const [key, preview] of Object.entries(previews.value)) {
+    if (allowed.has(key)) {
+      next[key] = preview
+    } else {
+      orphanIds.push(preview.drawingId)
     }
   }
-
   previews.value = next
   for (const drawingId of orphanIds) {
     deleteDrawingBestEffort(drawingId)
   }
 }
 
-watch(illustrations, (markers) => {
-  reconcilePreviews(markers)
-})
+watch(
+  () => panelIllustrations.value.map((item) => item.key).join('|'),
+  () => reconcilePreviews()
+)
+
+function rememberDrawing(drawing) {
+  if (!drawing?.drawingId) {
+    return
+  }
+  drawingMeta.value = {
+    ...drawingMeta.value,
+    [drawing.drawingId]: {
+      drawingId: drawing.drawingId,
+      url: drawing.url,
+      kind: drawing.kind || '',
+      caption: drawing.caption || '',
+      brief: drawing.brief || '',
+      source: drawing.source || 'theory',
+      loading: false,
+      error: ''
+    }
+  }
+}
+
+async function loadDrawingMeta(drawingId, url, fallbackCaption) {
+  if (drawingMeta.value[drawingId] || drawingRequests.has(drawingId)) {
+    return
+  }
+  const epoch = drawingMetaEpoch
+  drawingRequests.add(drawingId)
+  drawingMeta.value = {
+    ...drawingMeta.value,
+    [drawingId]: {
+      drawingId,
+      url,
+      kind: '',
+      caption: fallbackCaption || '',
+      brief: '',
+      loading: true,
+      error: ''
+    }
+  }
+  try {
+    const data = await api(`/admin/tools/drawings/${drawingId}`)
+    if (epoch !== drawingMetaEpoch) {
+      return
+    }
+    rememberDrawing({
+      drawingId,
+      url: data.url || url,
+      kind: data.kind,
+      caption: data.caption || fallbackCaption,
+      brief: data.task_text,
+      source: data.source
+    })
+  } catch (err) {
+    if (epoch !== drawingMetaEpoch) {
+      return
+    }
+    drawingMeta.value = {
+      ...drawingMeta.value,
+      [drawingId]: {
+        ...(drawingMeta.value[drawingId] || { drawingId, url, caption: fallbackCaption || '' }),
+        loading: false,
+        error: err.message || 'Не удалось загрузить данные рисунка'
+      }
+    }
+  } finally {
+    if (epoch === drawingMetaEpoch) {
+      drawingRequests.delete(drawingId)
+    }
+  }
+}
+
+watch(
+  contentDrawings,
+  (drawings) => {
+    for (const image of drawings) {
+      loadDrawingMeta(image.drawingId, image.url, image.caption)
+    }
+  },
+  { immediate: true }
+)
 
 function updateIllustrationBrief(marker, value) {
   if (generating.value) {
@@ -171,8 +271,34 @@ function updateIllustrationBrief(marker, value) {
   }
   removePreview(marker.key)
   content.value = nextContent
-  if (generationError.value.index === marker.index) {
+  if (generationError.value.key === marker.key) {
     resetGenerationState()
+  }
+}
+
+function updateDrawingBrief(item, value) {
+  if (generating.value) {
+    return
+  }
+  const current = drawingMeta.value[item.drawingId]
+  if (!current || current.brief === value) {
+    return
+  }
+  removePreview(item.key)
+  drawingMeta.value = {
+    ...drawingMeta.value,
+    [item.drawingId]: { ...current, brief: value }
+  }
+  if (generationError.value.key === item.key) {
+    resetGenerationState()
+  }
+}
+
+function updateBrief(item, value) {
+  if (item.type === 'drawing') {
+    updateDrawingBrief(item, value)
+  } else {
+    updateIllustrationBrief(item, value)
   }
 }
 
@@ -227,6 +353,7 @@ async function load() {
   }
   error.value = ''
   clearPreviews()
+  clearDrawingMeta()
   resetGenerationState()
   try {
     await loadVersions()
@@ -242,6 +369,7 @@ async function loadDraft(draft) {
   }
   error.value = ''
   clearPreviews()
+  clearDrawingMeta()
   resetGenerationState()
   try {
     await loadVersions()
@@ -265,6 +393,7 @@ function selectVersion(item) {
     return
   }
   clearPreviews()
+  clearDrawingMeta()
   content.value = item.content_md || ''
   selectedId.value = item.id
   resetGenerationState()
@@ -329,14 +458,12 @@ async function updateVersion() {
   }
 }
 
-function previewFromResponse(response, marker) {
+function previewFromResponse(response) {
   return {
     drawingId: response.drawing_id,
     url: response.url,
     kind: response.kind,
-    caption: response.caption,
-    signature: marker.signature,
-    occurrence: marker.occurrence
+    caption: response.caption
   }
 }
 
@@ -346,25 +473,31 @@ async function generateIllustration(index) {
   }
   error.value = ''
   resetGenerationState()
+  const initialMarker = illustrations.value[index]
   generating.value = true
-  generatingIndex.value = index
+  generatingKey.value = initialMarker?.key || ''
   generatingAction.value = 'generate'
   generationProgress.value = 'Сохранение черновика...'
   try {
     if (!(await saveDraftEdits())) {
       generationError.value = {
-        index,
+        key: initialMarker?.key || '',
         message: error.value || 'Не удалось сохранить черновик',
         action: 'generate'
       }
       return
     }
-    reconcilePreviews(illustrations.value)
+    reconcilePreviews()
     const marker = illustrations.value[index]
     if (!marker) {
-      generationError.value = { index: null, message: 'Маркер иллюстрации не найден: обновите черновик', action: 'generate' }
+      generationError.value = {
+        key: '',
+        message: 'Маркер иллюстрации не найден: обновите черновик',
+        action: 'generate'
+      }
       return
     }
+    generatingKey.value = marker.key
     const existing = previews.value[marker.key] || null
     generationProgress.value = `Иллюстрация ${index + 1} из ${illustrations.value.length}`
     const body = { index }
@@ -378,17 +511,74 @@ async function generateIllustration(index) {
     const current = illustrations.value[index] || marker
     previews.value = {
       ...previews.value,
-      [current.key]: previewFromResponse(response, current)
+      [current.key]: previewFromResponse(response)
     }
   } catch (err) {
     generationError.value = {
-      index,
+      key: initialMarker?.key || generatingKey.value,
       message: err.message || 'Не удалось сгенерировать иллюстрацию',
       action: 'generate'
     }
   } finally {
     generating.value = false
-    generatingIndex.value = -1
+    generatingKey.value = ''
+    generatingAction.value = ''
+    generationProgress.value = ''
+  }
+}
+
+async function generateDrawingIllustration(item) {
+  if (generating.value || !selected.value || selected.value.status !== 'draft' || item.loading || item.error) {
+    return
+  }
+  error.value = ''
+  resetGenerationState()
+  const meta = drawingMeta.value[item.drawingId]
+  const kind = meta?.kind || item.kind
+  const caption = meta?.caption || item.caption
+  const brief = meta?.brief ?? item.brief
+  generating.value = true
+  generatingKey.value = item.key
+  generatingAction.value = 'generate'
+  generationProgress.value = 'Сохранение черновика...'
+  try {
+    if (!(await saveDraftEdits())) {
+      generationError.value = {
+        key: item.key,
+        message: error.value || 'Не удалось сохранить черновик',
+        action: 'generate'
+      }
+      return
+    }
+    reconcilePreviews()
+    const existing = previews.value[item.key] || null
+    generationProgress.value = `Генерация иллюстрации «${caption || illustrationKindLabel(kind)}»`
+    const body = {
+      source_drawing_id: item.drawingId,
+      kind,
+      caption,
+      brief
+    }
+    if (existing) {
+      body.replace_drawing_id = existing.drawingId
+    }
+    const response = await api(`/admin/theory/${selected.value.id}/illustrations`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    })
+    previews.value = {
+      ...previews.value,
+      [item.key]: previewFromResponse(response)
+    }
+  } catch (err) {
+    generationError.value = {
+      key: item.key,
+      message: err.message || 'Не удалось сгенерировать иллюстрацию',
+      action: 'generate'
+    }
+  } finally {
+    generating.value = false
+    generatingKey.value = ''
     generatingAction.value = ''
     generationProgress.value = ''
   }
@@ -400,29 +590,35 @@ async function confirmIllustration(index) {
   }
   error.value = ''
   resetGenerationState()
+  const initialMarker = illustrations.value[index]
   generating.value = true
-  generatingIndex.value = index
+  generatingKey.value = initialMarker?.key || ''
   generatingAction.value = 'confirm'
   generationProgress.value = 'Сохранение черновика...'
   try {
     if (!(await saveDraftEdits())) {
       generationError.value = {
-        index,
+        key: initialMarker?.key || '',
         message: error.value || 'Не удалось сохранить черновик',
         action: 'confirm'
       }
       return
     }
-    reconcilePreviews(illustrations.value)
+    reconcilePreviews()
     const marker = illustrations.value[index]
     if (!marker) {
-      generationError.value = { index: null, message: 'Маркер иллюстрации не найден: обновите черновик', action: 'confirm' }
+      generationError.value = {
+        key: '',
+        message: 'Маркер иллюстрации не найден: обновите черновик',
+        action: 'confirm'
+      }
       return
     }
+    generatingKey.value = marker.key
     const preview = previews.value[marker.key]
     if (!preview) {
       generationError.value = {
-        index,
+        key: marker.key,
         message: 'Превью иллюстрации не найдено: сгенерируйте рисунок заново',
         action: 'generate'
       }
@@ -433,18 +629,87 @@ async function confirmIllustration(index) {
       method: 'POST',
       body: JSON.stringify({ index, drawing_id: preview.drawingId })
     })
+    rememberDrawing({
+      drawingId: preview.drawingId,
+      url: preview.url,
+      kind: marker.kind,
+      caption: marker.caption,
+      brief: marker.brief
+    })
     removePreview(marker.key, false)
     content.value = response.content_md || ''
     await loadVersions()
   } catch (err) {
     generationError.value = {
-      index,
+      key: initialMarker?.key || generatingKey.value,
       message: err.message || 'Не удалось подтвердить иллюстрацию',
       action: 'confirm'
     }
   } finally {
     generating.value = false
-    generatingIndex.value = -1
+    generatingKey.value = ''
+    generatingAction.value = ''
+    generationProgress.value = ''
+  }
+}
+
+async function confirmDrawingIllustration(item) {
+  if (generating.value || !selected.value || selected.value.status !== 'draft') {
+    return
+  }
+  error.value = ''
+  resetGenerationState()
+  const meta = drawingMeta.value[item.drawingId]
+  const kind = meta?.kind || item.kind
+  const caption = meta?.caption || item.caption
+  const brief = meta?.brief ?? item.brief
+  generating.value = true
+  generatingKey.value = item.key
+  generatingAction.value = 'confirm'
+  generationProgress.value = 'Сохранение черновика...'
+  try {
+    if (!(await saveDraftEdits())) {
+      generationError.value = {
+        key: item.key,
+        message: error.value || 'Не удалось сохранить черновик',
+        action: 'confirm'
+      }
+      return
+    }
+    reconcilePreviews()
+    const preview = previews.value[item.key]
+    if (!preview) {
+      generationError.value = {
+        key: item.key,
+        message: 'Превью иллюстрации не найдено: сгенерируйте рисунок заново',
+        action: 'generate'
+      }
+      return
+    }
+    generationProgress.value = `Подтверждение иллюстрации «${caption || illustrationKindLabel(kind)}»`
+    const response = await api(`/admin/theory/${selected.value.id}/illustrations/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ source_drawing_id: item.drawingId, drawing_id: preview.drawingId })
+    })
+    rememberDrawing({
+      drawingId: preview.drawingId,
+      url: preview.url,
+      kind,
+      caption,
+      brief
+    })
+    removePreview(item.key, false)
+    content.value = response.content_md || ''
+    await loadVersions()
+  } catch (err) {
+    generationError.value = {
+      key: item.key,
+      message: err.message || 'Не удалось подтвердить иллюстрацию',
+      action: 'confirm'
+    }
+  } finally {
+    generating.value = false
+    generatingKey.value = ''
     generatingAction.value = ''
     generationProgress.value = ''
   }
@@ -462,13 +727,13 @@ async function generateAllIllustrations() {
   try {
     if (!(await saveDraftEdits())) {
       generationError.value = {
-        index: null,
+        key: '',
         message: error.value || 'Не удалось сохранить черновик',
         action: 'generate'
       }
       return
     }
-    reconcilePreviews(illustrations.value)
+    reconcilePreviews()
     const total = illustrations.value.length
     if (total === 0) {
       return
@@ -478,7 +743,7 @@ async function generateAllIllustrations() {
       if (!marker || previews.value[marker.key]) {
         continue
       }
-      generatingIndex.value = index
+      generatingKey.value = marker.key
       generationProgress.value = `Иллюстрация ${index + 1} из ${total}`
       try {
         const response = await api(`/admin/theory/${selected.value.id}/illustrations`, {
@@ -488,11 +753,11 @@ async function generateAllIllustrations() {
         const current = illustrations.value[index] || marker
         previews.value = {
           ...previews.value,
-          [current.key]: previewFromResponse(response, current)
+          [current.key]: previewFromResponse(response)
         }
       } catch (err) {
         generationError.value = {
-          index,
+          key: marker.key,
           message: err.message || 'Не удалось сгенерировать иллюстрацию',
           action: 'generate'
         }
@@ -501,21 +766,33 @@ async function generateAllIllustrations() {
     }
   } finally {
     generating.value = false
-    generatingIndex.value = -1
+    generatingKey.value = ''
     generatingAction.value = ''
     generationProgress.value = ''
   }
 }
 
 function retryFailedIllustration() {
-  const { index, action } = generationError.value
-  if (index === null || index < 0) {
+  const { key, action } = generationError.value
+  if (!key) {
+    return
+  }
+  const item = panelIllustrations.value.find((entry) => entry.key === key)
+  if (!item) {
+    return
+  }
+  if (item.type === 'drawing') {
+    if (action === 'confirm') {
+      confirmDrawingIllustration(item)
+    } else {
+      generateDrawingIllustration(item)
+    }
     return
   }
   if (action === 'confirm') {
-    confirmIllustration(index)
+    confirmIllustration(item.index)
   } else {
-    generateIllustration(index)
+    generateIllustration(item.index)
   }
 }
 
@@ -596,13 +873,14 @@ onBeforeUnmount(() => {
     <Editor v-model="content" :disabled="generating" />
 
     <section
-      v-if="selected && selected.status === 'draft' && illustrations.length > 0"
+      v-if="selected && selected.status === 'draft' && panelIllustrations.length > 0"
       class="theory-illustrations"
       aria-label="Иллюстрации"
     >
       <div class="theory-illustrations__head">
-        <h3>Иллюстрации ({{ illustrations.length }})</h3>
+        <h3>Иллюстрации ({{ panelIllustrations.length }})</h3>
         <button
+          v-if="illustrations.length > 0"
           type="button"
           class="backup-action"
           :disabled="generating"
@@ -612,32 +890,38 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <p v-if="generating" class="admin-hint" role="status" aria-live="polite">{{ generationProgress }}</p>
-      <p v-if="generationError.index === null && generationError.message" class="admin-error" role="alert">
+      <p v-if="!generationError.key && generationError.message" class="admin-error" role="alert">
         {{ generationError.message }}
       </p>
       <ul class="theory-illustrations__list">
-        <li v-for="item in illustrations" :key="item.key" class="theory-illustrations__item">
+        <li v-for="item in panelIllustrations" :key="item.key" class="theory-illustrations__item">
           <div class="theory-illustrations__meta">
             <strong>{{ illustrationKindLabel(item.kind) }}</strong>
             <span>{{ item.caption || 'Подпись не заполнена' }}</span>
+            <span v-if="item.type === 'drawing'" class="admin-hint">рисунок уже в тексте</span>
           </div>
           <label class="theory-illustrations__brief">
             <span>Описание</span>
             <textarea
               :value="item.brief"
               rows="3"
-              :disabled="generating"
-              @input="updateIllustrationBrief(item, $event.target.value)"
+              :disabled="generating || item.loading || Boolean(item.error)"
+              @input="updateBrief(item, $event.target.value)"
             ></textarea>
           </label>
-          <div v-if="previews[item.key]" class="theory-illustrations__preview">
-            <img :src="previews[item.key].url" :alt="item.caption || 'Превью иллюстрации'" />
+          <p v-if="item.type === 'drawing' && item.loading" class="admin-hint" role="status">
+            Загрузка данных рисунка...
+          </p>
+          <p v-if="item.type === 'drawing' && item.error" class="admin-error" role="alert">
+            {{ item.error }}
+          </p>
+          <div v-if="previews[item.key] || item.type === 'drawing'" class="theory-illustrations__preview">
+            <img
+              :src="previews[item.key]?.url || item.url"
+              :alt="item.caption || 'Превью иллюстрации'"
+            />
           </div>
-          <p
-            v-if="generationError.index === item.index && generationError.message"
-            class="admin-error"
-            role="alert"
-          >
+          <p v-if="generationError.key === item.key && generationError.message" class="admin-error" role="alert">
             {{ generationError.message }}
             <button type="button" class="secondary" :disabled="generating" @click="retryFailedIllustration">
               Повторить
@@ -646,13 +930,15 @@ onBeforeUnmount(() => {
           <div class="theory-illustrations__actions">
             <button
               type="button"
-              :disabled="generating"
-              @click="generateIllustration(item.index)"
+              :disabled="generating || item.loading || Boolean(item.error)"
+              @click="item.type === 'drawing' ? generateDrawingIllustration(item) : generateIllustration(item.index)"
             >
               {{
-                generating && generatingAction === 'generate' && generatingIndex === item.index
+                generating && generatingAction === 'generate' && generatingKey === item.key
                   ? 'Генерация...'
-                  : 'Сгенерировать'
+                  : item.type === 'drawing'
+                    ? (previews[item.key] ? 'Сгенерировать заново' : 'Перегенерировать')
+                    : 'Сгенерировать'
               }}
             </button>
             <button
@@ -660,10 +946,10 @@ onBeforeUnmount(() => {
               type="button"
               class="secondary"
               :disabled="generating"
-              @click="confirmIllustration(item.index)"
+              @click="item.type === 'drawing' ? confirmDrawingIllustration(item) : confirmIllustration(item.index)"
             >
               {{
-                generating && generatingAction === 'confirm' && generatingIndex === item.index
+                generating && generatingAction === 'confirm' && generatingKey === item.key
                   ? 'Подтверждение...'
                   : 'Подтвердить'
               }}

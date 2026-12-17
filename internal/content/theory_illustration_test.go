@@ -112,6 +112,34 @@ func TestNormalizeIllustrations(t *testing.T) {
 	}
 }
 
+func TestDrawingImageReplacement(t *testing.T) {
+	oldID := uuid.Must(uuid.NewV7())
+	newID := uuid.Must(uuid.NewV7())
+	oldURL := DrawingImageURL(oldID)
+	newURL := DrawingImageURL(newID)
+	oldImage := `![Высота \[CH\]](` + oldURL + `)`
+	content := "До\n\n" + oldImage + "\n\n*Высота \\[CH\\]*\n\nПосле"
+
+	if !HasDrawingImage(content, oldURL) {
+		t.Fatal("изображение не найдено")
+	}
+	if HasDrawingImage(content, newURL) {
+		t.Fatal("найден лишний рисунок")
+	}
+
+	got, ok := ReplaceDrawingImage(content, oldURL, "![Новая]("+newURL+")")
+	if !ok {
+		t.Fatal("изображение не заменено")
+	}
+	want := "До\n\n![Новая](" + newURL + ")\n\n*Высота \\[CH\\]*\n\nПосле"
+	if got != want {
+		t.Fatalf("текст = %q, ожидалось %q", got, want)
+	}
+	if again, ok := ReplaceDrawingImage(got, oldURL, "другое"); ok || again != got {
+		t.Fatal("повторная замена изменила текст")
+	}
+}
+
 func TestEscapeIllustrationCaption(t *testing.T) {
 	got := EscapeIllustrationCaption("  Высота [CH]\\AB\nв треугольнике  ")
 	want := `Высота \[CH\]\\AB в треугольнике`

@@ -51,6 +51,8 @@
 5. Пишет аудит `generate_theory_illustration` (тема, версия, вид, `drawing_id`, при наличии `replaced_drawing_id`).
 6. Возвращает `{ "drawing_id", "url", "kind", "caption" }` и не изменяет `content_md`.
 
+**Вставленные рисунки.** Панель разбирает Markdown-изображения `/drawings/<uuid>.svg` в черновике и подгружает их вид, подпись и описание через `GET /api/admin/tools/drawings/:id`. Для перегенерации `POST /api/admin/theory/:id/illustrations` дополнительно принимает `{ "source_drawing_id": "<uuid>", "kind", "caption", "brief", "replace_drawing_id"? }`; сервер проверяет, что ссылка на исходный рисунок есть в тексте черновика, создаёт новое превью и не удаляет исходный рисунок до подтверждения. Подтверждение с `{ "source_drawing_id": "<uuid>", "drawing_id": "<uuid>" }` заменяет первую ссылку на рисунок в тексте новым Markdown-изображением и best-effort удаляет прежний рисунок после сохранения.
+
 **Подтверждение.** Новый маршрут `POST /api/admin/theory/:id/illustrations/confirm` с телом `{ "index": N, "drawing_id": "<uuid>" }`:
 
 1. Проверяет роль и CSRF, читает черновик, требует статус `draft`.

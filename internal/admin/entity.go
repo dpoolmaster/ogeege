@@ -43,6 +43,10 @@ type IllustrationInput struct {
 type IllustrationResult struct {
 	DrawingID uuid.UUID
 	URL       string
+	Kind      string
+	Caption   string
+	Brief     string
+	Source    string
 }
 
 // IllustrationGenerator генерирует рисунок по виду, описанию и подписи.

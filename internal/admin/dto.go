@@ -82,12 +82,17 @@ type theoryRequest struct {
 
 type theoryIllustrationRequest struct {
 	Index            *int    `json:"index"`
+	SourceDrawingID  *string `json:"source_drawing_id"`
+	Kind             string  `json:"kind"`
+	Caption          string  `json:"caption"`
+	Brief            string  `json:"brief"`
 	ReplaceDrawingID *string `json:"replace_drawing_id"`
 }
 
 type theoryIllustrationConfirmRequest struct {
-	Index     *int   `json:"index"`
-	DrawingID string `json:"drawing_id"`
+	Index           *int    `json:"index"`
+	SourceDrawingID *string `json:"source_drawing_id"`
+	DrawingID       string  `json:"drawing_id"`
 }
 
 type theoryIllustrationGenerateResponse struct {

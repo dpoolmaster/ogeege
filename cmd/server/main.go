@@ -631,10 +631,13 @@ func (a theoryIllustrationAdapter) GenerateIllustration(ctx context.Context, in 
 		}
 	}
 
-	return &admin.IllustrationResult{DrawingID: result.ID, URL: result.URL}, nil
+	return &admin.IllustrationResult{
+		DrawingID: result.ID, URL: result.URL, Kind: result.Kind,
+		Caption: result.Caption, Brief: result.Brief, Source: result.Source,
+	}, nil
 }
 
-// GetDrawing возвращает адрес сохранённого рисунка по идентификатору.
+// GetDrawing возвращает сохранённый рисунок по идентификатору.
 func (a theoryIllustrationAdapter) GetDrawing(ctx context.Context, id uuid.UUID) (*admin.IllustrationResult, error) {
 	result, err := a.tools.GetDrawing(ctx, id)
 	if err != nil {
@@ -645,7 +648,10 @@ func (a theoryIllustrationAdapter) GetDrawing(ctx context.Context, id uuid.UUID)
 		return nil, fmt.Errorf("получить рисунок: %w", err)
 	}
 
-	return &admin.IllustrationResult{DrawingID: result.ID, URL: result.URL}, nil
+	return &admin.IllustrationResult{
+		DrawingID: result.ID, URL: result.URL, Kind: result.Kind,
+		Caption: result.Caption, Brief: result.Brief, Source: result.Source,
+	}, nil
 }
 
 // DeleteDrawing удаляет рисунок с проверкой ссылок инструмента.
