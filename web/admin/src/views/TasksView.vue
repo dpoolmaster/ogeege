@@ -1132,7 +1132,7 @@ onMounted(() => {
               >
                 {{ statusLabel(item.status) }}
               </button>
-              <button class="secondary" @click="remove(item)">Удалить</button>
+              <button class="secondary" title="Удалить" @click="remove(item)">Del</button>
             </td>
           </tr>
         </tbody>
