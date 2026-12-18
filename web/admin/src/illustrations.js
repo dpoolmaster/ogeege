@@ -87,8 +87,12 @@ export function parseIllustrations(content) {
   return markers
 }
 
+// markerSignature намеренно не включает описание: при вводе в поле описания
+// ключ строки панели должен оставаться прежним, иначе Vue пересоздаёт поле
+// и фокус теряется после первого символа. Одинаковые маркеры различаются
+// номером вхождения.
 export function markerSignature(marker) {
-  return JSON.stringify([marker.kind, marker.caption, marker.brief])
+  return JSON.stringify([marker.kind, marker.caption])
 }
 
 const drawingURLPattern = /^\/drawings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.svg$/i
