@@ -1716,6 +1716,50 @@ table th {
 	font-size: var(--v-fs-13);
 }
 
+.v-theory-catalog {
+	display: grid;
+	gap: var(--v-space-4);
+	margin-top: var(--v-space-5);
+}
+
+.v-theory-catalog__group h2 {
+	margin-top: 0;
+	font-size: var(--v-fs-20);
+}
+
+.v-theory__head {
+	margin-bottom: var(--v-space-4);
+}
+
+.v-theory__practice,
+.v-theory__cta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--v-space-4);
+	margin-top: var(--v-space-5);
+	padding: var(--v-space-5);
+	border: 1px solid var(--v-line);
+	border-radius: var(--v-r-panel);
+	background: var(--v-surface);
+}
+
+.v-theory__cta {
+	background: var(--v-accent-soft);
+}
+
+.v-theory__practice h2,
+.v-theory__cta h2 {
+	margin: 0 0 var(--v-space-1);
+	font-size: var(--v-fs-20);
+}
+
+.v-theory__practice p,
+.v-theory__cta p {
+	margin: 0;
+}
+
 .v-theory__toc {
 	padding: var(--v-space-4);
 	border: 1px solid var(--v-line);

@@ -242,8 +242,9 @@ type PublishedTheory struct {
 
 // TheoryTopic — тема трека с признаком наличия опубликованной теории.
 type TheoryTopic struct {
-	Topic              Topic
-	HasPublishedTheory bool
+	Topic                    Topic
+	HasPublishedTheory       bool
+	PublishedTheoryUpdatedAt *time.Time
 }
 
 // TheoryCatalogEntry — учебная единица каталога опубликованной теории.
@@ -256,6 +257,8 @@ type TheoryCatalogEntry struct {
 	KimNumberID *uuid.UUID
 	KimNumber   int
 	KimWeight   float64
+	// UpdatedAt — дата обновления действующей опубликованной версии теории.
+	UpdatedAt time.Time
 }
 
 // TheoryCatalogGroup — группа каталога по номеру КИМ.

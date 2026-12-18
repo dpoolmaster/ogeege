@@ -59,6 +59,18 @@ WHERE id = $1
   )
 `
 
+const getPublishedTheoryTopicByCodeQuery = `
+SELECT ` + topicColumns + `
+FROM content.topics
+WHERE exam_id = $1
+  AND code = $2
+  AND EXISTS (
+      SELECT 1
+      FROM content.exams AS exam
+      WHERE exam.id = content.topics.exam_id AND exam.status = 'published'
+  )
+`
+
 const listTopicAncestorsQuery = `
 WITH RECURSIVE ancestors AS (
     SELECT id, parent_id, code, title, order_index, node_type, 0 AS depth
@@ -80,6 +92,13 @@ SELECT ` + topicColumns + `,
            SELECT 1
            FROM content.theory AS theory
            WHERE theory.topic_id = content.topics.id AND theory.status = 'published'
+       ),
+       (
+           SELECT theory.updated_at
+           FROM content.theory AS theory
+           WHERE theory.topic_id = content.topics.id AND theory.status = 'published'
+           ORDER BY theory.version DESC
+           LIMIT 1
        )
 FROM content.topics
 WHERE exam_id = $1
@@ -203,6 +222,11 @@ func (r *PgRepository) GetPublishedTheoryTopic(ctx context.Context, q db.Querier
 	return scanTopic(q.QueryRow(ctx, getPublishedTheoryTopicQuery, topicID))
 }
 
+// GetPublishedTheoryTopicByCode возвращает тему опубликованного трека по коду.
+func (r *PgRepository) GetPublishedTheoryTopicByCode(ctx context.Context, q db.Querier, examID uuid.UUID, code string) (*Topic, error) {
+	return scanTopic(q.QueryRow(ctx, getPublishedTheoryTopicByCodeQuery, examID, code))
+}
+
 // ListTopicAncestors возвращает предков темы от корня к родителю.
 func (r *PgRepository) ListTopicAncestors(ctx context.Context, q db.Querier, topicID uuid.UUID) ([]Topic, error) {
 	rows, err := q.Query(ctx, listTopicAncestorsQuery, topicID)
@@ -296,6 +320,7 @@ func scanTheoryTopic(row rowScanner) (*TheoryTopic, error) {
 		&topic.CreatedAt,
 		&topic.UpdatedAt,
 		&item.HasPublishedTheory,
+		&item.PublishedTheoryUpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

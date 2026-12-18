@@ -38,6 +38,32 @@ func uiCrumbs(crumbs []Breadcrumb) []ui.Crumb {
 	return items
 }
 
+func theoryExamTabs(page *TheoryCatalogPage) []ui.TabItem {
+	items := make([]ui.TabItem, 0, len(page.Exams))
+	for _, exam := range page.Exams {
+		items = append(items, ui.TabItem{Label: exam.Title, Href: "/theory/" + exam.Code})
+	}
+
+	return items
+}
+
+func theoryCatalogHref(examCode, topicCode string) string {
+	return "/theory/" + examCode + "/" + topicCode
+}
+
+func theoryHierarchyText(items []string) string {
+	return strings.Join(items, " / ")
+}
+
+func theoryTOCItems(items []TheoryTOCItem) []ui.TOCItem {
+	result := make([]ui.TOCItem, 0, len(items))
+	for _, item := range items {
+		result = append(result, ui.TOCItem{ID: item.ID, Title: item.Title, Level: item.Level})
+	}
+
+	return result
+}
+
 func (p *BankPage) kimNumber(kimNumberID uuid.UUID) int {
 	for _, kim := range p.KimNumbers {
 		if kim.ID == kimNumberID {

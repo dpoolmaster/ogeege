@@ -287,6 +287,8 @@ func ensureKimNumbers(ctx context.Context, service *content.Service, examYearID 
 	return numbers, nil
 }
 
+// ensureTheory создаёт демонстрационную заглушку черновиком: публикация
+// теории в MVP является редакционным допуском в публичный контур и поиск.
 func ensureTheory(ctx context.Context, service *content.Service, topic content.Topic) error {
 	versions, err := service.ListTheoryVersions(ctx, topic.ID)
 	if err != nil {
@@ -297,12 +299,8 @@ func ensureTheory(ctx context.Context, service *content.Service, topic content.T
 	}
 
 	body := fmt.Sprintf("## %s\n\nБазовый теоретический материал по теме. Формула: $a^2 + b^2 = c^2$.\n", topic.Title)
-	theory, err := service.CreateTheoryVersion(ctx, content.TheoryInput{TopicID: topic.ID, ContentMD: body})
-	if err != nil {
-		return fmt.Errorf("создать теорию темы %s: %w", topic.Code, err)
-	}
-	if _, err := service.PublishTheory(ctx, theory.ID); err != nil {
-		return fmt.Errorf("опубликовать теорию темы %s: %w", topic.Code, err)
+	if _, err := service.CreateTheoryVersion(ctx, content.TheoryInput{TopicID: topic.ID, ContentMD: body}); err != nil {
+		return fmt.Errorf("создать черновик теории темы %s: %w", topic.Code, err)
 	}
 
 	return nil

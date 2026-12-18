@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"math/rand"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"oge-ege/internal/content"
+	"oge-ege/internal/publicsite"
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 )
@@ -229,6 +231,88 @@ func TestSeedTrackSkipContentIntegration(t *testing.T) {
 	}
 	if len(variants) != 0 {
 		t.Fatalf("демонстрационный пробник создан при SkipContent = %d", len(variants))
+	}
+}
+
+func TestSeedTheoryDraftNotPublicIntegration(t *testing.T) {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL не задан")
+	}
+
+	ctx := context.Background()
+	pool, err := db.Open(ctx, databaseURL, 0, 2)
+	if err != nil {
+		t.Fatalf("открыть пул: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clk := clock.New()
+	service := content.NewService(content.NewPgRepository(), tx, txOnly{tx: tx}, clk, rand.New(rand.NewSource(1)), logger)
+
+	code := "seed_theory_" + uuid.Must(uuid.NewV7()).String()
+	spec := trackSpec{
+		code: code, title: "Seed theory", durationMinutes: 120, part1Count: 1, lastNumber: 1,
+		scoreMode: scoreModeGrade, sourceBank: content.ImportBankOGE, projectGUID: "seed-test",
+	}
+	if err := seedTrack(ctx, service, logger, spec, 2033, Options{}); err != nil {
+		t.Fatalf("seedTrack: %v", err)
+	}
+
+	exam, err := service.GetExamByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("получить трек: %v", err)
+	}
+	topic, err := service.GetTopicByCode(ctx, exam.ID, "numbers")
+	if err != nil {
+		t.Fatalf("получить демонстрационную тему: %v", err)
+	}
+	versions, err := service.ListTheoryVersions(ctx, topic.ID)
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("версии заглушки теории: %v, %d", err, len(versions))
+	}
+	if versions[0].Status != content.StatusDraft {
+		t.Fatalf("статус заглушки = %q, ожидался draft", versions[0].Status)
+	}
+
+	year, err := service.GetExamYearByYear(ctx, exam.ID, 2033)
+	if err != nil {
+		t.Fatalf("получить учебный год: %v", err)
+	}
+	groups, err := service.ListPublishedTheory(ctx, exam.ID, year.ID)
+	if err != nil {
+		t.Fatalf("каталог опубликованной теории: %v", err)
+	}
+	if len(groups) != 0 {
+		t.Fatalf("черновая заглушка попала в публичный каталог: %+v", groups)
+	}
+
+	publicService := publicsite.NewService(publicsite.NewPgRepository(), tx, txOnly{tx: tx}, clk, service, nil, nil, logger)
+	catalog, err := publicService.TheoryCatalog(ctx, code)
+	if err != nil {
+		t.Fatalf("публичный каталог: %v", err)
+	}
+	if !catalog.Empty {
+		t.Fatalf("публичный каталог не пуст после сидирования: %+v", catalog.Groups)
+	}
+	if _, err := publicService.TheoryReader(ctx, code, topic.Code); !errors.Is(err, publicsite.ErrNotFound) {
+		t.Fatalf("черновая заглушка доступна в читалке: %v", err)
+	}
+	entries, err := publicService.Sitemap(ctx)
+	if err != nil {
+		t.Fatalf("sitemap: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Loc, "/theory/"+code) {
+			t.Fatalf("черновая заглушка попала в sitemap: %s", entry.Loc)
+		}
 	}
 }
 

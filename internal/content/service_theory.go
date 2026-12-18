@@ -138,7 +138,25 @@ func (s *Service) GetPublishedTheory(ctx context.Context, topicID uuid.UUID) (*P
 		return nil, fmt.Errorf("найти тему опубликованной теории: %w", err)
 	}
 
-	theory, err := s.repo.GetActiveTheory(ctx, s.db, topicID)
+	return s.publishedTheoryForTopic(ctx, topic)
+}
+
+// GetPublishedTheoryByTopicCode возвращает действующую опубликованную теорию
+// темы опубликованного трека по коду темы.
+func (s *Service) GetPublishedTheoryByTopicCode(ctx context.Context, examID uuid.UUID, topicCode string) (*PublishedTheory, error) {
+	topic, err := s.repo.GetPublishedTheoryTopicByCode(ctx, s.db, examID, topicCode)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("найти тему опубликованной теории по коду: %w", err)
+	}
+
+	return s.publishedTheoryForTopic(ctx, topic)
+}
+
+func (s *Service) publishedTheoryForTopic(ctx context.Context, topic *Topic) (*PublishedTheory, error) {
+	theory, err := s.repo.GetActiveTheory(ctx, s.db, topic.ID)
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrNotFound
 	}
@@ -149,7 +167,7 @@ func (s *Service) GetPublishedTheory(ctx context.Context, topicID uuid.UUID) (*P
 		return nil, ErrNotFound
 	}
 
-	ancestors, err := s.repo.ListTopicAncestors(ctx, s.db, topicID)
+	ancestors, err := s.repo.ListTopicAncestors(ctx, s.db, topic.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -182,13 +200,17 @@ func (s *Service) ListPublishedTheory(ctx context.Context, examID, examYearID uu
 		if !item.HasPublishedTheory {
 			continue
 		}
-		entries = append(entries, TheoryCatalogEntry{
+		entry := TheoryCatalogEntry{
 			TopicID:    item.Topic.ID,
 			TopicTitle: item.Topic.Title,
 			TopicCode:  item.Topic.Code,
 			NodeType:   item.Topic.NodeType,
 			Ancestors:  theoryAncestors(theoryChain(item.Topic, byID)),
-		})
+		}
+		if item.PublishedTheoryUpdatedAt != nil {
+			entry.UpdatedAt = *item.PublishedTheoryUpdatedAt
+		}
+		entries = append(entries, entry)
 	}
 	if len(entries) == 0 {
 		return nil, nil
@@ -212,13 +234,17 @@ func (s *Service) ListPublishedTheory(ctx context.Context, examID, examYearID uu
 		return entries[i].TopicID.String() < entries[j].TopicID.String()
 	})
 
-	kims, err := s.listKimNumbersForYear(ctx, examYearID)
-	if err != nil {
-		return nil, err
-	}
-	links, err := s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
-	if err != nil {
-		return nil, err
+	var kims []KimNumber
+	var links []KimTopic
+	if examYearID != uuid.Nil {
+		kims, err = s.listKimNumbersForYear(ctx, examYearID)
+		if err != nil {
+			return nil, err
+		}
+		links, err = s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return GroupTheoryCatalog(entries, links, kims), nil

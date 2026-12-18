@@ -63,6 +63,8 @@ func (h *Handler) Register(router gin.IRoutes, limiter *httpserver.RateLimiter) 
 	router.GET("/tracks/:examCode", h.Landing)
 	router.GET("/bank", h.Bank)
 	router.GET("/bank/:taskId", h.Task)
+	router.GET("/theory/:examCode", h.TheoryCatalog)
+	router.GET("/theory/:examCode/:topicCode", h.TheoryReader)
 	router.POST("/bank/:taskId/check", limited, h.CheckTask)
 	router.POST("/hx/tasks/:taskId/check", limited, h.CheckTaskFragment)
 	router.GET("/diagnostics/demo", h.Demo)
@@ -104,6 +106,32 @@ func (h *Handler) Landing(c *gin.Context) {
 	page.Viewer = viewerFrom(c)
 
 	h.renderCached(c, http.StatusOK, LandingView(page))
+}
+
+// TheoryCatalog обслуживает публичный каталог теории трека.
+func (h *Handler) TheoryCatalog(c *gin.Context) {
+	page, err := h.service.TheoryCatalog(c.Request.Context(), c.Param("examCode"))
+	if err != nil {
+		h.handlePageError(c, err)
+		return
+	}
+	page.Brand = h.brand
+	page.Viewer = viewerFrom(c)
+
+	h.renderCached(c, http.StatusOK, TheoryCatalogView(page))
+}
+
+// TheoryReader обслуживает публичную читалку теории.
+func (h *Handler) TheoryReader(c *gin.Context) {
+	page, err := h.service.TheoryReader(c.Request.Context(), c.Param("examCode"), c.Param("topicCode"))
+	if err != nil {
+		h.handlePageError(c, err)
+		return
+	}
+	page.Brand = h.brand
+	page.Viewer = viewerFrom(c)
+
+	h.renderCached(c, http.StatusOK, TheoryReaderView(page))
 }
 
 // Bank обслуживает страницу банка заданий. При запросе от HTMX возвращается
@@ -442,6 +470,7 @@ func (h *Handler) Robots(c *gin.Context) {
 	body := strings.Join([]string{
 		"User-agent: *",
 		"Disallow: /admin",
+		"Disallow: /app",
 		"Disallow: /account",
 		"Disallow: /login",
 		"Disallow: /register",

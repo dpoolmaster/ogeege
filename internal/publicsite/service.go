@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +40,9 @@ type ContentProvider interface {
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]content.TaskAttachment, error)
 	ListPublishedExams(ctx context.Context) ([]content.Exam, error)
+	GetPublishedTheoryByTopicCode(ctx context.Context, examID uuid.UUID, topicCode string) (*content.PublishedTheory, error)
+	ListPublishedTheory(ctx context.Context, examID, examYearID uuid.UUID) ([]content.TheoryCatalogGroup, error)
+	TopicsWithPublishedTheory(ctx context.Context, examID uuid.UUID) (map[uuid.UUID]bool, error)
 }
 
 // RecipientProvider возвращает email активных администраторов.
@@ -124,15 +128,82 @@ type HomePage struct {
 
 // LandingPage — данные лендинга трека.
 type LandingPage struct {
-	Brand      string
-	Viewer     Viewer
-	Exam       content.Exam
-	Year       *content.ExamYear
-	KimNumbers []content.KimNumber
-	Topics     []content.Topic
-	Task       *content.Task
-	TaskHTML   string
-	SEO        SEOMetadata
+	Brand              string
+	Viewer             Viewer
+	Exam               content.Exam
+	Year               *content.ExamYear
+	KimNumbers         []content.KimNumber
+	Topics             []content.Topic
+	Task               *content.Task
+	TaskHTML           string
+	HasPublishedTheory bool
+	TheoryCatalogPath  string
+	SEO                SEOMetadata
+}
+
+// TheoryExamOption — опубликованный трек для переключателя каталога теории.
+type TheoryExamOption struct {
+	Code  string
+	Title string
+}
+
+// TheoryCatalogItemView — тема в публичном каталоге теории.
+type TheoryCatalogItemView struct {
+	TopicID   uuid.UUID
+	TopicCode string
+	Title     string
+	Hierarchy []string
+	KimNumber int
+}
+
+// TheoryCatalogGroupView — группа публичного каталога по номеру КИМ.
+type TheoryCatalogGroupView struct {
+	Title string
+	Items []TheoryCatalogItemView
+}
+
+// TheoryCatalogPage — данные публичного каталога теории.
+type TheoryCatalogPage struct {
+	Brand       string
+	Viewer      Viewer
+	Exams       []TheoryExamOption
+	Exam        content.Exam
+	Year        *content.ExamYear
+	Groups      []TheoryCatalogGroupView
+	Empty       bool
+	BankHref    string
+	Breadcrumbs []Breadcrumb
+	SEO         SEOMetadata
+}
+
+// TheoryTOCItem — пункт оглавления публичной читалки.
+type TheoryTOCItem struct {
+	ID    string
+	Title string
+	Level int
+}
+
+// TheoryNeighborView — соседняя тема для перехода в публичной читалке.
+type TheoryNeighborView struct {
+	TopicID   uuid.UUID
+	TopicCode string
+	Title     string
+	Href      string
+}
+
+// TheoryReaderPage — данные публичной читалки теории.
+type TheoryReaderPage struct {
+	Brand        string
+	Viewer       Viewer
+	Exam         content.Exam
+	Topic        content.Topic
+	ContentHTML  string
+	TOC          []TheoryTOCItem
+	Breadcrumbs  []Breadcrumb
+	Prev         *TheoryNeighborView
+	Next         *TheoryNeighborView
+	PracticeHref string
+	SEO          SEOMetadata
 }
 
 // BankFilter — фильтр публичного банка.
@@ -287,6 +358,14 @@ func (s *Service) Landing(ctx context.Context, code string) (*LandingPage, error
 		}
 	}
 
+	hasTheory, err := s.content.TopicsWithPublishedTheory(ctx, exam.ID)
+	if err != nil {
+		return nil, err
+	}
+	page.HasPublishedTheory = len(hasTheory) > 0
+	if page.HasPublishedTheory {
+		page.TheoryCatalogPath = "/theory/" + exam.Code
+	}
 	page.SEO = s.seoFor(ctx, "/tracks/"+exam.Code, exam.Title, "Подготовка к экзамену: структура, темы и демо-диагностика.")
 
 	return page, nil
@@ -454,6 +533,201 @@ func (s *Service) landingTask(ctx context.Context, examID uuid.UUID, kimNumbers 
 	})
 
 	return &candidates[0], nil
+}
+
+// TheoryCatalog собирает публичный каталог опубликованной теории трека.
+func (s *Service) TheoryCatalog(ctx context.Context, examCode string) (*TheoryCatalogPage, error) {
+	exam, err := s.publishedExam(ctx, examCode)
+	if err != nil {
+		return nil, err
+	}
+
+	exams, err := s.content.ListPublishedExams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	page := &TheoryCatalogPage{
+		Exam:  *exam,
+		Exams: make([]TheoryExamOption, 0, len(exams)),
+		Breadcrumbs: []Breadcrumb{
+			{Title: "Главная", Path: "/"},
+			{Title: exam.Title, Path: "/tracks/" + exam.Code},
+			{Title: "Теория", Path: "/theory/" + exam.Code},
+		},
+	}
+	for _, item := range exams {
+		page.Exams = append(page.Exams, TheoryExamOption{Code: item.Code, Title: item.Title})
+	}
+
+	var year *content.ExamYear
+	latest, err := s.content.GetLatestPublishedExamYear(ctx, exam.ID)
+	if err == nil {
+		year = latest
+	} else if !errors.Is(err, content.ErrNotFound) {
+		return nil, err
+	}
+	page.Year = year
+
+	yearID := uuid.Nil
+	if year != nil {
+		yearID = year.ID
+	}
+	groups, err := s.content.ListPublishedTheory(ctx, exam.ID, yearID)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range groups {
+		if len(group.Entries) == 0 {
+			continue
+		}
+		groupView := TheoryCatalogGroupView{
+			Title: "Другие темы",
+			Items: make([]TheoryCatalogItemView, 0, len(group.Entries)),
+		}
+		if group.KimNumberID != nil {
+			groupView.Title = "Номер КИМ " + intString(group.KimNumber)
+		}
+		for _, entry := range group.Entries {
+			hierarchy := make([]string, 0, len(entry.Ancestors))
+			for _, ancestor := range entry.Ancestors {
+				if strings.TrimSpace(ancestor.Title) != "" {
+					hierarchy = append(hierarchy, ancestor.Title)
+				}
+			}
+			groupView.Items = append(groupView.Items, TheoryCatalogItemView{
+				TopicID:   entry.TopicID,
+				TopicCode: entry.TopicCode,
+				Title:     entry.TopicTitle,
+				Hierarchy: hierarchy,
+				KimNumber: entry.KimNumber,
+			})
+		}
+		page.Groups = append(page.Groups, groupView)
+	}
+	if len(page.Groups) == 0 {
+		page.Empty = true
+	}
+	page.BankHref = "/bank?exam=" + url.QueryEscape(exam.Code)
+
+	path := "/theory/" + exam.Code
+	page.SEO = s.seoFor(ctx, path, "Теория: "+exam.Title,
+		"Опубликованная теория по темам и номерам КИМ: "+exam.Title+".")
+	if page.Empty {
+		page.SEO.NoIndex = true
+	}
+
+	return page, nil
+}
+
+// TheoryReader собирает публичную читалку опубликованной теории по коду темы.
+func (s *Service) TheoryReader(ctx context.Context, examCode, topicCode string) (*TheoryReaderPage, error) {
+	exam, err := s.publishedExam(ctx, examCode)
+	if err != nil {
+		return nil, err
+	}
+
+	published, err := s.content.GetPublishedTheoryByTopicCode(ctx, exam.ID, strings.TrimSpace(topicCode))
+	if errors.Is(err, content.ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	document, err := markdown.RenderDocument(published.Theory.ContentMD)
+	if err != nil {
+		return nil, fmt.Errorf("отрендерить публичную теорию: %w", err)
+	}
+	toc := make([]TheoryTOCItem, 0, len(document.Headings))
+	for _, heading := range document.Headings {
+		toc = append(toc, TheoryTOCItem{ID: heading.ID, Title: heading.Title, Level: heading.Level})
+	}
+
+	path := "/theory/" + exam.Code + "/" + published.Topic.Code
+	description := strings.TrimSpace(published.Topic.Description)
+	if description == "" {
+		description = plainExcerpt(published.Theory.ContentMD, 160)
+	}
+	if description == "" {
+		description = "Теория по теме «" + published.Topic.Title + "» для трека " + exam.Title + "."
+	}
+	seo := s.seoFor(ctx, path, published.Topic.Title+" — "+exam.Title, description)
+	seo.Canonical = path
+
+	breadcrumbs := []Breadcrumb{
+		{Title: "Главная", Path: "/"},
+		{Title: exam.Title, Path: "/tracks/" + exam.Code},
+		{Title: "Теория", Path: "/theory/" + exam.Code},
+	}
+	for _, ancestor := range published.Ancestors {
+		if strings.TrimSpace(ancestor.Title) == "" {
+			continue
+		}
+		breadcrumbs = append(breadcrumbs, Breadcrumb{Title: ancestor.Title, Path: "/theory/" + exam.Code})
+	}
+	breadcrumbs = append(breadcrumbs, Breadcrumb{Title: published.Topic.Title, Path: path})
+
+	prev, next, err := s.theoryNeighbors(ctx, exam, published.Topic.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &TheoryReaderPage{
+		Exam:         *exam,
+		Topic:        published.Topic,
+		ContentHTML:  document.HTML,
+		TOC:          toc,
+		Breadcrumbs:  breadcrumbs,
+		Prev:         prev,
+		Next:         next,
+		PracticeHref: "/bank?exam=" + url.QueryEscape(exam.Code) + "&topic=" + published.Topic.ID.String(),
+		SEO:          seo,
+	}, nil
+}
+
+func (s *Service) theoryNeighbors(ctx context.Context, exam *content.Exam, topicID uuid.UUID) (*TheoryNeighborView, *TheoryNeighborView, error) {
+	var yearID uuid.UUID
+	year, err := s.content.GetLatestPublishedExamYear(ctx, exam.ID)
+	if err == nil {
+		yearID = year.ID
+	} else if !errors.Is(err, content.ErrNotFound) {
+		return nil, nil, err
+	}
+
+	groups, err := s.content.ListPublishedTheory(ctx, exam.ID, yearID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var entries []content.TheoryCatalogEntry
+	for _, group := range groups {
+		entries = append(entries, group.Entries...)
+	}
+
+	var prev, next *TheoryNeighborView
+	for index, entry := range entries {
+		if entry.TopicID != topicID {
+			continue
+		}
+		if index > 0 {
+			prev = theoryNeighbor(exam.Code, entries[index-1])
+		}
+		if index+1 < len(entries) {
+			next = theoryNeighbor(exam.Code, entries[index+1])
+		}
+		break
+	}
+
+	return prev, next, nil
+}
+
+func theoryNeighbor(examCode string, entry content.TheoryCatalogEntry) *TheoryNeighborView {
+	return &TheoryNeighborView{
+		TopicID:   entry.TopicID,
+		TopicCode: entry.TopicCode,
+		Title:     entry.TopicTitle,
+		Href:      "/theory/" + examCode + "/" + entry.TopicCode,
+	}
 }
 
 // Bank возвращает страницу публичного банка заданий.
@@ -942,6 +1216,37 @@ func (s *Service) Sitemap(ctx context.Context) ([]SitemapEntry, error) {
 	}
 	for _, exam := range exams {
 		add("/tracks/"+exam.Code, exam.UpdatedAt)
+
+		var yearID uuid.UUID
+		year, err := s.content.GetLatestPublishedExamYear(ctx, exam.ID)
+		if err == nil {
+			yearID = year.ID
+		} else if !errors.Is(err, content.ErrNotFound) {
+			return nil, err
+		}
+		groups, err := s.content.ListPublishedTheory(ctx, exam.ID, yearID)
+		if err != nil {
+			return nil, err
+		}
+
+		var entries []content.TheoryCatalogEntry
+		for _, group := range groups {
+			entries = append(entries, group.Entries...)
+		}
+		if len(entries) == 0 {
+			continue
+		}
+
+		var lastMod time.Time
+		for _, entry := range entries {
+			if entry.UpdatedAt.After(lastMod) {
+				lastMod = entry.UpdatedAt
+			}
+		}
+		add("/theory/"+exam.Code, lastMod)
+		for _, entry := range entries {
+			add("/theory/"+exam.Code+"/"+entry.TopicCode, entry.UpdatedAt)
+		}
 	}
 
 	pages, err := s.repo.ListSEOPages(ctx, s.db)
@@ -1179,7 +1484,7 @@ func mergeSEO(base SEOMetadata, page *SEOPage) SEOMetadata {
 	} else if base.Canonical == "" {
 		base.Canonical = page.Path
 	}
-	base.NoIndex = page.NoIndex
+	base.NoIndex = base.NoIndex || page.NoIndex
 
 	return base
 }

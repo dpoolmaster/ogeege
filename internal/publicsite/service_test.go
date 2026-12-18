@@ -117,24 +117,39 @@ func (r *fakeRepo) GetRedirectByFromPath(_ context.Context, _ db.Querier, path s
 
 type fakeContent struct {
 	ContentProvider
-	exams     []content.Exam
-	exam      *content.Exam
-	year      *content.ExamYear
-	kim       *content.KimNumber
-	kimList   []content.KimNumber
-	topics    []content.Topic
-	topic     *content.Topic
-	tasks     []content.Task
-	task      *content.Task
-	attaches  []content.TaskAttachment
-	lastTaskF content.TaskFilter
-	demoCalls int
-	taskCalls int
-	kimByID   map[uuid.UUID]content.KimNumber
-	subtree   []uuid.UUID
+	exams           []content.Exam
+	exam            *content.Exam
+	examsByCode     map[string]*content.Exam
+	year            *content.ExamYear
+	kim             *content.KimNumber
+	kimList         []content.KimNumber
+	topics          []content.Topic
+	topic           *content.Topic
+	tasks           []content.Task
+	task            *content.Task
+	attaches        []content.TaskAttachment
+	lastTaskF       content.TaskFilter
+	demoCalls       int
+	taskCalls       int
+	kimByID         map[uuid.UUID]content.KimNumber
+	subtree         []uuid.UUID
+	theoryGroups    []content.TheoryCatalogGroup
+	theoryByExam    map[uuid.UUID][]content.TheoryCatalogGroup
+	theoryMaterial  *content.PublishedTheory
+	theoryTopics    map[uuid.UUID]bool
+	lastTheoryExam  uuid.UUID
+	lastTheoryYear  uuid.UUID
+	theoryListCalls int
 }
 
-func (c *fakeContent) GetExamByCode(_ context.Context, _ string) (*content.Exam, error) {
+func (c *fakeContent) GetExamByCode(_ context.Context, code string) (*content.Exam, error) {
+	if c.examsByCode != nil {
+		exam, ok := c.examsByCode[code]
+		if !ok {
+			return nil, content.ErrNotFound
+		}
+		return exam, nil
+	}
 	if c.exam == nil {
 		return nil, content.ErrNotFound
 	}
@@ -238,6 +253,31 @@ func (c *fakeContent) ListTaskAttachments(_ context.Context, _ uuid.UUID) ([]con
 
 func (c *fakeContent) ListPublishedExams(_ context.Context) ([]content.Exam, error) {
 	return c.exams, nil
+}
+
+func (c *fakeContent) GetPublishedTheoryByTopicCode(_ context.Context, examID uuid.UUID, topicCode string) (*content.PublishedTheory, error) {
+	if c.theoryMaterial == nil || c.theoryMaterial.Theory.Status != content.StatusPublished {
+		return nil, content.ErrNotFound
+	}
+	if c.theoryMaterial.Topic.ExamID != examID || c.theoryMaterial.Topic.Code != topicCode {
+		return nil, content.ErrNotFound
+	}
+
+	return c.theoryMaterial, nil
+}
+
+func (c *fakeContent) ListPublishedTheory(_ context.Context, examID, examYearID uuid.UUID) ([]content.TheoryCatalogGroup, error) {
+	c.theoryListCalls++
+	c.lastTheoryExam = examID
+	c.lastTheoryYear = examYearID
+	if c.theoryByExam != nil {
+		return c.theoryByExam[examID], nil
+	}
+	return c.theoryGroups, nil
+}
+
+func (c *fakeContent) TopicsWithPublishedTheory(_ context.Context, _ uuid.UUID) (map[uuid.UUID]bool, error) {
+	return c.theoryTopics, nil
 }
 
 type fakeRecipients struct {

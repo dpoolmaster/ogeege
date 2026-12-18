@@ -171,6 +171,9 @@ templ LandingView(page *LandingPage) {
 				<div class="v-actions">
 					<a class="v-btn v-btn--primary v-btn--md" href={ "/diagnostics/demo?exam=" + page.Exam.Code }>Пройти демо-диагностику</a>
 					<a class="v-btn v-btn--secondary v-btn--md" href={ "/bank?exam=" + page.Exam.Code }>Открыть банк заданий</a>
+					if page.HasPublishedTheory {
+						<a class="v-btn v-btn--secondary v-btn--md" href={ page.TheoryCatalogPath }>Теория трека</a>
+					}
 				</div>
 			</div>
 			<div class="v-hero__aside">
@@ -257,6 +260,100 @@ templ LandingView(page *LandingPage) {
 			</div>
 			<a class="v-btn v-btn--secondary v-btn--md" href={ "/diagnostics/demo?exam=" + page.Exam.Code }>Начать демо</a>
 		</section>
+	}
+}
+
+templ TheoryCatalogView(page *TheoryCatalogPage) {
+	@pageLayout(page.SEO, page.Breadcrumbs, page.Brand, page.Viewer) {
+		<hgroup>
+			<p class="v-eyebrow">Теория</p>
+			<h1>{ page.Exam.Title }</h1>
+			<p>Опубликованные материалы по темам и номерам КИМ. Доступны без регистрации.</p>
+			if page.Year != nil {
+				<p>Учебный год { page.Year.AcademicYearLabel() }.</p>
+			}
+		</hgroup>
+		if len(page.Exams) > 0 {
+			@ui.Tabs(ui.TabsProps{Items: theoryExamTabs(page), Active: page.Exam.Title})
+		}
+		if page.Empty {
+			@ui.EmptyState(ui.EmptyStateProps{
+				Title:       "Опубликованной теории пока нет",
+				Text:        "В этом треке теория ещё не опубликована. Начните с практики в открытом банке заданий.",
+				ActionLabel: "Открыть банк заданий",
+				ActionHref:  page.BankHref,
+			})
+		} else {
+			<div class="v-theory-catalog">
+				for _, group := range page.Groups {
+					<section class="v-card v-theory-catalog__group">
+						<h2>{ group.Title }</h2>
+						<ul class="v-theory-list">
+							for _, item := range group.Items {
+								<li>
+									<a href={ theoryCatalogHref(page.Exam.Code, item.TopicCode) }>{ item.Title }</a>
+									if len(item.Hierarchy) > 0 {
+										<span class="v-card__meta"> · { theoryHierarchyText(item.Hierarchy) }</span>
+									}
+								</li>
+							}
+						</ul>
+					</section>
+				}
+			</div>
+		}
+	}
+}
+
+templ TheoryReaderView(page *TheoryReaderPage) {
+	@pageLayout(page.SEO, page.Breadcrumbs, page.Brand, page.Viewer) {
+		<hgroup class="v-theory__head">
+			<p class="v-eyebrow">Теория · { page.Exam.Title }</p>
+			<h1>{ page.Topic.Title }</h1>
+		</hgroup>
+		<div class="v-theory__layout">
+			<aside class="v-theory__aside">
+				if len(page.TOC) > 0 {
+					<details class="v-theory__toc" open>
+						<summary>Оглавление</summary>
+						@ui.TOC(ui.TOCProps{Items: theoryTOCItems(page.TOC)})
+					</details>
+				}
+			</aside>
+			<article class="v-theory__content">
+				@templ.Raw(page.ContentHTML)
+			</article>
+		</div>
+		<section class="v-theory__practice" aria-labelledby="theory-practice-title">
+			<div>
+				<h2 id="theory-practice-title">Закрепите тему практикой</h2>
+				<p>Подберите задания по этой теме в открытом банке заданий.</p>
+			</div>
+			@ui.Button(ui.ButtonProps{Label: "Закрепить практикой", Href: page.PracticeHref, Variant: ui.ButtonPrimary})
+		</section>
+		<section class="v-theory__cta" aria-labelledby="theory-cta-title">
+			if page.Viewer.SignedIn {
+				<div>
+					<h2 id="theory-cta-title">Продолжите подготовку в кабинете</h2>
+					<p>План, прогресс и повторение ошибок доступны в личном кабинете.</p>
+				</div>
+				<a class="v-btn v-btn--secondary v-btn--md" href="/app/theory">Открыть кабинет</a>
+			} else {
+				<div>
+					<h2 id="theory-cta-title">Хотите персональный план подготовки?</h2>
+					<p>Зарегистрируйтесь, чтобы получить недельный план, прогресс по темам и прогноз балла.</p>
+				</div>
+				<a class="v-btn v-btn--secondary v-btn--md" href="/register">Зарегистрироваться</a>
+			}
+		</section>
+		<nav class="v-actions" aria-label="Переходы между темами">
+			if page.Prev != nil {
+				@ui.Button(ui.ButtonProps{Label: "Предыдущая тема: " + page.Prev.Title, Href: page.Prev.Href, Variant: ui.ButtonSecondary})
+			}
+			if page.Next != nil {
+				@ui.Button(ui.ButtonProps{Label: "Следующая тема: " + page.Next.Title, Href: page.Next.Href, Variant: ui.ButtonSecondary})
+			}
+		</nav>
 	}
 }
 
