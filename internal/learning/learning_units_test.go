@@ -173,7 +173,7 @@ func TestPlanDoesNotReferenceEmptyUnit(t *testing.T) {
 	empty := content.Topic{ID: uuid.Must(uuid.NewV7()), Title: "Пустая тема", OrderIndex: 1}
 	priorities := BuildPriorities([]content.Topic{empty}, map[uuid.UUID]bool{}, map[uuid.UUID]float64{empty.ID: 1}, nil, now)
 
-	weeks := BuildWeekBlueprints(now, now.AddDate(0, 0, 14), 600, priorities, true)
+	weeks := BuildWeekBlueprints(now, now.AddDate(0, 0, 14), 600, priorities, true, nil)
 	for _, week := range weeks {
 		for _, item := range week.Items {
 			if item.TopicID != nil && *item.TopicID == empty.ID {

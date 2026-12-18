@@ -347,6 +347,19 @@ type Crumb struct {
 	Path  string
 }
 
+// TOCItem — пункт оглавления документа.
+type TOCItem struct {
+	ID    string
+	Title string
+	Level int
+}
+
+// TOCProps описывает оглавление с якорными ссылками.
+type TOCProps struct {
+	Title string
+	Items []TOCItem
+}
+
 // TaskCardProps описывает карточку задания.
 type TaskCardProps struct {
 	KimNumber int
@@ -408,6 +421,7 @@ func CabinetNav(active string) []NavGroup {
 			{Label: "Диагностика", Href: "/app/diagnostics", Active: active == "diagnostics"},
 			{Label: "Пробник", Href: "/app/trial", Active: active == "trial"},
 			{Label: "Практика", Href: "/app/practice", Active: active == "practice"},
+			{Label: "Теория", Href: "/app/theory", Active: active == "theory"},
 			{Label: "Повторение", Href: "/app/review", Active: active == "review"},
 			{Label: "Карта пробелов", Href: "/app/gaps", Active: active == "gaps"},
 			{Label: "Прогресс", Href: "/app/progress", Active: active == "progress"},
@@ -601,6 +615,25 @@ func ringLabel(label, fallback string) string {
 	}
 
 	return fallback
+}
+
+func tocLabel(title string) string {
+	if title != "" {
+		return title
+	}
+
+	return "Оглавление"
+}
+
+func tocItemClass(level int) string {
+	if level < 2 {
+		level = 2
+	}
+	if level > 6 {
+		level = 6
+	}
+
+	return "v-toc__item v-toc__item--" + strconv.Itoa(level)
 }
 
 func toastRole(tone Tone) string {

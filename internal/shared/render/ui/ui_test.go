@@ -295,3 +295,41 @@ func TestCabinetNavIncludesNotificationsAndSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestCabinetNavIncludesTheory(t *testing.T) {
+	got := make(map[string]string)
+	var activeHref string
+	for _, group := range CabinetNav("theory") {
+		for _, item := range group.Items {
+			got[item.Label] = item.Href
+			if item.Active {
+				activeHref = item.Href
+			}
+		}
+	}
+	if got["Теория"] != "/app/theory" {
+		t.Fatalf("пункт теории = %q", got["Теория"])
+	}
+	if activeHref != "/app/theory" {
+		t.Fatalf("пункт теории не подсвечен: %q", activeHref)
+	}
+}
+
+func TestTOCUsesAnchorLinks(t *testing.T) {
+	html := renderComponent(t, TOC(TOCProps{
+		Title: "Содержание темы",
+		Items: []TOCItem{
+			{ID: "formula", Title: "Формула", Level: 2},
+			{ID: "example", Title: "Пример", Level: 3},
+		},
+	}))
+
+	for _, part := range []string{
+		`class="v-toc"`, `aria-label="Содержание темы"`,
+		`href="#formula"`, `>Формула<`, `href="#example"`, `v-toc__item--3`,
+	} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("оглавление не содержит %q: %s", part, html)
+		}
+	}
+}

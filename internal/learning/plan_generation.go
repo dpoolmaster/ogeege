@@ -23,7 +23,9 @@ type WeekBlueprint struct {
 }
 
 // BuildWeekBlueprints строит недели от текущей недели до недели экзамена.
-func BuildWeekBlueprints(currentWeek, examDate time.Time, weeklyMinutes int, priorities []TopicPriority, diagnosticDone bool) []WeekBlueprint {
+// theoryAvailable задаёт учебные единицы с опубликованной теорией: для остальных
+// пункт theory заменяется практикой по той же теме с прежней нагрузкой.
+func BuildWeekBlueprints(currentWeek, examDate time.Time, weeklyMinutes int, priorities []TopicPriority, diagnosticDone bool, theoryAvailable map[uuid.UUID]bool) []WeekBlueprint {
 	currentWeek = WeekStart(currentWeek)
 	examWeek := WeekStart(examDate)
 	if examWeek.Before(currentWeek) {
@@ -55,6 +57,10 @@ func BuildWeekBlueprints(currentWeek, examDate time.Time, weeklyMinutes int, pri
 				id := topic.TopicID
 				topicID = &id
 				topicCursor++
+			}
+
+			if kind == KindTheory && (topicID == nil || !theoryAvailable[*topicID]) {
+				kind = KindPractice
 			}
 
 			taskCount := value / 5

@@ -245,6 +245,7 @@ func run() error {
 	learningService.ConfigureAI(cfg.AI.ConfidenceAutoApprove, cfg.AI.ConfidenceHuman, cfg.AI.AuditShare)
 	learningService.EnableNotifications(profileService, authService, notifyService, cfg.Notify.ReminderHour)
 	learningService.SetEntitlements(billingService)
+	learningService.SetTheoryProvider(theoryProviderAdapter{content: contentService})
 	contentService.SetUsageChecker(learningService, profileService)
 	contentService.SetBillingUsageChecker(billingService)
 	contentService.SetImageUsageChecker(learningService)
@@ -596,6 +597,80 @@ type storageObjectSource struct {
 
 type billingAudit struct {
 	service *admin.Service
+}
+
+// theoryProviderAdapter связывает опубликованную теорию content с learning,
+// не позволяя учебному модулю обращаться к таблицам content.
+type theoryProviderAdapter struct {
+	content *content.Service
+}
+
+// GetPublishedTheory возвращает действующую опубликованную теорию темы.
+func (a theoryProviderAdapter) GetPublishedTheory(ctx context.Context, topicID uuid.UUID) (*learning.TheoryMaterial, error) {
+	published, err := a.content.GetPublishedTheory(ctx, topicID)
+	if err != nil {
+		if errors.Is(err, content.ErrNotFound) {
+			return nil, learning.ErrNotFound
+		}
+		return nil, err
+	}
+	ancestors := make([]learning.TheoryAncestor, 0, len(published.Ancestors))
+	for _, ancestor := range published.Ancestors {
+		ancestors = append(ancestors, learning.TheoryAncestor{
+			ID: ancestor.ID, Title: ancestor.Title, NodeType: string(ancestor.NodeType),
+		})
+	}
+
+	return &learning.TheoryMaterial{
+		TopicID:     published.Topic.ID,
+		TopicTitle:  published.Topic.Title,
+		TopicExamID: published.Topic.ExamID,
+		ContentMD:   published.Theory.ContentMD,
+		Version:     published.Theory.Version,
+		Ancestors:   ancestors,
+	}, nil
+}
+
+// ListPublishedTheory возвращает каталог опубликованной теории трека.
+func (a theoryProviderAdapter) ListPublishedTheory(ctx context.Context, examID, examYearID uuid.UUID) ([]learning.TheoryGroup, error) {
+	groups, err := a.content.ListPublishedTheory(ctx, examID, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]learning.TheoryGroup, 0, len(groups))
+	for _, group := range groups {
+		entries := make([]learning.TheoryCatalogEntry, 0, len(group.Entries))
+		for _, entry := range group.Entries {
+			ancestors := make([]learning.TheoryAncestor, 0, len(entry.Ancestors))
+			for _, ancestor := range entry.Ancestors {
+				ancestors = append(ancestors, learning.TheoryAncestor{
+					ID: ancestor.ID, Title: ancestor.Title, NodeType: string(ancestor.NodeType),
+				})
+			}
+			mapped := learning.TheoryCatalogEntry{
+				TopicID: entry.TopicID, TopicTitle: entry.TopicTitle, TopicCode: entry.TopicCode,
+				NodeType: string(entry.NodeType), Ancestors: ancestors, KimNumber: entry.KimNumber,
+			}
+			if entry.KimNumberID != nil {
+				kimID := *entry.KimNumberID
+				mapped.KimNumberID = &kimID
+			}
+			entries = append(entries, mapped)
+		}
+		mappedGroup := learning.TheoryGroup{KimNumber: group.KimNumber, Entries: entries}
+		if group.KimNumberID != nil {
+			kimID := *group.KimNumberID
+			mappedGroup.KimNumberID = &kimID
+		}
+		result = append(result, mappedGroup)
+	}
+
+	return result, nil
+}
+
+// TopicsWithPublishedTheory возвращает учебные единицы трека с опубликованной теорией.
+func (a theoryProviderAdapter) TopicsWithPublishedTheory(ctx context.Context, examID uuid.UUID) (map[uuid.UUID]bool, error) {
+	return a.content.TopicsWithPublishedTheory(ctx, examID)
 }
 
 // drawingReferencesAdapter переводит ссылки content в тип tools, не позволяя

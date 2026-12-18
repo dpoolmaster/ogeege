@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	stdhtml "html"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
@@ -34,6 +36,187 @@ func Render(source string) (string, error) {
 	}
 
 	return restore(policy.Sanitize(buf.String())), nil
+}
+
+// Heading — заголовок отрендеренного документа для оглавления.
+type Heading struct {
+	Level int
+	ID    string
+	Title string
+}
+
+// Document — безопасный HTML и оглавление по его заголовкам.
+type Document struct {
+	HTML     string
+	Headings []Heading
+}
+
+var (
+	headingPattern = regexp.MustCompile(`(?is)<(h[1-6])>(.*?)</h[1-6]>`)
+	tagPattern     = regexp.MustCompile(`<[^>]+>`)
+	imageParaPatt  = regexp.MustCompile(`(?is)<p><img\s+([^>]*?)\s*/?></p>`)
+	altPattern     = regexp.MustCompile(`(?i)\balt="([^"]*)"`)
+)
+
+// RenderDocument рендерит Markdown как Render, нумерует заголовки стабильными
+// id и собирает оглавление для якорных ссылок без JavaScript.
+func RenderDocument(source string) (Document, error) {
+	rendered, err := Render(source)
+	if err != nil {
+		return Document{}, err
+	}
+
+	rendered = wrapIllustrations(rendered)
+	used := make(map[string]int)
+	var headings []Heading
+	html := headingPattern.ReplaceAllStringFunc(rendered, func(match string) string {
+		parts := headingPattern.FindStringSubmatch(match)
+		if len(parts) != 3 {
+			return match
+		}
+		tag := parts[1]
+		inner := parts[2]
+		title := headingText(inner)
+		if title == "" {
+			return match
+		}
+		base := headingSlug(title)
+		count := used[base]
+		used[base] = count + 1
+		id := base
+		if count > 0 {
+			id = base + "-" + strconv.Itoa(count+1)
+		}
+		headings = append(headings, Heading{
+			Level: int(tag[1] - '0'),
+			ID:    id,
+			Title: title,
+		})
+
+		return "<" + tag + ` id="` + id + `">` + inner + "</" + tag + ">"
+	})
+
+	return Document{HTML: html, Headings: headings}, nil
+}
+
+func headingText(inner string) string {
+	text := stdhtml.UnescapeString(tagPattern.ReplaceAllString(inner, ""))
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func headingSlug(title string) string {
+	var out strings.Builder
+	lastDash := true
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			out.WriteRune(r)
+			lastDash = false
+		case unicode.IsLetter(r), unicode.IsDigit(r):
+			transliterated := transliterate(r)
+			if transliterated != "" {
+				out.WriteString(transliterated)
+				lastDash = false
+			}
+		default:
+			if !lastDash {
+				out.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	slug := strings.Trim(out.String(), "-")
+	if slug == "" {
+		return "section"
+	}
+
+	return slug
+}
+
+func transliterate(r rune) string {
+	switch r {
+	case 'а':
+		return "a"
+	case 'б':
+		return "b"
+	case 'в':
+		return "v"
+	case 'г':
+		return "g"
+	case 'д':
+		return "d"
+	case 'е', 'ё':
+		return "e"
+	case 'ж':
+		return "zh"
+	case 'з':
+		return "z"
+	case 'и':
+		return "i"
+	case 'й':
+		return "y"
+	case 'к':
+		return "k"
+	case 'л':
+		return "l"
+	case 'м':
+		return "m"
+	case 'н':
+		return "n"
+	case 'о':
+		return "o"
+	case 'п':
+		return "p"
+	case 'р':
+		return "r"
+	case 'с':
+		return "s"
+	case 'т':
+		return "t"
+	case 'у':
+		return "u"
+	case 'ф':
+		return "f"
+	case 'х':
+		return "h"
+	case 'ц':
+		return "ts"
+	case 'ч':
+		return "ch"
+	case 'ш':
+		return "sh"
+	case 'щ':
+		return "sch"
+	case 'ъ', 'ь':
+		return ""
+	case 'ы':
+		return "y"
+	case 'э':
+		return "e"
+	case 'ю':
+		return "yu"
+	case 'я':
+		return "ya"
+	default:
+		return ""
+	}
+}
+
+func wrapIllustrations(html string) string {
+	return imageParaPatt.ReplaceAllStringFunc(html, func(match string) string {
+		parts := imageParaPatt.FindStringSubmatch(match)
+		if len(parts) != 2 {
+			return match
+		}
+		attrs := parts[1]
+		alt := altPattern.FindStringSubmatch(attrs)
+		if len(alt) != 2 || strings.TrimSpace(alt[1]) == "" {
+			return match
+		}
+		caption := stdhtml.EscapeString(stdhtml.UnescapeString(alt[1]))
+
+		return `<figure class="v-theory__figure"><img ` + attrs + `><figcaption>` + caption + `</figcaption></figure>`
+	})
 }
 
 // Sanitize очищает HTML по тому же allowlist, что и Render.

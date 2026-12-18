@@ -274,6 +274,21 @@ templ Breadcrumbs(items []Crumb) {
 	</nav>
 }
 
+templ TOC(props TOCProps) {
+	<nav class="v-toc" aria-label={ tocLabel(props.Title) }>
+		if props.Title != "" {
+			<p class="v-toc__title">{ props.Title }</p>
+		}
+		<ul>
+			for _, item := range props.Items {
+				<li class={ tocItemClass(item.Level) }>
+					<a href={ "#" + item.ID }>{ item.Title }</a>
+				</li>
+			}
+		</ul>
+	</nav>
+}
+
 templ HelpTip(text string) {
 	<details class="v-help">
 		<summary aria-label="Подсказка">?</summary>

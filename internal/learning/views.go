@@ -413,3 +413,64 @@ func renderStatementHTML(source string) string {
 
 	return html
 }
+
+// renderTheoryDocument выводит теорию как безопасный Markdown с оглавлением.
+func renderTheoryDocument(source string) markdown.Document {
+	document, err := markdown.RenderDocument(source)
+	if err != nil {
+		return markdown.Document{HTML: templ.EscapeString(source)}
+	}
+
+	return document
+}
+
+func theoryTOCItems(headings []markdown.Heading) []ui.TOCItem {
+	items := make([]ui.TOCItem, 0, len(headings))
+	for _, heading := range headings {
+		items = append(items, ui.TOCItem{ID: heading.ID, Title: heading.Title, Level: heading.Level})
+	}
+
+	return items
+}
+
+func itemLoadText(item PlanItem) string {
+	if item.Kind == KindTheory {
+		minutes := item.TaskCount * 5
+		if minutes < 1 {
+			minutes = 5
+		}
+
+		return strconv.Itoa(minutes) + " мин"
+	}
+
+	return "заданий " + strconv.Itoa(item.TaskCount)
+}
+
+func theoryTabs(view TheoryCatalogView) []ui.TabItem {
+	tabs := make([]ui.TabItem, 0, len(view.Exams))
+	for _, exam := range view.Exams {
+		tabs = append(tabs, ui.TabItem{Label: exam.Title, Href: "/app/theory?exam=" + exam.Code})
+	}
+
+	return tabs
+}
+
+func theoryHierarchyText(item TheoryCatalogItemView) string {
+	return strings.Join(item.Hierarchy, " / ")
+}
+
+func theoryReaderTitle(view TheoryReaderView) string {
+	if strings.TrimSpace(view.TopicTitle) != "" {
+		return view.TopicTitle
+	}
+
+	return "Теория"
+}
+
+func theoryItemHref(item PlanItem) string {
+	if item.TopicID != nil {
+		return "/app/theory/" + item.TopicID.String() + "?plan=" + item.ID.String()
+	}
+
+	return "/app/theory?plan=" + item.ID.String()
+}

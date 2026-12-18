@@ -682,10 +682,13 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 							for _, item := range week.Items {
 								<li>
 									<span class="v-plan__day">День { strconv.Itoa(item.Item.DayOfWeek) }</span>
-									<span>{ kindLabel(item.Item.Kind) }: { itemTarget(item) }, заданий { strconv.Itoa(item.Item.TaskCount) }</span>
+									<span>{ kindLabel(item.Item.Kind) }: { itemTarget(item) }, { itemLoadText(item.Item) }</span>
 									if item.Done {
 										@ui.Badge(ui.ToneOK, statusLabel(item.Item.Status))
 									} else {
+										if item.Item.Kind == KindTheory {
+											@ui.Button(ui.ButtonProps{Label: "Открыть теорию", Href: theoryItemHref(item.Item), Variant: ui.ButtonSecondary, Size: ui.ButtonSmall})
+										}
 										if item.Item.Kind == KindPractice {
 											@ui.Button(ui.ButtonProps{Label: "Практика", Href: "/app/practice?plan=" + item.Item.ID.String(), Variant: ui.ButtonSecondary, Size: ui.ButtonSmall})
 										}
@@ -707,6 +710,134 @@ templ PlanPage(brand string, view PlanView, csrf string) {
 					<input type="hidden" name="csrf_token" value={ csrf }/>
 					@ui.Button(ui.ButtonProps{Label: "Пересчитать план", Type: "submit", Variant: ui.ButtonPrimary})
 				</form>
+			}
+		}
+	}
+}
+
+templ TheoryCatalogPage(brand string, view TheoryCatalogView) {
+	@render.CabinetLayout(brand, "Теория", true) {
+		@ui.AppShell(ui.AppShellProps{
+			PageTitle: "Теория",
+			Nav:       ui.CabinetNav("theory"),
+		}) {
+			if view.Loading {
+				@ui.Card(ui.CardProps{Title: "Каталог теории", Meta: "Загрузка"}) {
+					@ui.Skeleton(ui.SkeletonProps{Lines: 6})
+				}
+			} else if view.Error != "" {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Не удалось загрузить теорию",
+					Text:        view.Error,
+					ActionLabel: "Повторить",
+					ActionHref:  "/app/theory",
+					Error:       true,
+				})
+			} else {
+				if len(view.Exams) > 0 {
+					@ui.Tabs(ui.TabsProps{Items: theoryTabs(view), Active: view.SelectedExamTitle})
+				}
+				if view.Empty {
+					@ui.EmptyState(ui.EmptyStateProps{
+						Title:       "Опубликованной теории пока нет",
+						Text:        view.EmptyReason,
+						ActionLabel: "Перейти к практике",
+						ActionHref:  "/app/practice",
+					})
+				} else {
+					for _, group := range view.Groups {
+						@ui.Card(ui.CardProps{Title: group.Title, Meta: "Темы с опубликованной теорией"}) {
+							<ul class="v-theory-list">
+								for _, item := range group.Items {
+									<li>
+										<a href={ "/app/theory/" + item.TopicID.String() }>{ item.Title }</a>
+										if len(item.Hierarchy) > 0 {
+											<span class="v-card__meta"> · { theoryHierarchyText(item) }</span>
+										}
+									</li>
+								}
+							</ul>
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+templ TheoryReaderPage(brand string, view TheoryReaderView, csrf string) {
+	@render.CabinetLayout(brand, theoryReaderTitle(view), true) {
+		@ui.AppShell(ui.AppShellProps{
+			PageTitle: theoryReaderTitle(view),
+			Nav:       ui.CabinetNav("theory"),
+		}) {
+			if len(view.Breadcrumbs) > 0 {
+				@ui.Breadcrumbs(view.Breadcrumbs)
+			}
+			if view.Loading {
+				@ui.Card(ui.CardProps{Title: "Теория", Meta: "Загрузка"}) {
+					@ui.Skeleton(ui.SkeletonProps{Lines: 8})
+				}
+			} else if view.Error != "" {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Не удалось загрузить теорию",
+					Text:        view.Error,
+					ActionLabel: "В каталог теории",
+					ActionHref:  "/app/theory",
+					Error:       true,
+				})
+			} else if !view.Available {
+				@ui.EmptyState(ui.EmptyStateProps{
+					Title:       "Теория недоступна",
+					Text:        "Материал этой темы пока недоступен. Вернитесь в каталог или закрепите тему практикой.",
+					ActionLabel: "В каталог теории",
+					ActionHref:  "/app/theory",
+					Error:       true,
+				})
+				<nav class="v-actions" aria-label="Действия при отсутствии теории">
+					@ui.Button(ui.ButtonProps{Label: "Перейти к практике", Href: view.PracticeHref, Variant: ui.ButtonPrimary})
+					if view.PlanItemID != nil {
+						<form method="post" action={ "/app/theory/" + view.TopicID.String() + "/complete" } class="v-form">
+							<input type="hidden" name="csrf_token" value={ csrf }/>
+							<input type="hidden" name="plan_item_id" value={ view.PlanItemID.String() }/>
+							@ui.Button(ui.ButtonProps{Label: "Отметить и перейти к практике", Type: "submit", Variant: ui.ButtonSecondary})
+						</form>
+					}
+				</nav>
+			} else {
+				{{ document := renderTheoryDocument(view.ContentMD) }}
+				<div class="v-theory__layout">
+					<aside class="v-theory__aside">
+						<details class="v-theory__toc" open>
+							<summary>Оглавление</summary>
+							@ui.TOC(ui.TOCProps{Items: theoryTOCItems(document.Headings)})
+						</details>
+					</aside>
+					<article class="v-theory__content">
+						@templ.Raw(document.HTML)
+					</article>
+				</div>
+				<nav class="v-actions" aria-label="Действия после изучения теории">
+					@ui.Button(ui.ButtonProps{Label: "Закрепить практикой", Href: view.PracticeHref, Variant: ui.ButtonPrimary})
+					if view.PlanItemID != nil {
+						if view.PlanItemDone {
+							@ui.Badge(ui.ToneOK, "Пункт плана выполнен")
+						}
+						<form method="post" action={ "/app/theory/" + view.TopicID.String() + "/complete" } class="v-form">
+							<input type="hidden" name="csrf_token" value={ csrf }/>
+							<input type="hidden" name="plan_item_id" value={ view.PlanItemID.String() }/>
+							@ui.Button(ui.ButtonProps{Label: "Отметить и перейти к практике", Type: "submit", Variant: ui.ButtonSecondary})
+						</form>
+					}
+				</nav>
+				<nav class="v-actions" aria-label="Переходы между темами">
+					if view.Prev != nil {
+						@ui.Button(ui.ButtonProps{Label: "Предыдущая тема: " + view.Prev.Title, Href: "/app/theory/" + view.Prev.TopicID.String(), Variant: ui.ButtonSecondary})
+					}
+					if view.Next != nil {
+						@ui.Button(ui.ButtonProps{Label: "Следующая тема: " + view.Next.Title, Href: "/app/theory/" + view.Next.TopicID.String(), Variant: ui.ButtonSecondary})
+					}
+				</nav>
 			}
 		}
 	}

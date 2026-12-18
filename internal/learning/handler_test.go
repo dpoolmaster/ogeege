@@ -59,6 +59,13 @@ type fakeService struct {
 	replanPlan     *Plan
 	replanErr      error
 	markErr        error
+
+	theoryCatalog      TheoryCatalogView
+	theoryCatalogErr   error
+	theoryReader       TheoryReaderView
+	theoryReaderErr    error
+	completeTheoryErr  error
+	completedTheoryIDs []uuid.UUID
 }
 
 func (f *fakeService) Today(context.Context, uuid.UUID) (TodayData, error) {
@@ -164,6 +171,23 @@ func (f *fakeService) Replan(context.Context, uuid.UUID) (*Plan, error) {
 
 func (f *fakeService) MarkItemDone(context.Context, uuid.UUID, uuid.UUID) error {
 	return f.markErr
+}
+
+func (f *fakeService) TheoryCatalog(context.Context, uuid.UUID, string) (TheoryCatalogView, error) {
+	return f.theoryCatalog, f.theoryCatalogErr
+}
+
+func (f *fakeService) TheoryReader(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID) (TheoryReaderView, error) {
+	return f.theoryReader, f.theoryReaderErr
+}
+
+func (f *fakeService) CompleteTheoryItem(_ context.Context, _ uuid.UUID, itemID uuid.UUID) error {
+	if f.completeTheoryErr != nil {
+		return f.completeTheoryErr
+	}
+	f.completedTheoryIDs = append(f.completedTheoryIDs, itemID)
+
+	return nil
 }
 
 func newTestHandler(service ServiceAPI) *Handler {

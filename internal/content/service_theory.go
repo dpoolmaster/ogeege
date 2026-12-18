@@ -2,7 +2,9 @@ package content
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/google/uuid"
 
@@ -123,4 +125,254 @@ func (s *Service) GetActiveTheory(ctx context.Context, topicID uuid.UUID) (*Theo
 // ListTheoryVersions возвращает историю версий теории.
 func (s *Service) ListTheoryVersions(ctx context.Context, topicID uuid.UUID) ([]Theory, error) {
 	return s.repo.ListTheoryVersions(ctx, s.db, topicID)
+}
+
+// GetPublishedTheory возвращает действующую опубликованную теорию темы
+// опубликованного трека вместе с предками темы.
+func (s *Service) GetPublishedTheory(ctx context.Context, topicID uuid.UUID) (*PublishedTheory, error) {
+	topic, err := s.repo.GetPublishedTheoryTopic(ctx, s.db, topicID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("найти тему опубликованной теории: %w", err)
+	}
+
+	theory, err := s.repo.GetActiveTheory(ctx, s.db, topicID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("действующая опубликованная теория темы: %w", err)
+	}
+	if theory.Status != StatusPublished {
+		return nil, ErrNotFound
+	}
+
+	ancestors, err := s.repo.ListTopicAncestors(ctx, s.db, topicID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &PublishedTheory{
+		Theory:    *theory,
+		Topic:     *topic,
+		Ancestors: theoryAncestors(ancestors),
+	}, nil
+}
+
+// ListPublishedTheory возвращает каталог опубликованной теории трека для учебного года,
+// сгруппированный по номерам КИМ.
+func (s *Service) ListPublishedTheory(ctx context.Context, examID, examYearID uuid.UUID) ([]TheoryCatalogGroup, error) {
+	topics, err := s.repo.ListTheoryTopics(ctx, s.db, examID)
+	if err != nil {
+		return nil, err
+	}
+	if len(topics) == 0 {
+		return nil, nil
+	}
+
+	byID := make(map[uuid.UUID]Topic, len(topics))
+	for _, item := range topics {
+		byID[item.Topic.ID] = item.Topic
+	}
+
+	entries := make([]TheoryCatalogEntry, 0, len(topics))
+	for _, item := range topics {
+		if !item.HasPublishedTheory {
+			continue
+		}
+		entries = append(entries, TheoryCatalogEntry{
+			TopicID:    item.Topic.ID,
+			TopicTitle: item.Topic.Title,
+			TopicCode:  item.Topic.Code,
+			NodeType:   item.Topic.NodeType,
+			Ancestors:  theoryAncestors(theoryChain(item.Topic, byID)),
+		})
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		left := topicOrderPath(byID[entries[i].TopicID], byID)
+		right := topicOrderPath(byID[entries[j].TopicID], byID)
+		for index := 0; index < len(left) && index < len(right); index++ {
+			if left[index] != right[index] {
+				return left[index] < right[index]
+			}
+		}
+		if len(left) != len(right) {
+			return len(left) < len(right)
+		}
+		if entries[i].TopicTitle != entries[j].TopicTitle {
+			return entries[i].TopicTitle < entries[j].TopicTitle
+		}
+
+		return entries[i].TopicID.String() < entries[j].TopicID.String()
+	})
+
+	kims, err := s.listKimNumbersForYear(ctx, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	links, err := s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
+	if err != nil {
+		return nil, err
+	}
+
+	return GroupTheoryCatalog(entries, links, kims), nil
+}
+
+// TopicsWithPublishedTheory возвращает множество тем трека с опубликованной действующей теорией.
+func (s *Service) TopicsWithPublishedTheory(ctx context.Context, examID uuid.UUID) (map[uuid.UUID]bool, error) {
+	ids, err := s.repo.ListPublishedTheoryTopicIDs(ctx, s.db, examID)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		result[id] = true
+	}
+
+	return result, nil
+}
+
+// GroupTheoryCatalog выбирает теме основной номер КИМ по максимальному весу
+// (при равенстве — с меньшим номером) и группирует темы по номерам КИМ.
+// Темы без связи с номером КИМ попадают в отдельную группу в конце каталога.
+func GroupTheoryCatalog(entries []TheoryCatalogEntry, links []KimTopic, kims []KimNumber) []TheoryCatalogGroup {
+	kimByID := make(map[uuid.UUID]KimNumber, len(kims))
+	for _, kim := range kims {
+		kimByID[kim.ID] = kim
+	}
+	linksByTopic := make(map[uuid.UUID][]KimTopic)
+	for _, link := range links {
+		if _, ok := kimByID[link.KimNumberID]; !ok {
+			continue
+		}
+		linksByTopic[link.TopicID] = append(linksByTopic[link.TopicID], link)
+	}
+
+	grouped := make(map[uuid.UUID]*TheoryCatalogGroup)
+	var withoutKim []TheoryCatalogEntry
+	for _, entry := range entries {
+		link, kim, ok := selectPrimaryKim(linksByTopic[entry.TopicID], kimByID)
+		if !ok {
+			entry.KimNumberID = nil
+			entry.KimNumber = 0
+			entry.KimWeight = 0
+			withoutKim = append(withoutKim, entry)
+			continue
+		}
+		kimID := link.KimNumberID
+		entry.KimNumberID = &kimID
+		entry.KimNumber = kim.Number
+		entry.KimWeight = link.Weight
+		group, exists := grouped[kimID]
+		if !exists {
+			group = &TheoryCatalogGroup{KimNumberID: &kimID, KimNumber: kim.Number}
+			grouped[kimID] = group
+		}
+		group.Entries = append(group.Entries, entry)
+	}
+
+	groups := make([]TheoryCatalogGroup, 0, len(grouped)+1)
+	for _, group := range grouped {
+		groups = append(groups, *group)
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		return groups[i].KimNumber < groups[j].KimNumber
+	})
+	if len(withoutKim) > 0 {
+		groups = append(groups, TheoryCatalogGroup{Entries: withoutKim})
+	}
+
+	return groups
+}
+
+func selectPrimaryKim(links []KimTopic, kims map[uuid.UUID]KimNumber) (KimTopic, KimNumber, bool) {
+	var (
+		best       KimTopic
+		bestKim    KimNumber
+		bestNumber int
+		found      bool
+	)
+	for _, link := range links {
+		kim, ok := kims[link.KimNumberID]
+		if !ok {
+			continue
+		}
+		if !found || link.Weight > best.Weight || (link.Weight == best.Weight && kim.Number < bestNumber) {
+			best = link
+			bestKim = kim
+			bestNumber = kim.Number
+			found = true
+		}
+	}
+
+	return best, bestKim, found
+}
+
+func (s *Service) listKimNumbersForYear(ctx context.Context, examYearID uuid.UUID) ([]KimNumber, error) {
+	const limit = 200
+	var result []KimNumber
+	cursor := uuid.Nil
+	for {
+		page, err := s.repo.ListKimNumbers(ctx, s.db, KimNumberFilter{
+			Cursor: cursor, ExamYearID: &examYearID, Limit: limit,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, page...)
+		if len(page) < limit {
+			return result, nil
+		}
+		cursor = page[len(page)-1].ID
+	}
+}
+
+func theoryAncestors(topics []Topic) []TheoryAncestor {
+	result := make([]TheoryAncestor, 0, len(topics))
+	for _, topic := range topics {
+		result = append(result, TheoryAncestor{ID: topic.ID, Title: topic.Title, NodeType: topic.NodeType})
+	}
+
+	return result
+}
+
+func theoryChain(topic Topic, byID map[uuid.UUID]Topic) []Topic {
+	var path []Topic
+	current := topic
+	for {
+		path = append(path, current)
+		if current.ParentID == nil {
+			break
+		}
+		parent, ok := byID[*current.ParentID]
+		if !ok {
+			break
+		}
+		current = parent
+	}
+	for left, right := 0, len(path)-1; left < right; left, right = left+1, right-1 {
+		path[left], path[right] = path[right], path[left]
+	}
+	if len(path) > 0 {
+		path = path[:len(path)-1]
+	}
+
+	return path
+}
+
+func topicOrderPath(topic Topic, byID map[uuid.UUID]Topic) []int {
+	path := theoryChain(topic, byID)
+	path = append(path, topic)
+	order := make([]int, 0, len(path))
+	for _, item := range path {
+		order = append(order, item.OrderIndex)
+	}
+
+	return order
 }

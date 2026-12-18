@@ -226,6 +226,46 @@ type Theory struct {
 	UpdatedAt time.Time
 }
 
+// TheoryAncestor — предок темы в иерархии (раздел или крупная тема).
+type TheoryAncestor struct {
+	ID       uuid.UUID
+	Title    string
+	NodeType NodeType
+}
+
+// PublishedTheory — действующая опубликованная теория темы для ученика.
+type PublishedTheory struct {
+	Theory    Theory
+	Topic     Topic
+	Ancestors []TheoryAncestor
+}
+
+// TheoryTopic — тема трека с признаком наличия опубликованной теории.
+type TheoryTopic struct {
+	Topic              Topic
+	HasPublishedTheory bool
+}
+
+// TheoryCatalogEntry — учебная единица каталога опубликованной теории.
+type TheoryCatalogEntry struct {
+	TopicID     uuid.UUID
+	TopicTitle  string
+	TopicCode   string
+	NodeType    NodeType
+	Ancestors   []TheoryAncestor
+	KimNumberID *uuid.UUID
+	KimNumber   int
+	KimWeight   float64
+}
+
+// TheoryCatalogGroup — группа каталога по номеру КИМ.
+// KimNumberID == nil обозначает группу тем без связи с номером КИМ.
+type TheoryCatalogGroup struct {
+	KimNumberID *uuid.UUID
+	KimNumber   int
+	Entries     []TheoryCatalogEntry
+}
+
 // Task — активная версия задания.
 type Task struct {
 	ID                  uuid.UUID

@@ -44,6 +44,9 @@ type ServiceAPI interface {
 	PlanView(ctx context.Context, userID uuid.UUID) (PlanView, error)
 	Replan(ctx context.Context, userID uuid.UUID) (*Plan, error)
 	MarkItemDone(ctx context.Context, userID, itemID uuid.UUID) error
+	TheoryCatalog(ctx context.Context, userID uuid.UUID, examCode string) (TheoryCatalogView, error)
+	TheoryReader(ctx context.Context, userID, topicID uuid.UUID, planItemID *uuid.UUID) (TheoryReaderView, error)
+	CompleteTheoryItem(ctx context.Context, userID, itemID uuid.UUID) error
 }
 
 // Handler обслуживает маршруты кабинета ученика.
@@ -95,6 +98,9 @@ func (h *Handler) RegisterHTML(router gin.IRoutes) {
 	router.GET("/app/plan", h.ShowPlan)
 	router.POST("/app/plan/replan", h.SubmitReplan)
 	router.POST("/app/plan/items/:id/complete", h.SubmitCompleteItem)
+	router.GET("/app/theory", h.ShowTheoryCatalog)
+	router.GET("/app/theory/:topicID", h.ShowTheory)
+	router.POST("/app/theory/:topicID/complete", h.SubmitCompleteTheory)
 }
 
 // RegisterJSON регистрирует JSON-маршруты плана и диагностики.
@@ -640,6 +646,71 @@ func (h *Handler) SubmitCompleteItem(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, "/app/plan")
 }
 
+// ShowTheoryCatalog обрабатывает GET /app/theory.
+func (h *Handler) ShowTheoryCatalog(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	view, err := h.service.TheoryCatalog(c.Request.Context(), user.ID, c.Query("exam"))
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	h.render(c, http.StatusOK, TheoryCatalogPage(h.brand, view))
+}
+
+// ShowTheory обрабатывает GET /app/theory/:topicID.
+func (h *Handler) ShowTheory(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	topicID, err := uuid.Parse(c.Param("topicID"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Тема не найдена")
+		return
+	}
+	var planItemID *uuid.UUID
+	if raw := strings.TrimSpace(c.Query("plan")); raw != "" {
+		if parsed, parseErr := uuid.Parse(raw); parseErr == nil {
+			planItemID = &parsed
+		}
+	}
+	view, err := h.service.TheoryReader(c.Request.Context(), user.ID, topicID, planItemID)
+	if err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	h.render(c, http.StatusOK, TheoryReaderPage(h.brand, view, h.csrfToken(c)))
+}
+
+// SubmitCompleteTheory обрабатывает POST /app/theory/:topicID/complete.
+func (h *Handler) SubmitCompleteTheory(c *gin.Context) {
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		c.Redirect(http.StatusSeeOther, "/login")
+		return
+	}
+	topicID, err := uuid.Parse(c.Param("topicID"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Тема не найдена")
+		return
+	}
+	itemID, err := uuid.Parse(c.PostForm("plan_item_id"))
+	if err != nil {
+		h.renderError(c, http.StatusNotFound, "Пункт плана не найден")
+		return
+	}
+	if err := h.service.CompleteTheoryItem(c.Request.Context(), user.ID, itemID); err != nil {
+		h.renderPageError(c, err)
+		return
+	}
+	c.Redirect(http.StatusSeeOther, "/app/practice?topic="+topicID.String())
+}
+
 // APIPlan обрабатывает GET /api/plan.
 func (h *Handler) APIPlan(c *gin.Context) {
 	user, ok := auth.CurrentUser(c)
@@ -914,6 +985,11 @@ func (h *Handler) ShowPractice(c *gin.Context) {
 	if plan := strings.TrimSpace(c.Query("plan")); plan != "" {
 		if _, err := uuid.Parse(plan); err == nil {
 			data.Selected = "plan:" + plan
+		}
+	}
+	if topic := strings.TrimSpace(c.Query("topic")); topic != "" {
+		if _, err := uuid.Parse(topic); err == nil {
+			data.Selected = "topic:" + topic
 		}
 	}
 	h.render(c, http.StatusOK, PracticePage(h.brand, data, h.csrfToken(c)))
@@ -1341,6 +1417,8 @@ func (h *Handler) renderPageError(c *gin.Context, err error) {
 			Available: false,
 			Reason:    "Нет заданий для повторения. Перейдите к практике или диагностике.",
 		}, h.csrfToken(c)))
+	case errors.Is(err, ErrNotTheoryItem):
+		h.renderError(c, http.StatusUnprocessableEntity, "Отметить можно только пункт плана «Теория»")
 	case errors.Is(err, ErrExamUnavailable):
 		h.renderError(c, http.StatusUnprocessableEntity, "Трек не найден или не опубликован")
 	case isValidationError(err):

@@ -11,7 +11,7 @@ func TestBuildWeekBlueprintsSingleWeek(t *testing.T) {
 	current := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	exam := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 
-	weeks := BuildWeekBlueprints(current, exam, 600, nil, false)
+	weeks := BuildWeekBlueprints(current, exam, 600, nil, false, nil)
 	if len(weeks) != 1 {
 		t.Fatalf("недель = %d, ожидалось 1", len(weeks))
 	}
@@ -33,7 +33,7 @@ func TestBuildWeekBlueprintsTwoWeeks(t *testing.T) {
 	current := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	exam := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
 
-	weeks := BuildWeekBlueprints(current, exam, 300, nil, false)
+	weeks := BuildWeekBlueprints(current, exam, 300, nil, false, nil)
 	if len(weeks) != 2 {
 		t.Fatalf("недель = %d, ожидалось 2", len(weeks))
 	}
@@ -46,7 +46,7 @@ func TestBuildWeekBlueprintsPhases(t *testing.T) {
 	current := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	exam := current.AddDate(0, 0, 7*4+4)
 
-	weeks := BuildWeekBlueprints(current, exam, 300, nil, false)
+	weeks := BuildWeekBlueprints(current, exam, 300, nil, false, nil)
 	want := []Phase{PhaseDiagnostics, PhaseBase, PhaseBase, PhasePractice, PhaseReview}
 	if len(weeks) != len(want) {
 		t.Fatalf("недель = %d, ожидалось %d", len(weeks), len(want))
@@ -62,7 +62,7 @@ func TestBuildWeekBlueprintsBudget(t *testing.T) {
 	current := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	exam := current.AddDate(0, 0, 6)
 
-	weeks := BuildWeekBlueprints(current, exam, 600, nil, false)
+	weeks := BuildWeekBlueprints(current, exam, 600, nil, false, nil)
 	total := 0
 	for _, item := range weeks[0].Items {
 		total += item.TaskCount * 5
@@ -76,7 +76,7 @@ func TestBuildWeekBlueprintsSmallBudget(t *testing.T) {
 	current := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	exam := current.AddDate(0, 0, 6)
 
-	weeks := BuildWeekBlueprints(current, exam, 3, nil, true)
+	weeks := BuildWeekBlueprints(current, exam, 3, nil, true, nil)
 	if len(weeks[0].Items) != 3 {
 		t.Fatalf("пунктов = %d, ожидалось 3", len(weeks[0].Items))
 	}
@@ -94,8 +94,60 @@ func TestBuildWeekBlueprintsPastExam(t *testing.T) {
 	current := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	exam := current.AddDate(0, 0, -1)
 
-	if weeks := BuildWeekBlueprints(current, exam, 300, nil, false); weeks != nil {
+	if weeks := BuildWeekBlueprints(current, exam, 300, nil, false, nil); weeks != nil {
 		t.Fatalf("для прошедшего экзамена план не строится, получено %d недель", len(weeks))
+	}
+}
+
+func TestBuildWeekBlueprintsTheoryAvailability(t *testing.T) {
+	current := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
+	exam := current.AddDate(0, 0, 28)
+	topicID := uuid.Must(uuid.NewV7())
+	priorities := []TopicPriority{{TopicID: topicID, Title: "Тема"}}
+
+	withTheory := BuildWeekBlueprints(current, exam, 300, priorities, true, map[uuid.UUID]bool{topicID: true})
+	withoutTheory := BuildWeekBlueprints(current, exam, 300, priorities, true, map[uuid.UUID]bool{})
+
+	theoryFound := false
+	baseIndex := -1
+	for index, week := range withTheory {
+		if week.Phase == PhaseBase {
+			baseIndex = index
+			for _, item := range week.Items {
+				if item.Kind == KindTheory && item.TopicID != nil && *item.TopicID == topicID {
+					theoryFound = true
+				}
+			}
+			break
+		}
+	}
+	if !theoryFound || baseIndex < 0 {
+		t.Fatal("при опубликованной теории должен создаваться пункт theory")
+	}
+
+	for _, week := range withoutTheory {
+		for _, item := range week.Items {
+			if item.Kind == KindTheory {
+				t.Fatalf("без опубликованной теории пункт theory создан не должен: %+v", item)
+			}
+		}
+	}
+
+	withItems := withTheory[baseIndex].Items
+	withoutItems := withoutTheory[baseIndex].Items
+	if len(withItems) != len(withoutItems) {
+		t.Fatalf("число пунктов дня различается: %d и %d", len(withItems), len(withoutItems))
+	}
+	for index, item := range withItems {
+		other := withoutItems[index]
+		if item.DayOfWeek != other.DayOfWeek || item.TaskCount != other.TaskCount {
+			t.Fatalf("пункт %+v заменён на %+v с другой нагрузкой", item, other)
+		}
+		if item.TopicID != nil && *item.TopicID == topicID {
+			if other.Kind != KindPractice || other.TopicID == nil || *other.TopicID != topicID {
+				t.Fatalf("пункт теории должен замениться практикой по той же теме: %+v", other)
+			}
+		}
 	}
 }
 
@@ -104,7 +156,7 @@ func TestBuildWeekBlueprintsUsesTopics(t *testing.T) {
 	exam := current.AddDate(0, 0, 13)
 	topicID := uuid.New()
 
-	weeks := BuildWeekBlueprints(current, exam, 300, []TopicPriority{{TopicID: topicID, Title: "Тема"}}, false)
+	weeks := BuildWeekBlueprints(current, exam, 300, []TopicPriority{{TopicID: topicID, Title: "Тема"}}, false, nil)
 	found := false
 	for _, week := range weeks {
 		for _, item := range week.Items {

@@ -53,7 +53,7 @@ func TestExtendedOnlyUnitAppearsInPlan(t *testing.T) {
 	topic, _, _, structure := extendedOnlyFixture()
 
 	priorities := BuildPriorities(structure.Topics, structure.Units, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), nil, now)
-	weeks := BuildWeekBlueprints(now, now.AddDate(0, 0, 28), 600, priorities, true)
+	weeks := BuildWeekBlueprints(now, now.AddDate(0, 0, 28), 600, priorities, true, nil)
 
 	found := false
 	for _, week := range weeks {

@@ -218,3 +218,58 @@ func TestValidateFormulas(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderDocumentBuildsTOCWithStableIDs(t *testing.T) {
+	source := "# Введение\n\n## Формула корня\n\nТекст.\n\n## Формула корня\n\nЕщё текст."
+
+	first, err := RenderDocument(source)
+	if err != nil {
+		t.Fatalf("RenderDocument: %v", err)
+	}
+	if len(first.Headings) != 3 {
+		t.Fatalf("заголовков = %d, ожидалось 3: %+v", len(first.Headings), first.Headings)
+	}
+	if first.Headings[1].ID == "" || !strings.Contains(first.HTML, `id="`+first.Headings[1].ID+`"`) {
+		t.Fatalf("id заголовка не подставлен: %+v, %s", first.Headings[1], first.HTML)
+	}
+	if first.Headings[1].ID == first.Headings[2].ID {
+		t.Fatalf("дубликаты заголовков получили одинаковый id: %+v", first.Headings)
+	}
+	if first.Headings[1].Title != "Формула корня" || first.Headings[1].Level != 2 {
+		t.Fatalf("заголовок = %+v", first.Headings[1])
+	}
+
+	second, err := RenderDocument(source)
+	if err != nil {
+		t.Fatalf("RenderDocument повторно: %v", err)
+	}
+	for index := range first.Headings {
+		if first.Headings[index].ID != second.Headings[index].ID {
+			t.Fatal("id заголовков должны быть детерминированными")
+		}
+	}
+}
+
+func TestRenderDocumentSanitizesAndWrapsIllustrations(t *testing.T) {
+	source := "## Раздел\n\nТекст <script>alert(1)</script>\n\n![График параболы](/drawings/01930000-0000-7000-8000-000000000001.svg)\n\nФормула $x^2$."
+
+	document, err := RenderDocument(source)
+	if err != nil {
+		t.Fatalf("RenderDocument: %v", err)
+	}
+	for _, absent := range []string{"<script>", "alert(1)"} {
+		if strings.Contains(document.HTML, absent) {
+			t.Fatalf("небезопасный фрагмент %q остался: %s", absent, document.HTML)
+		}
+	}
+	for _, present := range []string{
+		`<figure class="v-theory__figure">`,
+		`<figcaption>График параболы</figcaption>`,
+		`/drawings/01930000-0000-7000-8000-000000000001.svg`,
+		"$x^2$",
+	} {
+		if !strings.Contains(document.HTML, present) {
+			t.Fatalf("документ не содержит %q: %s", present, document.HTML)
+		}
+	}
+}

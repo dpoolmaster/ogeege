@@ -334,6 +334,7 @@ var (
 	ErrInvalidCriteria       = errors.New("некорректная разбивка по критериям")
 	ErrTrialLimitExceeded    = errors.New("бесплатный пробник уже использован")
 	ErrPracticeLimitExceeded = errors.New("суточный лимит проверки практики исчерпан")
+	ErrNotTheoryItem         = errors.New("пункт плана не является теорией")
 )
 
 // ValidationError описывает ошибку проверки поля.

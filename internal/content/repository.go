@@ -76,6 +76,10 @@ type Repository interface {
 	GetLatestTheoryVersion(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error)
 	ListTheoryVersions(ctx context.Context, q db.Querier, topicID uuid.UUID) ([]Theory, error)
 	SetTheoryStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error
+	GetPublishedTheoryTopic(ctx context.Context, q db.Querier, topicID uuid.UUID) (*Topic, error)
+	ListTopicAncestors(ctx context.Context, q db.Querier, topicID uuid.UUID) ([]Topic, error)
+	ListTheoryTopics(ctx context.Context, q db.Querier, examID uuid.UUID) ([]TheoryTopic, error)
+	ListPublishedTheoryTopicIDs(ctx context.Context, q db.Querier, examID uuid.UUID) ([]uuid.UUID, error)
 
 	CreateTask(ctx context.Context, q db.Querier, task *Task) error
 	UpdateTask(ctx context.Context, q db.Querier, task *Task) error

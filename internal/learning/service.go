@@ -155,6 +155,7 @@ type Service struct {
 	clock        clock.Clock
 	goals        GoalProvider
 	content      ContentProvider
+	theory       TheoryProvider
 	ai           AIProvider
 	review       ReviewProvider
 	entitlements EntitlementsProvider
@@ -224,6 +225,24 @@ func (s *Service) SetEntitlements(provider EntitlementsProvider) {
 	s.entitlements = provider
 }
 
+// SetTheoryProvider подключает получение опубликованной теории из content.
+func (s *Service) SetTheoryProvider(provider TheoryProvider) {
+	s.theory = provider
+}
+
+// topicsWithPublishedTheory возвращает множество учебных единиц трека с опубликованной теорией.
+func (s *Service) topicsWithPublishedTheory(ctx context.Context, examID uuid.UUID) (map[uuid.UUID]bool, error) {
+	if s.theory == nil {
+		return nil, nil
+	}
+	available, err := s.theory.TopicsWithPublishedTheory(ctx, examID)
+	if err != nil {
+		return nil, fmt.Errorf("получить темы с опубликованной теорией: %w", err)
+	}
+
+	return available, nil
+}
+
 type examStructure struct {
 	Exam   content.Exam
 	Year   content.ExamYear
@@ -289,7 +308,11 @@ func (s *Service) SetupGoal(ctx context.Context, userID uuid.UUID, in GoalInput)
 	}
 
 	priorities := BuildPriorities(structure.Topics, structure.Units, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
-	blueprints := BuildWeekBlueprints(now, examDate, in.WeeklyMinutes, priorities, diagnosticDone)
+	theoryAvailable, err := s.topicsWithPublishedTheory(ctx, exam.ID)
+	if err != nil {
+		return nil, err
+	}
+	blueprints := BuildWeekBlueprints(now, examDate, in.WeeklyMinutes, priorities, diagnosticDone, theoryAvailable)
 
 	version := 1
 	var oldWeeks []Week
@@ -925,7 +948,11 @@ func (s *Service) completeSession(ctx context.Context, session *Session) (*Sessi
 			if err != nil {
 				return nil, err
 			}
-			blueprints := BuildWeekBlueprints(now, newPlan.ExamDate, newPlan.WeeklyMinutes, priorities, diagnosticDone)
+			theoryAvailable, err := s.topicsWithPublishedTheory(ctx, session.ExamID)
+			if err != nil {
+				return nil, err
+			}
+			blueprints := BuildWeekBlueprints(now, newPlan.ExamDate, newPlan.WeeklyMinutes, priorities, diagnosticDone, theoryAvailable)
 			weeks, planItems, err = s.materializePlan(*newPlan, oldWeeks, oldItems, blueprints, structure)
 			if err != nil {
 				return nil, err
@@ -1324,7 +1351,11 @@ func (s *Service) replan(ctx context.Context, userID uuid.UUID, plan *Plan, forc
 	}
 
 	priorities := BuildPriorities(structure.Topics, structure.Units, ComputeTopicWeights(structure.Topics, structure.Kims, structure.Links), topicMastery, now)
-	blueprints := BuildWeekBlueprints(now, plan.ExamDate, plan.WeeklyMinutes, priorities, diagnosticDone)
+	theoryAvailable, err := s.topicsWithPublishedTheory(ctx, plan.ExamID)
+	if err != nil {
+		return nil, err
+	}
+	blueprints := BuildWeekBlueprints(now, plan.ExamDate, plan.WeeklyMinutes, priorities, diagnosticDone, theoryAvailable)
 
 	newPlan, err := clonePlan(*plan, now)
 	if err != nil {
@@ -2123,6 +2154,13 @@ func nextStep(plan *Plan, weeks []Week, items []PlanItem) (string, string) {
 			return "Повторите темы с наибольшим приоритетом.", "/app/review"
 		case KindPractice:
 			return "Практика по темам из плана.", "/app/practice?plan=" + item.ID.String()
+		case KindTheory:
+			if item.TopicID != nil {
+				return "Изучите теорию и закрепите материал.",
+					"/app/theory/" + item.TopicID.String() + "?plan=" + item.ID.String()
+			}
+
+			return "Изучите теорию и закрепите материал.", "/app/theory"
 		default:
 			phase := weekPhase[item.WeekID]
 			if phase == PhasePractice {
