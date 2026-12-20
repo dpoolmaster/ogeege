@@ -133,6 +133,14 @@ type ContentAdmin interface {
 	PreviewKesTopicGeneration(ctx context.Context, examYearID uuid.UUID) (*content.KesTopicGenerationPreview, error)
 	ApplyKesTopicGeneration(ctx context.Context, examYearID uuid.UUID) (*content.KesTopicGenerationResult, error)
 	BindKesElementTopic(ctx context.Context, elementID uuid.UUID, topicID *uuid.UUID) (*content.KesElement, error)
+
+	ListFopDocuments(ctx context.Context) ([]content.FopDocument, error)
+	ListFopChapters(ctx context.Context, documentID uuid.UUID) ([]content.FopChapter, error)
+	GetFopChapterTree(ctx context.Context, documentID uuid.UUID, chapterCode string) (*content.FopChapterTree, error)
+	PreviewFopImport(ctx context.Context, filename string, data []byte) (*content.FopImportPreview, error)
+	ApplyFopImport(ctx context.Context, filename string, data, expectedHash []byte, confirmOverwrite bool) (*content.FopImportResult, error)
+	UpdateFopNode(ctx context.Context, id uuid.UUID, patch content.FopNodePatch) (*content.FopNode, error)
+	UpdateFopTableRow(ctx context.Context, id uuid.UUID, patch content.FopTableRowPatch) (*content.FopTableRow, error)
 }
 
 // UserAdmin описывает административные операции над пользователями.
@@ -1566,6 +1574,94 @@ func (s *Service) BindKesElementTopic(ctx context.Context, actor Actor, elementI
 	s.recordAudit(ctx, actor, "bind_topic", "kes_codifier", &elementID, nil, element)
 
 	return element, nil
+}
+
+// ListFopDocuments возвращает редакции документов ФОП.
+func (s *Service) ListFopDocuments(ctx context.Context, actor Actor) ([]content.FopDocument, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.ListFopDocuments(ctx)
+}
+
+// ListFopChapters возвращает главы документа ФОП.
+func (s *Service) ListFopChapters(ctx context.Context, actor Actor, documentID uuid.UUID) ([]content.FopChapter, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.ListFopChapters(ctx, documentID)
+}
+
+// GetFopChapterTree возвращает дерево главы ФОП.
+func (s *Service) GetFopChapterTree(ctx context.Context, actor Actor, documentID uuid.UUID, chapterCode string) (*content.FopChapterTree, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.GetFopChapterTree(ctx, documentID, chapterCode)
+}
+
+// PreviewFopImport проверяет файл главы и пишет аудит попытки импорта.
+func (s *Service) PreviewFopImport(ctx context.Context, actor Actor, filename string, data []byte) (*content.FopImportPreview, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	preview, err := s.content.PreviewFopImport(ctx, filename, data)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "import", "fop_chapter", preview.DocumentID, nil, preview)
+
+	return preview, nil
+}
+
+// ApplyFopImport применяет файл главы и пишет аудит с результатом.
+func (s *Service) ApplyFopImport(ctx context.Context, actor Actor, filename string, data, expectedHash []byte, confirmOverwrite bool) (*content.FopImportResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	result, err := s.content.ApplyFopImport(ctx, filename, data, expectedHash, confirmOverwrite)
+	if err != nil {
+		return nil, err
+	}
+	entityID := result.DocumentID
+	s.recordAudit(ctx, actor, "apply", "fop_chapter", &entityID, nil, result)
+
+	return result, nil
+}
+
+// UpdateFopNode изменяет допустимые поля узла ФОП и пишет аудит.
+func (s *Service) UpdateFopNode(ctx context.Context, actor Actor, id uuid.UUID, patch content.FopNodePatch) (*content.FopNode, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	node, err := s.content.UpdateFopNode(ctx, id, patch)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "update", "fop_node", &id, nil, node)
+
+	return node, nil
+}
+
+// UpdateFopTableRow изменяет допустимые поля строки таблицы ФОП и пишет аудит.
+func (s *Service) UpdateFopTableRow(ctx context.Context, actor Actor, id uuid.UUID, patch content.FopTableRowPatch) (*content.FopTableRow, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	row, err := s.content.UpdateFopTableRow(ctx, id, patch)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "update", "fop_row", &id, nil, row)
+
+	return row, nil
 }
 
 func (s *Service) recordAudit(ctx context.Context, actor Actor, action, entity string, entityID *uuid.UUID, before, after any) {

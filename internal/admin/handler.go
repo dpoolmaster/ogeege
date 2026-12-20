@@ -2,7 +2,9 @@ package admin
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -134,6 +136,14 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/kes-codifier/topics/preview", h.previewKesTopicGeneration)
 	group.POST("/kes-codifier/topics/apply", h.applyKesTopicGeneration)
 	group.PUT("/kes-codifier/elements/:id/topic", h.bindKesTopic)
+
+	group.GET("/fop/documents", h.listFopDocuments)
+	group.GET("/fop/documents/:id/chapters", h.listFopChapters)
+	group.GET("/fop/documents/:id/chapters/:code/tree", h.getFopChapterTree)
+	group.PATCH("/fop/nodes/:id", h.updateFopNode)
+	group.PATCH("/fop/rows/:id", h.updateFopTableRow)
+	group.POST("/fop/import/preview", h.previewFopImport)
+	group.POST("/fop/import/apply", h.applyFopImport)
 
 	group.GET("/score-scales", h.listScoreScales)
 	group.PUT("/score-scales/:examYearId", h.replaceScoreScales)
@@ -2433,6 +2443,207 @@ func (h *Handler) bindKesTopic(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toKesElementResponse(*element, nil))
+}
+
+func (h *Handler) listFopDocuments(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	documents, err := h.service.ListFopDocuments(c.Request.Context(), actor)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toFopDocumentResponses(documents)})
+}
+
+func (h *Handler) listFopChapters(c *gin.Context) {
+	documentID, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	chapters, err := h.service.ListFopChapters(c.Request.Context(), actor, documentID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toFopChapterResponses(chapters)})
+}
+
+func (h *Handler) getFopChapterTree(c *gin.Context) {
+	documentID, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	chapterCode := strings.TrimSpace(c.Param("code"))
+	if chapterCode == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите код главы", map[string]string{"code": "обязательное поле"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	tree, err := h.service.GetFopChapterTree(c.Request.Context(), actor, documentID, chapterCode)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toFopChapterTreeResponse(tree))
+}
+
+func (h *Handler) updateFopNode(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	fields, ok := h.fopPatch(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	node, err := h.service.UpdateFopNode(c.Request.Context(), actor, id, content.FopNodePatch{Fields: fields})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toFopNodeResponse(*node))
+}
+
+func (h *Handler) updateFopTableRow(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	fields, ok := h.fopPatch(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	row, err := h.service.UpdateFopTableRow(c.Request.Context(), actor, id, content.FopTableRowPatch{Fields: fields})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toFopTableRowResponse(*row))
+}
+
+func (h *Handler) previewFopImport(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filename, data, ok := h.fopUpload(c)
+	if !ok {
+		return
+	}
+	preview, err := h.service.PreviewFopImport(c.Request.Context(), actor, filename, data)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toFopImportPreviewResponse(preview))
+}
+
+func (h *Handler) applyFopImport(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filename, data, ok := h.fopUpload(c)
+	if !ok {
+		return
+	}
+	sourceHashValue := strings.TrimSpace(c.PostForm("source_hash"))
+	sourceHash, err := hex.DecodeString(sourceHashValue)
+	if err != nil || len(sourceHash) == 0 {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный хеш файла", map[string]string{"source_hash": "ожидается hex-строка"})
+		return
+	}
+	confirmOverwrite := false
+	if raw := strings.TrimSpace(c.PostForm("confirm_overwrite")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный признак подтверждения", map[string]string{"confirm_overwrite": "ожидается true или false"})
+			return
+		}
+		confirmOverwrite = parsed
+	}
+
+	result, err := h.service.ApplyFopImport(c.Request.Context(), actor, filename, data, sourceHash, confirmOverwrite)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toFopImportResultResponse(result))
+}
+
+func (h *Handler) fopPatch(c *gin.Context) (map[string]json.RawMessage, bool) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей")
+		return nil, false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей")
+		return nil, false
+	}
+
+	return fields, true
+}
+
+func (h *Handler) fopUpload(c *gin.Context) (string, []byte, bool) {
+	header, err := c.FormFile("file")
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
+			return "", nil, false
+		}
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Файл обязателен", map[string]string{"file": "выберите JSON-файл главы"})
+		return "", nil, false
+	}
+	if header.Size <= 0 {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Файл пуст", map[string]string{"file": "файл не должен быть пустым"})
+		return "", nil, false
+	}
+	if header.Size > MaxFopImportBytes {
+		httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
+		return "", nil, false
+	}
+	file, err := header.Open()
+	if err != nil {
+		h.logger.Error("не удалось открыть загруженный файл ФОП", "error", err)
+		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
+		return "", nil, false
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+	data, err := io.ReadAll(io.LimitReader(file, MaxFopImportBytes+1))
+	if err != nil {
+		h.logger.Error("не удалось прочитать загруженный файл ФОП", "error", err)
+		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
+		return "", nil, false
+	}
+	if int64(len(data)) > MaxFopImportBytes {
+		httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
+		return "", nil, false
+	}
+
+	return header.Filename, data, true
 }
 
 func (h *Handler) writeError(c *gin.Context, err error) {

@@ -149,6 +149,24 @@ type Repository interface {
 	MarkKesElementsRemoved(ctx context.Context, q db.Querier, codifierID uuid.UUID, keepCodes []string, now time.Time) error
 	SetKesElementTopic(ctx context.Context, q db.Querier, elementID uuid.UUID, topicID *uuid.UUID, now time.Time) error
 
+	GetFopDocument(ctx context.Context, q db.Querier, id uuid.UUID) (*FopDocument, error)
+	GetFopDocumentByRevision(ctx context.Context, q db.Querier, orderNumber string, orderDate, revisionDate time.Time) (*FopDocument, error)
+	ListFopDocuments(ctx context.Context, q db.Querier) ([]FopDocument, error)
+	CreateFopDocument(ctx context.Context, q db.Querier, document *FopDocument) error
+	UpdateFopDocument(ctx context.Context, q db.Querier, document *FopDocument) error
+	ListFopChapters(ctx context.Context, q db.Querier, documentID uuid.UUID) ([]FopNode, error)
+	GetFopChapterByCode(ctx context.Context, q db.Querier, documentID uuid.UUID, code string) (*FopNode, error)
+	GetFopNode(ctx context.Context, q db.Querier, id uuid.UUID) (*FopNode, error)
+	ListFopChapterNodes(ctx context.Context, q db.Querier, documentID, chapterNodeID uuid.UUID) ([]FopNode, error)
+	ListFopChapterRows(ctx context.Context, q db.Querier, documentID, chapterNodeID uuid.UUID) ([]FopTableRow, error)
+	GetFopTableRow(ctx context.Context, q db.Querier, id uuid.UUID) (*FopTableRow, error)
+	CreateFopNodes(ctx context.Context, q db.Querier, nodes []FopNode) error
+	CreateFopTableRows(ctx context.Context, q db.Querier, rows []FopTableRow) error
+	DeleteFopChapterSubtree(ctx context.Context, q db.Querier, documentID, chapterNodeID uuid.UUID) error
+	UpdateFopChapterSourceHash(ctx context.Context, q db.Querier, nodeID uuid.UUID, hash []byte, now time.Time) error
+	UpdateFopNodeFields(ctx context.Context, q db.Querier, node *FopNode) error
+	UpdateFopTableRowFields(ctx context.Context, q db.Querier, row *FopTableRow) error
+
 	UpsertExternalTask(ctx context.Context, q db.Querier, task *ExternalTask) error
 	GetExternalTask(ctx context.Context, q db.Querier, id uuid.UUID) (*ExternalTask, error)
 	CreateExternalMatch(ctx context.Context, q db.Querier, match *ExternalTaskMatch) error

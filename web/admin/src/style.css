@@ -2170,3 +2170,254 @@ body {
   font-variant-numeric: tabular-nums;
   margin: 0.25rem 0;
 }
+
+.fop-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.fop-tree-panel,
+.fop-panel {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+}
+
+.fop-panel {
+  position: sticky;
+  top: 1rem;
+  align-self: start;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+}
+
+.fop-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fop-tree__item {
+  margin: 0;
+}
+
+.fop-tree__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.fop-tree__row--table-row {
+  margin-left: 1.25rem;
+}
+
+.fop-tree__toggle,
+.fop-tree__spacer {
+  flex: none;
+  width: 2rem;
+  min-width: 2rem;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+}
+
+.fop-tree__spacer {
+  display: inline-block;
+}
+
+.fop-tree__select {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.25rem 0.4rem;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: var(--pico-border-radius);
+  background: transparent;
+  /* Pico переопределяет --pico-color на кнопках на белый цвет,
+     поэтому для текста кнопки-строки берём цвет заголовка темы. */
+  color: var(--pico-h1-color);
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.fop-tree__select:hover {
+  background: var(--pico-form-element-selected-background-color);
+}
+
+.fop-tree__select:focus-visible,
+.fop-tree__toggle:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 1px;
+}
+
+.fop-tree__item--selected > .fop-tree__row .fop-tree__select {
+  border-color: var(--pico-primary);
+  background: var(--pico-primary-background);
+  color: var(--pico-primary-inverse);
+}
+
+.fop-tree__code {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.fop-tree__occurrence,
+.fop-tree__pages {
+  color: var(--pico-muted-color);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fop-tree__item--selected .fop-tree__pages,
+.fop-tree__item--selected .fop-tree__occurrence {
+  color: inherit;
+}
+
+.fop-tree__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fop-badge {
+  display: inline-block;
+  flex: none;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-form-element-selected-background-color);
+  color: var(--pico-h1-color);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.fop-badge--chapter {
+  border-color: var(--pico-primary);
+}
+
+.fop-badge--note {
+  border-color: var(--admin-status-extended-border);
+  background: var(--admin-status-extended-bg);
+  color: var(--admin-status-extended-color);
+}
+
+.fop-badge--row-group {
+  border-color: var(--admin-status-extended-border);
+  background: var(--admin-status-extended-bg);
+  color: var(--admin-status-extended-color);
+}
+
+.fop-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.fop-edit-form textarea {
+  min-height: 4rem;
+}
+
+.fop-edit-form .fop-json {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.fop-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.fop-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+}
+
+.fop-columns legend {
+  padding: 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.fop-column-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  align-items: end;
+}
+
+.fop-column-row label {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.fop-column-remove {
+  width: auto;
+  margin: 0;
+}
+
+.fop-import-form {
+  align-items: end;
+}
+
+.fop-confirm {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.fop-confirm input {
+  margin: 0;
+}
+
+.fop-diff h5 {
+  margin: 0.65rem 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.fop-diff ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.fop-diff li {
+  margin: 0.15rem 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .fop-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fop-column-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fop-range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fop-panel {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+  }
+}

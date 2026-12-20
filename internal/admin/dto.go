@@ -1619,3 +1619,273 @@ func toSessionSummaryResponses(items []learning.SessionSummary) []sessionSummary
 
 	return response
 }
+
+// MaxFopImportBytes — максимальный размер JSON-файла главы ФОП.
+const MaxFopImportBytes int64 = 16 << 20
+
+type fopColumnResponse struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+type fopDocumentResponse struct {
+	ID           uuid.UUID `json:"id"`
+	OrderNumber  string    `json:"order_number"`
+	OrderDate    string    `json:"order_date"`
+	RevisionDate string    `json:"revision_date"`
+	SourceFile   string    `json:"source_file"`
+	SourceTitle  string    `json:"source_title"`
+	TotalPages   int       `json:"total_pages"`
+	GeneratedAt  *string   `json:"generated_at"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type fopChapterResponse struct {
+	NodeID     uuid.UUID `json:"node_id"`
+	DocumentID uuid.UUID `json:"document_id"`
+	Code       string    `json:"code"`
+	Title      string    `json:"title"`
+	Heading    string    `json:"heading"`
+	SourceID   string    `json:"source_id"`
+	PageStart  int       `json:"page_start"`
+	PageEnd    int       `json:"page_end"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type fopNodeResponse struct {
+	ID             uuid.UUID           `json:"id"`
+	DocumentID     uuid.UUID           `json:"document_id"`
+	ParentID       *uuid.UUID          `json:"parent_id"`
+	NodeType       string              `json:"node_type"`
+	SourceID       string              `json:"source_id"`
+	Code           string              `json:"code"`
+	CodeOccurrence *int                `json:"code_occurrence"`
+	OrderIndex     int                 `json:"order_index"`
+	Heading        string              `json:"heading"`
+	Title          string              `json:"title"`
+	Text           string              `json:"text"`
+	Kind           string              `json:"kind"`
+	Caption        string              `json:"caption"`
+	Columns        []fopColumnResponse `json:"columns"`
+	PageStart      int                 `json:"page_start"`
+	PageEnd        int                 `json:"page_end"`
+	CreatedAt      time.Time           `json:"created_at"`
+	UpdatedAt      time.Time           `json:"updated_at"`
+}
+
+type fopTableRowResponse struct {
+	ID          uuid.UUID       `json:"id"`
+	TableNodeID uuid.UUID       `json:"table_node_id"`
+	ParentRowID *uuid.UUID      `json:"parent_row_id"`
+	SourceID    string          `json:"source_id"`
+	RowType     string          `json:"row_type"`
+	Code        string          `json:"code"`
+	Text        string          `json:"text"`
+	Extra       json.RawMessage `json:"extra"`
+	OrderIndex  int             `json:"order_index"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+type fopChapterTreeResponse struct {
+	Document fopDocumentResponse   `json:"document"`
+	Chapter  fopChapterResponse    `json:"chapter"`
+	Nodes    []fopNodeResponse     `json:"nodes"`
+	Rows     []fopTableRowResponse `json:"rows"`
+}
+
+type fopDiffItemResponse struct {
+	SourceID string   `json:"source_id"`
+	Kind     string   `json:"kind"`
+	Code     string   `json:"code"`
+	Title    string   `json:"title"`
+	Changes  []string `json:"changes,omitempty"`
+}
+
+type fopDiffResponse struct {
+	AddedNodes   []fopDiffItemResponse `json:"added_nodes"`
+	RemovedNodes []fopDiffItemResponse `json:"removed_nodes"`
+	ChangedNodes []fopDiffItemResponse `json:"changed_nodes"`
+	AddedRows    []fopDiffItemResponse `json:"added_rows"`
+	RemovedRows  []fopDiffItemResponse `json:"removed_rows"`
+	ChangedRows  []fopDiffItemResponse `json:"changed_rows"`
+}
+
+type fopImportPreviewResponse struct {
+	SourceHash           string          `json:"source_hash"`
+	OrderNumber          string          `json:"order_number"`
+	OrderDate            string          `json:"order_date"`
+	RevisionDate         string          `json:"revision_date"`
+	SourceFile           string          `json:"source_file"`
+	SourceTitle          string          `json:"source_title"`
+	TotalPages           int             `json:"total_pages"`
+	ChapterCode          string          `json:"chapter_code"`
+	ChapterTitle         string          `json:"chapter_title"`
+	NodeCount            int             `json:"node_count"`
+	RowCount             int             `json:"row_count"`
+	DocumentID           *uuid.UUID      `json:"document_id"`
+	DocumentExists       bool            `json:"document_exists"`
+	ChapterExists        bool            `json:"chapter_exists"`
+	Unchanged            bool            `json:"unchanged"`
+	RequiresConfirmation bool            `json:"requires_confirmation"`
+	Diff                 fopDiffResponse `json:"diff"`
+}
+
+type fopImportResultResponse struct {
+	DocumentID      uuid.UUID `json:"document_id"`
+	ChapterNodeID   uuid.UUID `json:"chapter_node_id"`
+	ChapterCode     string    `json:"chapter_code"`
+	SourceHash      string    `json:"source_hash"`
+	CreatedDocument bool      `json:"created_document"`
+	CreatedChapter  bool      `json:"created_chapter"`
+	Replaced        bool      `json:"replaced"`
+	Unchanged       bool      `json:"unchanged"`
+	Nodes           int       `json:"nodes"`
+	Rows            int       `json:"rows"`
+}
+
+func toFopDocumentResponse(document content.FopDocument) fopDocumentResponse {
+	response := fopDocumentResponse{
+		ID: document.ID, OrderNumber: document.OrderNumber,
+		OrderDate:    document.OrderDate.Format("2006-01-02"),
+		RevisionDate: document.RevisionDate.Format("2006-01-02"),
+		SourceFile:   document.SourceFile, SourceTitle: document.SourceTitle,
+		TotalPages: document.TotalPages, CreatedAt: document.CreatedAt, UpdatedAt: document.UpdatedAt,
+	}
+	if document.GeneratedAt != nil {
+		value := document.GeneratedAt.Format("2006-01-02")
+		response.GeneratedAt = &value
+	}
+
+	return response
+}
+
+func toFopDocumentResponses(documents []content.FopDocument) []fopDocumentResponse {
+	result := make([]fopDocumentResponse, 0, len(documents))
+	for _, document := range documents {
+		result = append(result, toFopDocumentResponse(document))
+	}
+
+	return result
+}
+
+func toFopChapterResponse(chapter content.FopChapter) fopChapterResponse {
+	return fopChapterResponse{
+		NodeID: chapter.NodeID, DocumentID: chapter.DocumentID, Code: chapter.Code,
+		Title: chapter.Title, Heading: chapter.Heading, SourceID: chapter.SourceID,
+		PageStart: chapter.PageStart, PageEnd: chapter.PageEnd, UpdatedAt: chapter.UpdatedAt,
+	}
+}
+
+func toFopChapterResponses(chapters []content.FopChapter) []fopChapterResponse {
+	result := make([]fopChapterResponse, 0, len(chapters))
+	for _, chapter := range chapters {
+		result = append(result, toFopChapterResponse(chapter))
+	}
+
+	return result
+}
+
+func toFopNodeResponse(node content.FopNode) fopNodeResponse {
+	response := fopNodeResponse{
+		ID: node.ID, DocumentID: node.DocumentID, ParentID: node.ParentID,
+		NodeType: string(node.NodeType), SourceID: node.SourceID, Code: node.Code,
+		CodeOccurrence: node.CodeOccurrence, OrderIndex: node.OrderIndex,
+		Heading: node.Heading, Title: node.Title, Text: node.Text, Kind: string(node.Kind),
+		Caption: node.Caption, Columns: make([]fopColumnResponse, 0, len(node.Columns)),
+		PageStart: node.PageStart, PageEnd: node.PageEnd,
+		CreatedAt: node.CreatedAt, UpdatedAt: node.UpdatedAt,
+	}
+	for _, column := range node.Columns {
+		response.Columns = append(response.Columns, fopColumnResponse{Key: column.Key, Label: column.Label})
+	}
+
+	return response
+}
+
+func toFopNodeResponses(nodes []content.FopNode) []fopNodeResponse {
+	result := make([]fopNodeResponse, 0, len(nodes))
+	for _, node := range nodes {
+		result = append(result, toFopNodeResponse(node))
+	}
+
+	return result
+}
+
+func toFopTableRowResponse(row content.FopTableRow) fopTableRowResponse {
+	return fopTableRowResponse{
+		ID: row.ID, TableNodeID: row.TableNodeID, ParentRowID: row.ParentRowID,
+		SourceID: row.SourceID, RowType: string(row.RowType), Code: row.Code, Text: row.Text,
+		Extra: row.Extra, OrderIndex: row.OrderIndex, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+}
+
+func toFopTableRowResponses(rows []content.FopTableRow) []fopTableRowResponse {
+	result := make([]fopTableRowResponse, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, toFopTableRowResponse(row))
+	}
+
+	return result
+}
+
+func toFopChapterTreeResponse(tree *content.FopChapterTree) fopChapterTreeResponse {
+	return fopChapterTreeResponse{
+		Document: toFopDocumentResponse(*tree.Document),
+		Chapter:  toFopChapterResponse(*tree.Chapter),
+		Nodes:    toFopNodeResponses(tree.Nodes),
+		Rows:     toFopTableRowResponses(tree.Rows),
+	}
+}
+
+func toFopDiffItemResponses(items []content.FopDiffItem) []fopDiffItemResponse {
+	result := make([]fopDiffItemResponse, 0, len(items))
+	for _, item := range items {
+		changes := append([]string(nil), item.Changes...)
+		result = append(result, fopDiffItemResponse{
+			SourceID: item.SourceID, Kind: item.Kind, Code: item.Code, Title: item.Title, Changes: changes,
+		})
+	}
+
+	return result
+}
+
+func toFopImportPreviewResponse(preview *content.FopImportPreview) fopImportPreviewResponse {
+	return fopImportPreviewResponse{
+		SourceHash:           hex.EncodeToString(preview.SourceHash),
+		OrderNumber:          preview.Meta.OrderNumber,
+		OrderDate:            preview.Meta.OrderDate.Format("2006-01-02"),
+		RevisionDate:         preview.Meta.RevisionDate.Format("2006-01-02"),
+		SourceFile:           preview.Meta.SourceFile,
+		SourceTitle:          preview.Meta.SourceTitle,
+		TotalPages:           preview.Meta.TotalPages,
+		ChapterCode:          preview.Meta.ChapterCode,
+		ChapterTitle:         preview.Meta.ChapterTitle,
+		NodeCount:            preview.NodeCount,
+		RowCount:             preview.RowCount,
+		DocumentID:           preview.DocumentID,
+		DocumentExists:       preview.DocumentExists,
+		ChapterExists:        preview.ChapterExists,
+		Unchanged:            preview.Unchanged,
+		RequiresConfirmation: preview.RequiresConfirmation,
+		Diff: fopDiffResponse{
+			AddedNodes:   toFopDiffItemResponses(preview.Diff.AddedNodes),
+			RemovedNodes: toFopDiffItemResponses(preview.Diff.RemovedNodes),
+			ChangedNodes: toFopDiffItemResponses(preview.Diff.ChangedNodes),
+			AddedRows:    toFopDiffItemResponses(preview.Diff.AddedRows),
+			RemovedRows:  toFopDiffItemResponses(preview.Diff.RemovedRows),
+			ChangedRows:  toFopDiffItemResponses(preview.Diff.ChangedRows),
+		},
+	}
+}
+
+func toFopImportResultResponse(result *content.FopImportResult) fopImportResultResponse {
+	return fopImportResultResponse{
+		DocumentID: result.DocumentID, ChapterNodeID: result.ChapterNodeID,
+		ChapterCode: result.ChapterCode, SourceHash: hex.EncodeToString(result.SourceHash),
+		CreatedDocument: result.CreatedDocument, CreatedChapter: result.CreatedChapter,
+		Replaced: result.Replaced, Unchanged: result.Unchanged,
+		Nodes: result.Nodes, Rows: result.Rows,
+	}
+}

@@ -48,7 +48,10 @@ func TestHandlerGet(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "методист открывает справку заданий", user: methodist, path: "/api/help/admin-tasks", wantStatus: http.StatusOK},
+		{name: "методист открывает справку ФОП", user: methodist, path: "/api/help/admin-fop", wantStatus: http.StatusOK},
 		{name: "администратор открывает справку пользователей", user: admin, path: "/api/help/admin-users", wantStatus: http.StatusOK},
+		{name: "ученик запрашивает справку ФОП", user: &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleStudent, Status: auth.StatusActive}, path: "/api/help/admin-fop", wantStatus: http.StatusForbidden},
+		{name: "родитель запрашивает справку ФОП", user: &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleParent, Status: auth.StatusActive}, path: "/api/help/admin-fop", wantStatus: http.StatusForbidden},
 		{name: "неизвестный раздел", user: methodist, path: "/api/help/unknown", wantStatus: http.StatusNotFound},
 		{name: "методист запрашивает справку пользователей", user: methodist, path: "/api/help/admin-users", wantStatus: http.StatusForbidden},
 		{name: "неаутентифицированный запрос", user: nil, path: "/api/help/admin-tasks", wantStatus: http.StatusUnauthorized},

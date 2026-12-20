@@ -4,6 +4,7 @@ import ExamYearsView from './views/ExamYearsView.vue'
 import KimNumbersView from './views/KimNumbersView.vue'
 import TopicsView from './views/TopicsView.vue'
 import KesCodifierView from './views/KesCodifierView.vue'
+import FopView from './views/FopView.vue'
 import TheoryView from './views/TheoryView.vue'
 import TasksView from './views/TasksView.vue'
 import ImportView from './views/ImportView.vue'
@@ -30,6 +31,7 @@ const routes = [
   { path: '/kim-numbers', component: KimNumbersView },
   { path: '/topics', component: TopicsView },
   { path: '/kes-codifier', component: KesCodifierView },
+  { path: '/fop', component: FopView },
   { path: '/theory', component: TheoryView },
   { path: '/tasks', component: TasksView },
   { path: '/import', component: ImportView },

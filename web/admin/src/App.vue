@@ -56,6 +56,7 @@ async function logout() {
           <li><router-link to="/kim-numbers">Номера КИМ</router-link></li>
           <li><router-link to="/topics">Темы</router-link></li>
           <li><router-link to="/kes-codifier">Кодификатор КЭС</router-link></li>
+          <li v-if="canAccess"><router-link to="/fop">ФОП</router-link></li>
           <li><router-link to="/theory">Теория</router-link></li>
           <li><router-link to="/tasks">Задания</router-link></li>
           <li><router-link to="/import">Импорт</router-link></li>
