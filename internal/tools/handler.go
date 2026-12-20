@@ -35,6 +35,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/tools/drawings", h.list)
 	group.GET("/tools/drawings/:id", h.get)
 	group.POST("/tools/drawings", h.generate)
+	group.POST("/tools/drawings/manual", h.createManual)
 	group.DELETE("/tools/drawings/:id", h.remove)
 }
 
@@ -48,6 +49,11 @@ func (h *Handler) RegisterPublic(router *gin.Engine) {
 
 type generateRequest struct {
 	TaskText string `json:"task_text"`
+}
+
+type manualDrawingRequest struct {
+	SVG     string `json:"svg"`
+	Caption string `json:"caption"`
 }
 
 type drawingResponse struct {
@@ -129,7 +135,7 @@ func (h *Handler) list(c *gin.Context) {
 	source := strings.TrimSpace(c.Query("source"))
 	if source != "" && !ValidSource(source) {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
-			"source": "допустимые значения: task, theory",
+			"source": "допустимые значения: task, theory, manual",
 		})
 		return
 	}
@@ -209,6 +215,39 @@ func (h *Handler) generate(c *gin.Context) {
 	})
 }
 
+func (h *Handler) createManual(c *gin.Context) {
+	var req manualDrawingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"svg":     "введите SVG рисунка",
+			"caption": "некорректная подпись",
+		})
+		return
+	}
+
+	user, ok := auth.CurrentUser(c)
+	if !ok {
+		httpserver.AbortWithError(c, http.StatusUnauthorized, "unauthorized", "Требуется вход в систему")
+		return
+	}
+
+	result, err := h.service.CreateManualDrawing(c.Request.Context(), []byte(req.SVG), req.Caption, user.ID)
+	if err != nil {
+		h.writeManualError(c, err)
+		return
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusCreated, drawingResponse{
+		ID:       result.ID.String(),
+		URL:      result.URL,
+		Markdown: result.Markdown,
+		Kind:     result.Kind,
+		Caption:  result.Caption,
+		Source:   result.Source,
+	})
+}
+
 func (h *Handler) remove(c *gin.Context) {
 	if err := h.service.Delete(c.Request.Context(), c.Param("id")); err != nil {
 		h.writeError(c, err)
@@ -239,6 +278,18 @@ func (h *Handler) serveDrawing(c *gin.Context) {
 	if _, err := io.Copy(c.Writer, object); err != nil {
 		c.Abort()
 	}
+}
+
+// writeManualError переводит ошибки ручного SVG в ошибки поля svg, а
+// остальные причины обрабатывает общим маппингом.
+func (h *Handler) writeManualError(c *gin.Context, err error) {
+	if errors.Is(err, ErrInvalid) {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"svg": err.Error(),
+		})
+		return
+	}
+	h.writeError(c, err)
 }
 
 // writeError переводит ошибки сервиса в единый формат API.

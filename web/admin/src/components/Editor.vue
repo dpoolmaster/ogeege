@@ -11,6 +11,7 @@ import renderMathInElement from 'katex/contrib/auto-render'
 import { api } from '../api'
 import { markdownToHtml, protectHtmlMath, restoreMathTokens } from '../markdown'
 import { sanitizeHtml } from '../sanitize'
+import DrawingDialog from './DrawingDialog.vue'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -22,6 +23,7 @@ const emit = defineEmits(['update:modelValue', 'uploading', 'error'])
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const uploading = ref(false)
+const drawingOpen = ref(false)
 
 const lowlight = createLowlight(common)
 const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
@@ -147,6 +149,13 @@ function insertFormula() {
   }
 }
 
+function insertDrawing({ url, caption }) {
+  if (!url || !editor.value) {
+    return
+  }
+  editor.value.chain().focus().setImage({ src: url, alt: caption || '' }).run()
+}
+
 onMounted(() => {
   renderPreview(props.modelValue)
 })
@@ -165,11 +174,13 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleBulletList().run()">Список</button>
       <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleCodeBlock().run()">Код</button>
       <button type="button" :disabled="disabled" @click="insertFormula">Формула</button>
+      <button type="button" :disabled="disabled" @click="drawingOpen = true">Рисунок</button>
     </div>
     <div class="editor-grid">
       <EditorContent :editor="editor" class="editor-surface" :class="{ 'editor-surface--disabled': disabled }" />
       <div ref="preview" class="editor-preview"></div>
     </div>
     <p v-if="uploading" class="admin-hint" role="status">Загрузка изображения…</p>
+    <DrawingDialog v-model:open="drawingOpen" @insert="insertDrawing" />
   </div>
 </template>

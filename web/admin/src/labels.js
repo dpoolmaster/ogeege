@@ -13,7 +13,8 @@ export function illustrationKindLabel(kind) {
 
 export const drawingSourceLabels = {
   task: 'Задание',
-  theory: 'Теория'
+  theory: 'Теория',
+  manual: 'Вручную'
 }
 
 export function drawingSourceLabel(source) {

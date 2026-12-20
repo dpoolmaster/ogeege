@@ -12,11 +12,12 @@ const pageSizes = [10, 20, 50, 100]
 const sourceFilters = [
   { value: '', label: 'Все источники' },
   { value: 'task', label: 'Задания' },
-  { value: 'theory', label: 'Теория' }
+  { value: 'theory', label: 'Теория' },
+  { value: 'manual', label: 'Вручную' }
 ]
 
 function normalizeSource(value) {
-  return value === 'task' || value === 'theory' ? value : ''
+  return value === 'task' || value === 'theory' || value === 'manual' ? value : ''
 }
 
 function normalizePage(value) {
@@ -427,7 +428,7 @@ onMounted(() => {
             </td>
             <td class="drawings-list-text">
               <button type="button" class="drawings-text-button" @click="openViewer(item)">
-                {{ item.task_text }}
+                {{ item.task_text || '—' }}
               </button>
             </td>
             <td>{{ formatDate(item.created_at) }}</td>

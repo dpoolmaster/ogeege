@@ -28,6 +28,20 @@ var allowedElements = map[string]bool{
 	"desc":     true,
 }
 
+// graphicElements — элементы, которые дают видимый рисунок. Пустой SVG после
+// очистки (например, из одних script) не сохраняется.
+var graphicElements = map[string]bool{
+	"path":     true,
+	"text":     true,
+	"use":      true,
+	"circle":   true,
+	"line":     true,
+	"rect":     true,
+	"polygon":  true,
+	"polyline": true,
+	"ellipse":  true,
+}
+
 // allowedAttributes — точные имена атрибутов без префикса. Атрибуты stroke-*
 // и font-* разрешаются отдельно, по префиксу.
 var allowedAttributes = map[string]bool{
@@ -163,6 +177,22 @@ func SanitizeSVG(source []byte) ([]byte, error) {
 	}
 
 	return output.Bytes(), nil
+}
+
+// hasGraphicElements сообщает, остался ли в очищенном SVG хотя бы один
+// элемент, который что-то рисует. Проверка идёт после SanitizeSVG, поэтому
+// запрещённые элементы уже вырезаны.
+func hasGraphicElements(source []byte) bool {
+	decoder := xml.NewDecoder(bytes.NewReader(source))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		if start, ok := token.(xml.StartElement); ok && graphicElements[strings.ToLower(start.Name.Local)] {
+			return true
+		}
+	}
 }
 
 // safeAttributes оставляет только разрешённые атрибуты с безопасными значениями.

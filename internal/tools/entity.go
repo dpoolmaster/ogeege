@@ -18,10 +18,12 @@ const (
 	KindScheme   = "scheme"
 )
 
-// Источники рисунков: ручной инструмент и генерация для теории.
+// Источники рисунков: ручной инструмент, генерация для теории и рисунок
+// от руки из редактора.
 const (
 	SourceTask   = "task"
 	SourceTheory = "theory"
+	SourceManual = "manual"
 )
 
 // Значения по умолчанию для ручного сценария вкладки «Рисунки».
@@ -89,8 +91,14 @@ func illustrationPrompt(kind string) (string, bool) {
 	return "", false
 }
 
-// ValidSource сообщает, входит ли источник в allowlist task/theory.
+// ValidSource сообщает, входит ли источник в allowlist task/theory/manual.
 func ValidSource(source string) bool {
+	return source == SourceTask || source == SourceTheory || source == SourceManual
+}
+
+// validGenerateSource ограничивает источники AI-генерации: ручной рисунок
+// создаётся только сценарием CreateManualDrawing, а не моделью.
+func validGenerateSource(source string) bool {
 	return source == SourceTask || source == SourceTheory
 }
 

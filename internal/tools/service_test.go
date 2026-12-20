@@ -15,6 +15,7 @@ import (
 	"oge-ege/internal/ai"
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
+	"oge-ege/internal/shared/storage"
 )
 
 type fakeClock struct {
@@ -210,6 +211,10 @@ func (r *fakeRepository) ClearDrawingAuthor(_ context.Context, _ db.Querier, use
 }
 
 const validSVG = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L1 1"/></svg>`
+
+// manualDrawingSVG повторяет структуру, которую собирает диалог рисования:
+// белый фон и штрих пера с атрибутами обводки.
+const manualDrawingSVG = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700"><rect width="1000" height="700" fill="#ffffff"/><path d="M10 10 Q15 15 20 20" fill="none" stroke="#111111" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
 func newTestService(t *testing.T, generator TextGenerator, renderer Renderer, store ObjectStore, repo DrawingRepository, loader PromptLoader) *Service {
 	t.Helper()
@@ -548,6 +553,10 @@ func TestGenerateDrawingValidation(t *testing.T) {
 			name:  "неизвестный источник",
 			input: GenerateInput{Kind: KindGeometry, Brief: "описание", Caption: "подпись", Source: "lesson"},
 		},
+		{
+			name:  "ручной источник",
+			input: GenerateInput{Kind: KindGeometry, Brief: "описание", Caption: "подпись", Source: SourceManual},
+		},
 	}
 
 	for _, tt := range tests {
@@ -566,6 +575,141 @@ func TestGenerateDrawingValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreateManualDrawing(t *testing.T) {
+	t.Run("успешное сохранение", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		author := uuid.Must(uuid.NewV7())
+
+		result, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "  Высота [CH]\nк гипотенузе  ", author)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+
+		if result.Source != SourceManual || result.Kind != KindGeometry || result.Caption != "Высота [CH] к гипотенузе" {
+			t.Fatalf("результат = %+v", result)
+		}
+		wantMarkdown := `![Высота \[CH\] к гипотенузе](/drawings/` + result.ID.String() + `.svg)`
+		if result.Markdown != wantMarkdown {
+			t.Fatalf("Markdown = %q, ожидалось %q", result.Markdown, wantMarkdown)
+		}
+		if result.URL != "/drawings/"+result.ID.String()+".svg" {
+			t.Fatalf("URL = %q", result.URL)
+		}
+
+		stored := repo.drawings[result.ID]
+		if stored == nil {
+			t.Fatal("рисунок не записан в базу")
+		}
+		if stored.StorageKey != DrawingKey(result.ID) || !ValidDrawingKey(stored.StorageKey) {
+			t.Fatalf("ключ = %q", stored.StorageKey)
+		}
+		if stored.Source != SourceManual || stored.Kind != KindGeometry || stored.Caption != result.Caption {
+			t.Fatalf("поля рисунка = %+v", stored)
+		}
+		if stored.TaskText != "" || stored.SourceMP != "" {
+			t.Fatalf("описание и код MetaPost должны быть пустыми: %+v", stored)
+		}
+		if stored.CreatedBy == nil || *stored.CreatedBy != author {
+			t.Fatalf("автор = %v", stored.CreatedBy)
+		}
+		if stored.CreatedAt != service.clock.Now() {
+			t.Fatalf("время = %v", stored.CreatedAt)
+		}
+		object := store.objects[stored.StorageKey]
+		if stored.SVGSize != int64(len(object)) {
+			t.Fatalf("размер SVG = %d, объекта = %d", stored.SVGSize, len(object))
+		}
+		if !strings.Contains(string(object), "<path") || !strings.Contains(string(object), "viewBox") {
+			t.Fatalf("в хранилище сохранён не SVG: %s", object)
+		}
+	})
+
+	t.Run("подпись по умолчанию", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+		result, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "   ", uuid.Must(uuid.NewV7()))
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+
+		if result.Caption != DefaultCaption {
+			t.Fatalf("подпись = %q", result.Caption)
+		}
+		if result.Markdown != DrawingMarkdown(result.ID) {
+			t.Fatalf("Markdown = %q", result.Markdown)
+		}
+		stored := repo.drawings[result.ID]
+		if stored == nil || stored.Caption != DefaultCaption {
+			t.Fatalf("сохранённый рисунок = %+v", stored)
+		}
+	})
+
+	t.Run("некорректный SVG", func(t *testing.T) {
+		tests := []struct {
+			name string
+			svg  []byte
+		}{
+			{name: "пустой", svg: nil},
+			{name: "слишком большой", svg: make([]byte, storage.MaxImageBytes+1)},
+			{name: "неразбираемый XML", svg: []byte(`<svg><path d="M0 0"</svg>`)},
+			{name: "без графических элементов", svg: []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				store := newFakeStore()
+				repo := newFakeRepository()
+				service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+				_, err := service.CreateManualDrawing(context.Background(), tt.svg, "подпись", uuid.Must(uuid.NewV7()))
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
+				}
+				if len(store.objects) != 0 || len(repo.drawings) != 0 {
+					t.Fatal("рисунок сохранён при ошибке валидации")
+				}
+			})
+		}
+	})
+
+	t.Run("ошибка хранилища", func(t *testing.T) {
+		store := newFakeStore()
+		store.putErr = errors.New("S3 недоступен")
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+		_, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "подпись", uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrStorage) {
+			t.Fatalf("ошибка = %v, ожидалась ErrStorage", err)
+		}
+		if len(repo.drawings) != 0 {
+			t.Fatal("запись создана при ошибке хранилища")
+		}
+	})
+
+	t.Run("компенсирующее удаление при ошибке записи", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		repo.createErr = errors.New("база недоступна")
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+		_, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "подпись", uuid.Must(uuid.NewV7()))
+		if err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+		if len(store.deleted) != 1 {
+			t.Fatalf("компенсирующее удаление не выполнено: %v", store.deleted)
+		}
+		if len(store.objects) != 0 {
+			t.Fatalf("объект остался в хранилище: %v", store.objects)
+		}
+	})
 }
 
 func TestGenerateErrorMessagesAreSafe(t *testing.T) {
@@ -900,6 +1044,32 @@ func TestListDrawings(t *testing.T) {
 		}
 	})
 
+	t.Run("фильтр ручных рисунков", func(t *testing.T) {
+		repo := newFakeRepository()
+		base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		for i, source := range []string{SourceTask, SourceTheory, SourceManual, SourceManual} {
+			id := uuid.Must(uuid.NewV7())
+			repo.drawings[id] = &Drawing{
+				ID: id, StorageKey: DrawingKey(id), Source: source,
+				CreatedAt: base.Add(time.Duration(i) * time.Minute),
+			}
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 1, 20, SourceManual)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if page.Total != 2 || len(page.Items) != 2 {
+			t.Fatalf("страница = %+v", page)
+		}
+		for _, item := range page.Items {
+			if item.Source != SourceManual {
+				t.Fatalf("в выдаче чужой источник: %+v", item)
+			}
+		}
+	})
+
 	t.Run("неизвестный источник", func(t *testing.T) {
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
 
@@ -928,6 +1098,28 @@ func TestNormalizePageSize(t *testing.T) {
 		if got := NormalizePageSize(tt.size); got != tt.want {
 			t.Fatalf("NormalizePageSize(%d) = %d, ожидалось %d", tt.size, got, tt.want)
 		}
+	}
+}
+
+func TestValidSource(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   bool
+	}{
+		{name: "задание", source: SourceTask, want: true},
+		{name: "теория", source: SourceTheory, want: true},
+		{name: "вручную", source: SourceManual, want: true},
+		{name: "неизвестный", source: "lesson", want: false},
+		{name: "пустой", source: "", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ValidSource(tt.source); got != tt.want {
+				t.Fatalf("ValidSource(%q) = %v, ожидалось %v", tt.source, got, tt.want)
+			}
+		})
 	}
 }
 

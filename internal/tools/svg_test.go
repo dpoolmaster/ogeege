@@ -41,6 +41,33 @@ func TestSanitizeSVG(t *testing.T) {
 			},
 		},
 		{
+			name: "клиентский рисунок от руки",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700">
+  <rect width="1000" height="700" fill="#ffffff"/>
+  <path d="M10 10 Q15 15 20 20" fill="none" stroke="#111111" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+			contains: []string{
+				`viewBox="0 0 1000 700"`,
+				`width="1000"`,
+				`height="700"`,
+				`<rect width="1000" height="700" fill="#ffffff"`,
+				`<path d="M10 10 Q15 15 20 20" fill="none" stroke="#111111" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"`,
+			},
+		},
+		{
+			name: "клиентский SVG со скриптом и внешней ссылкой",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 700" onload="evil()">
+  <script>alert(1)</script>
+  <use xlink:href="https://evil.example/defs.svg#a"/>
+  <rect width="1000" height="700" fill="#ffffff"/>
+</svg>`,
+			contains: []string{
+				`viewBox="0 0 1000 700"`,
+				`<rect width="1000" height="700" fill="#ffffff"`,
+			},
+			absent: []string{"script", "onload", "evil.example", "alert"},
+		},
+		{
 			name: "определения глифов и внутренние ссылки",
 			source: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <defs><path id="g1" d="M0 0L1 1"/></defs>

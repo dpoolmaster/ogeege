@@ -141,6 +141,121 @@ func TestHandlerGenerate(t *testing.T) {
 	})
 }
 
+func TestHandlerCreateManual(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+
+	body := func(t *testing.T, svg, caption string) string {
+		t.Helper()
+		data, err := json.Marshal(manualDrawingRequest{SVG: svg, Caption: caption})
+		if err != nil {
+			t.Fatalf("собрать тело запроса: %v", err)
+		}
+		return string(data)
+	}
+
+	t.Run("успех", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", body(t, manualDrawingSVG, "Схема [1]"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+
+		var response drawingResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("разобрать ответ: %v", err)
+		}
+		if response.ID == "" || response.URL == "" || response.Markdown == "" {
+			t.Fatalf("ответ = %+v", response)
+		}
+		if response.Kind != KindGeometry || response.Caption != "Схема [1]" || response.Source != SourceManual {
+			t.Fatalf("поля ответа = %+v", response)
+		}
+		if !strings.HasPrefix(response.URL, "/drawings/") || !strings.Contains(response.Markdown, response.URL) {
+			t.Fatalf("ответ = %+v", response)
+		}
+		if len(store.objects) != 1 || len(repo.drawings) != 1 {
+			t.Fatalf("объектов = %d, записей = %d", len(store.objects), len(repo.drawings))
+		}
+	})
+
+	t.Run("пустой SVG", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", body(t, "", "подпись"))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"svg"`) || !strings.Contains(rec.Body.String(), "введите SVG") {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+		if len(store.objects) != 0 || len(repo.drawings) != 0 {
+			t.Fatal("рисунок сохранён при пустом SVG")
+		}
+	})
+
+	t.Run("некорректный XML", func(t *testing.T) {
+		store := newFakeStore()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", body(t, `<svg><path`, "подпись"))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"svg"`) {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+		if len(store.objects) != 0 {
+			t.Fatal("объект сохранён при некорректном SVG")
+		}
+	})
+
+	t.Run("некорректный JSON", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", `{"svg":`)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"svg"`) || !strings.Contains(rec.Body.String(), `"caption"`) {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+	})
+
+	t.Run("ошибка хранилища", func(t *testing.T) {
+		store := newFakeStore()
+		store.putErr = errors.New("S3 недоступен")
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", body(t, manualDrawingSVG, "подпись"))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "storage_unavailable") {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+	})
+
+	t.Run("без аутентификации", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		router := newTestRouter(t, service, nil)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", body(t, manualDrawingSVG, "подпись"))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
 func TestHandlerList(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 
@@ -375,71 +490,81 @@ func TestHandlerRemove(t *testing.T) {
 	})
 }
 
-func TestHandlerDeleteAccess(t *testing.T) {
+func newProtectedToolsRouter(t *testing.T, service *Service) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
-	newProtectedRouter := func(t *testing.T, service *Service) *gin.Engine {
-		t.Helper()
-
-		csrf := httpserver.NewCSRF("test-secret", false, func(c *gin.Context) string {
-			return c.GetHeader("X-Subject")
-		})
-		router := gin.New()
-		router.Use(csrf.Middleware())
-		router.GET("/token", func(c *gin.Context) {
-			c.String(http.StatusOK, csrf.Token(c))
-		})
-		router.Use(func(c *gin.Context) {
-			role := c.GetHeader("X-Role")
-			if role != "" {
-				auth.WithUser(c, &auth.User{
-					ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru",
-					Role: auth.Role(role), Status: auth.StatusActive,
-				})
-			}
-			c.Next()
-		})
-		handler := NewHandler(service, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		handler.Register(router.Group("/api/admin", auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin)))
-
-		return router
-	}
-
-	fetchToken := func(t *testing.T, router *gin.Engine) (string, *http.Cookie) {
-		t.Helper()
-
-		req := httptest.NewRequest(http.MethodGet, "/token", nil)
-		req.Header.Set("X-Subject", "session-1")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("токен: статус %d", rec.Code)
+	csrf := httpserver.NewCSRF("test-secret", false, func(c *gin.Context) string {
+		return c.GetHeader("X-Subject")
+	})
+	router := gin.New()
+	router.Use(csrf.Middleware())
+	router.GET("/token", func(c *gin.Context) {
+		c.String(http.StatusOK, csrf.Token(c))
+	})
+	router.Use(func(c *gin.Context) {
+		role := c.GetHeader("X-Role")
+		if role != "" {
+			auth.WithUser(c, &auth.User{
+				ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru",
+				Role: auth.Role(role), Status: auth.StatusActive,
+			})
 		}
-		token := strings.TrimSpace(rec.Body.String())
-		for _, cookie := range rec.Result().Cookies() {
-			if cookie.Name == "csrf_token" {
-				return token, cookie
-			}
-		}
-		t.Fatal("cookie CSRF не установлена")
+		c.Next()
+	})
+	handler := NewHandler(service, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler.Register(router.Group("/api/admin", auth.RequireRole(auth.RoleMethodist, auth.RoleAdmin)))
 
-		return "", nil
+	return router
+}
+
+func fetchProtectedToolsToken(t *testing.T, router *gin.Engine) (string, *http.Cookie) {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/token", nil)
+	req.Header.Set("X-Subject", "session-1")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("токен: статус %d", rec.Code)
 	}
+	token := strings.TrimSpace(rec.Body.String())
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "csrf_token" {
+			return token, cookie
+		}
+	}
+	t.Fatal("cookie CSRF не установлена")
 
+	return "", nil
+}
+
+func performProtectedToolsRequest(router *gin.Engine, method, path, body, role, token string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("X-Subject", "session-1")
+	req.Header.Set("X-Role", role)
+	if token != "" {
+		req.Header.Set("X-CSRF-Token", token)
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func TestHandlerDeleteAccess(t *testing.T) {
 	deleteRequest := func(router *gin.Engine, id, role, token string, cookie *http.Cookie) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodDelete, "/api/admin/tools/drawings/"+id, nil)
-		req.Header.Set("X-Subject", "session-1")
-		req.Header.Set("X-Role", role)
-		if token != "" {
-			req.Header.Set("X-CSRF-Token", token)
-		}
-		if cookie != nil {
-			req.AddCookie(cookie)
-		}
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-
-		return rec
+		return performProtectedToolsRequest(router, http.MethodDelete, "/api/admin/tools/drawings/"+id, "", role, token, cookie)
 	}
 
 	t.Run("без CSRF-токена", func(t *testing.T) {
@@ -449,8 +574,8 @@ func TestHandlerDeleteAccess(t *testing.T) {
 		repo := newFakeRepository()
 		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
-		router := newProtectedRouter(t, service)
-		_, cookie := fetchToken(t, router)
+		router := newProtectedToolsRouter(t, service)
+		_, cookie := fetchProtectedToolsToken(t, router)
 
 		rec := deleteRequest(router, id.String(), string(auth.RoleMethodist), "", cookie)
 		if rec.Code != http.StatusForbidden {
@@ -468,8 +593,8 @@ func TestHandlerDeleteAccess(t *testing.T) {
 		repo := newFakeRepository()
 		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
-		router := newProtectedRouter(t, service)
-		token, cookie := fetchToken(t, router)
+		router := newProtectedToolsRouter(t, service)
+		token, cookie := fetchProtectedToolsToken(t, router)
 
 		rec := deleteRequest(router, id.String(), string(auth.RoleStudent), token, cookie)
 		if rec.Code != http.StatusForbidden {
@@ -487,8 +612,8 @@ func TestHandlerDeleteAccess(t *testing.T) {
 		repo := newFakeRepository()
 		repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
-		router := newProtectedRouter(t, service)
-		token, cookie := fetchToken(t, router)
+		router := newProtectedToolsRouter(t, service)
+		token, cookie := fetchProtectedToolsToken(t, router)
 
 		rec := deleteRequest(router, id.String(), string(auth.RoleMethodist), token, cookie)
 		if rec.Code != http.StatusNoContent {
@@ -496,6 +621,59 @@ func TestHandlerDeleteAccess(t *testing.T) {
 		}
 		if _, ok := store.objects[DrawingKey(id)]; ok {
 			t.Fatal("объект остался в хранилище")
+		}
+	})
+}
+
+func TestHandlerManualDrawingAccess(t *testing.T) {
+	bodyBytes, err := json.Marshal(manualDrawingRequest{SVG: manualDrawingSVG, Caption: "подпись"})
+	if err != nil {
+		t.Fatalf("собрать тело запроса: %v", err)
+	}
+	body := string(bodyBytes)
+
+	t.Run("без CSRF-токена", func(t *testing.T) {
+		store := newFakeStore()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, newFakeRepository(), defaultLoader(t))
+		router := newProtectedToolsRouter(t, service)
+		_, cookie := fetchProtectedToolsToken(t, router)
+
+		rec := performProtectedToolsRequest(router, http.MethodPost, "/api/admin/tools/drawings/manual", body, string(auth.RoleMethodist), "", cookie)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if len(store.objects) != 0 {
+			t.Fatal("рисунок сохранён без CSRF-токена")
+		}
+	})
+
+	t.Run("роль ученика", func(t *testing.T) {
+		store := newFakeStore()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, newFakeRepository(), defaultLoader(t))
+		router := newProtectedToolsRouter(t, service)
+		token, cookie := fetchProtectedToolsToken(t, router)
+
+		rec := performProtectedToolsRequest(router, http.MethodPost, "/api/admin/tools/drawings/manual", body, string(auth.RoleStudent), token, cookie)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if len(store.objects) != 0 {
+			t.Fatal("рисунок сохранён учеником")
+		}
+	})
+
+	t.Run("методист с CSRF-токеном", func(t *testing.T) {
+		store := newFakeStore()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, newFakeRepository(), defaultLoader(t))
+		router := newProtectedToolsRouter(t, service)
+		token, cookie := fetchProtectedToolsToken(t, router)
+
+		rec := performProtectedToolsRequest(router, http.MethodPost, "/api/admin/tools/drawings/manual", body, string(auth.RoleMethodist), token, cookie)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if len(store.objects) != 1 {
+			t.Fatal("рисунок не сохранён")
 		}
 	})
 }

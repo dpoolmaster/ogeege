@@ -386,6 +386,7 @@ func run() error {
 		RouteBodyLimits: map[string]int64{
 			"/api/admin/tasks/images":          storage.MaxUploadRequestBytes,
 			"/api/admin/tasks/:id/attachments": storage.MaxUploadRequestBytes,
+			"/api/admin/tools/drawings/manual": storage.MaxUploadRequestBytes,
 			"/api/admin/fop/import/preview":    admin.MaxFopImportBytes + (1 << 20),
 			"/api/admin/fop/import/apply":      admin.MaxFopImportBytes + (1 << 20),
 		},

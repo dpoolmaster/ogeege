@@ -16,6 +16,7 @@ import (
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
 	"oge-ege/internal/shared/markdown"
+	"oge-ege/internal/shared/storage"
 	"oge-ege/prompts"
 )
 
@@ -164,7 +165,7 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 	}
 
 	source := strings.TrimSpace(in.Source)
-	if !ValidSource(source) {
+	if !validGenerateSource(source) {
 		return nil, fmt.Errorf("%w: неизвестный источник рисунка, допустимые: %s, %s", ErrInvalid, SourceTask, SourceTheory)
 	}
 
@@ -237,6 +238,71 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 	}
 
 	return resultFor(id, kind, caption, brief, source), nil
+}
+
+// CreateManualDrawing сохраняет SVG, нарисованный от руки в редакторе.
+//
+// Клиент присылает готовый SVG; сервер очищает его по allowlist, проверяет
+// размер и наличие графических элементов, сохраняет объект под ключом
+// drawings/<uuid>.svg и запись с источником manual. Подпись нормализуется,
+// пустая заменяется подписью по умолчанию.
+func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption string, userID uuid.UUID) (*DrawingResult, error) {
+	if len(svg) == 0 {
+		return nil, fmt.Errorf("%w: введите SVG рисунка", ErrInvalid)
+	}
+	if int64(len(svg)) > storage.MaxImageBytes {
+		return nil, fmt.Errorf("%w: размер SVG превышает %d байт", ErrInvalid, storage.MaxImageBytes)
+	}
+	if s.store == nil || s.repo == nil {
+		return nil, errors.New("инструмент рисунков не настроен")
+	}
+
+	sanitized, err := SanitizeSVG(svg)
+	if err != nil {
+		return nil, err
+	}
+	if !hasGraphicElements(sanitized) {
+		return nil, fmt.Errorf("%w: рисунок не содержит графических элементов", ErrInvalid)
+	}
+
+	caption = markdown.NormalizeImageAlt(caption)
+	if caption == "" {
+		caption = DefaultCaption
+	}
+
+	id, err := ids.New()
+	if err != nil {
+		return nil, err
+	}
+	key := DrawingKey(id)
+
+	if err := s.store.Put(ctx, key, SVGContentType, bytes.NewReader(sanitized), int64(len(sanitized))); err != nil {
+		s.logError("сохранить ручной рисунок в хранилище", err)
+		return nil, fmt.Errorf("%w: не удалось сохранить рисунок", ErrStorage)
+	}
+
+	author := userID
+	drawing := &Drawing{
+		ID:         id,
+		StorageKey: key,
+		Kind:       DefaultKind,
+		Caption:    caption,
+		Source:     SourceManual,
+		SVGSize:    int64(len(sanitized)),
+		CreatedBy:  &author,
+		CreatedAt:  s.clock.Now(),
+	}
+	if err := s.repo.CreateDrawing(ctx, s.db, drawing); err != nil {
+		// Компенсирующее удаление: без записи в базе объект никто не найдёт,
+		// поэтому он удаляется, чтобы не копить сирот в бакете.
+		if deleteErr := s.store.Delete(ctx, key); deleteErr != nil {
+			s.logError("удалить осиротевший ручной рисунок", deleteErr)
+		}
+		s.logError("сохранить сведения о ручном рисунке", err)
+		return nil, fmt.Errorf("сохранить сведения о ручном рисунке: %w", err)
+	}
+
+	return resultFor(id, DefaultKind, caption, "", SourceManual), nil
 }
 
 // GetDrawing возвращает сохранённый рисунок по идентификатору вместе с
@@ -335,12 +401,13 @@ type DrawingPage struct {
 //
 // Номер страницы приводится к значению не меньше первой, размер — к
 // допустимому. Пустой source означает все источники; остальные значения
-// проверяются по allowlist task/theory. Запрошенная страница за пределами
-// данных возвращает пустой список и фактическое число рисунков, а не ошибку.
+// проверяются по allowlist task/theory/manual. Запрошенная страница за
+// пределами данных возвращает пустой список и фактическое число рисунков, а
+// не ошибку.
 func (s *Service) ListDrawings(ctx context.Context, page, pageSize int, source string) (*DrawingPage, error) {
 	source = strings.TrimSpace(source)
 	if source != "" && !ValidSource(source) {
-		return nil, fmt.Errorf("%w: неизвестный источник рисунков, допустимые: %s, %s", ErrInvalid, SourceTask, SourceTheory)
+		return nil, fmt.Errorf("%w: неизвестный источник рисунков, допустимые: %s, %s, %s", ErrInvalid, SourceTask, SourceTheory, SourceManual)
 	}
 
 	page = normalizePage(page)

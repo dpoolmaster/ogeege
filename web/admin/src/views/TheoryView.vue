@@ -71,20 +71,22 @@ const contentDrawings = computed(() => {
 })
 
 const drawingIllustrations = computed(() => {
-  return contentDrawings.value.map((image) => {
-    const meta = drawingMeta.value[image.drawingId]
-    return {
-      type: 'drawing',
-      key: `drawing:${image.url}`,
-      drawingId: image.drawingId,
-      url: image.url,
-      kind: meta?.kind || '',
-      caption: meta?.caption || image.caption || '',
-      brief: meta?.brief || '',
-      loading: meta ? Boolean(meta.loading) : true,
-      error: meta?.error || ''
-    }
-  })
+  return contentDrawings.value
+    .filter((image) => drawingMeta.value[image.drawingId]?.source !== 'manual')
+    .map((image) => {
+      const meta = drawingMeta.value[image.drawingId]
+      return {
+        type: 'drawing',
+        key: `drawing:${image.url}`,
+        drawingId: image.drawingId,
+        url: image.url,
+        kind: meta?.kind || '',
+        caption: meta?.caption || image.caption || '',
+        brief: meta?.brief || '',
+        loading: meta ? Boolean(meta.loading) : true,
+        error: meta?.error || ''
+      }
+    })
 })
 
 const panelIllustrations = computed(() => [
