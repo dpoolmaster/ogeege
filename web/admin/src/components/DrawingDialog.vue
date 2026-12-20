@@ -2,8 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, jsonBody } from '../api'
 
-const LOGICAL_WIDTH = 1000
-const LOGICAL_HEIGHT = 700
+const sizes = [
+  { width: 654, height: 458 },
+  { width: 640, height: 400 },
+  { width: 480, height: 320 },
+  { width: 320, height: 200 }
+]
 const MIN_POINT_DISTANCE = 0.8
 const MAX_HISTORY_STEPS = 50
 const ERASER_WIDTH_FACTOR = 3
@@ -32,6 +36,7 @@ const canvas = ref(null)
 const strokes = ref([])
 const activeStroke = ref(null)
 const activePointerId = ref(null)
+const canvasSize = ref({ width: sizes[0].width, height: sizes[0].height })
 const tool = ref('pen')
 const color = ref(colors[0].value)
 const width = ref(widths[1].value)
@@ -64,6 +69,7 @@ function resetState() {
   penSeen.value = false
   error.value = ''
   saving.value = false
+  canvasSize.value = { width: sizes[0].width, height: sizes[0].height }
 }
 
 function openDialog() {
@@ -155,6 +161,26 @@ function selectWidth(value) {
   width.value = value
 }
 
+function selectSize(size) {
+  const current = canvasSize.value
+  if (current.width === size.width && current.height === size.height) {
+    return
+  }
+  const scaleX = size.width / current.width
+  const scaleY = size.height / current.height
+  const scale = (scaleX + scaleY) / 2
+  const remap = (stroke) => ({
+    ...stroke,
+    width: stroke.width * scale,
+    points: stroke.points.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }))
+  })
+  canvasSize.value = { width: size.width, height: size.height }
+  strokes.value = strokes.value.map(remap)
+  history.value = history.value.map((snapshot) => snapshot.map(remap))
+  activeStroke.value = activeStroke.value ? remap(activeStroke.value) : null
+  nextTick(resizeCanvas)
+}
+
 function resizeCanvas() {
   const element = canvas.value
   if (!element) {
@@ -180,9 +206,11 @@ function redraw() {
   if (!context) {
     return
   }
-  context.setTransform(element.width / LOGICAL_WIDTH, 0, 0, element.height / LOGICAL_HEIGHT, 0, 0)
+  const logicalWidth = canvasSize.value.width
+  const logicalHeight = canvasSize.value.height
+  context.setTransform(element.width / logicalWidth, 0, 0, element.height / logicalHeight, 0, 0)
   context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT)
+  context.fillRect(0, 0, logicalWidth, logicalHeight)
   for (const stroke of strokes.value) {
     drawStroke(context, stroke)
   }
@@ -226,8 +254,8 @@ function drawStroke(context, stroke) {
 function pointFromEvent(event) {
   const rect = canvas.value.getBoundingClientRect()
   return {
-    x: ((event.clientX - rect.left) / rect.width) * LOGICAL_WIDTH,
-    y: ((event.clientY - rect.top) / rect.height) * LOGICAL_HEIGHT
+    x: ((event.clientX - rect.left) / rect.width) * canvasSize.value.width,
+    y: ((event.clientY - rect.top) / rect.height) * canvasSize.value.height
   }
 }
 
@@ -352,15 +380,17 @@ function pathData(points) {
 }
 
 function buildSVG() {
+  const logicalWidth = canvasSize.value.width
+  const logicalHeight = canvasSize.value.height
   const paths = strokes.value.map((stroke) => {
     const strokeColor = stroke.tool === 'eraser' ? '#ffffff' : stroke.color
     const lineWidth = stroke.tool === 'eraser' ? stroke.width * ERASER_WIDTH_FACTOR : stroke.width
-    return `<path d="${pathData(stroke.points)}" fill="none" stroke="${strokeColor}" stroke-width="${lineWidth}" stroke-linecap="round" stroke-linejoin="round"/>`
+    return `<path d="${pathData(stroke.points)}" fill="none" stroke="${strokeColor}" stroke-width="${formatNumber(lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`
   })
 
   return [
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700">',
-    '<rect width="1000" height="700" fill="#ffffff"/>',
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${logicalWidth} ${logicalHeight}" width="${logicalWidth}" height="${logicalHeight}">`,
+    `<rect width="${logicalWidth}" height="${logicalHeight}" fill="#ffffff"/>`,
     ...paths,
     '</svg>'
   ].join('')
@@ -449,6 +479,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div class="drawing-dialog__group" role="group" aria-label="Размер холста">
+          <button
+            v-for="item in sizes"
+            :key="`${item.width}x${item.height}`"
+            type="button"
+            class="secondary drawing-dialog__size"
+            :aria-pressed="canvasSize.width === item.width && canvasSize.height === item.height"
+            :disabled="saving"
+            @click="selectSize(item)"
+          >
+            {{ item.width }}×{{ item.height }}
+          </button>
+        </div>
+
         <div class="drawing-dialog__group" role="group" aria-label="Толщина штриха">
           <button
             v-for="item in widths"
@@ -481,6 +525,10 @@ onBeforeUnmount(() => {
         <canvas
           ref="canvas"
           class="drawing-dialog__canvas"
+          :style="{
+            '--drawing-aspect': `${canvasSize.width} / ${canvasSize.height}`,
+            '--drawing-max-width': `calc(58vh * ${canvasSize.width} / ${canvasSize.height})`
+          }"
           aria-label="Холст для рисования"
           :aria-busy="saving"
           @pointerdown="onPointerDown"

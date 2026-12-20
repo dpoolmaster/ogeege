@@ -2492,7 +2492,8 @@ body {
 }
 
 .drawing-dialog__tool[aria-pressed="true"],
-.drawing-dialog__width[aria-pressed="true"] {
+.drawing-dialog__width[aria-pressed="true"],
+.drawing-dialog__size[aria-pressed="true"] {
   background: var(--pico-primary);
   border-color: var(--pico-primary);
   color: var(--pico-primary-inverse);
@@ -2516,10 +2517,10 @@ body {
 .drawing-dialog__canvas {
   display: block;
   width: 100%;
-  max-width: calc(58vh * 10 / 7);
+  max-width: var(--drawing-max-width);
   height: auto;
   margin: 0 auto;
-  aspect-ratio: 10 / 7;
+  aspect-ratio: var(--drawing-aspect);
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
   background: #fff;
