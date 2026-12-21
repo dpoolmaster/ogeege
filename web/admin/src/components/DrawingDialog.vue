@@ -10,9 +10,18 @@ const sizes = [
 ]
 const DEFAULT_SIZE = { width: 320, height: 200 }
 const MIN_POINT_DISTANCE = 0.8
+const MIN_SHAPE_SIZE = 2
 const MAX_HISTORY_STEPS = 50
 const ERASER_WIDTH_FACTOR = 3
 const DEFAULT_CAPTION = 'Рисунок к задаче'
+const CUBOID_DEPTH_FACTOR = 0.25
+const SHAPE_TOOLS = ['line', 'rect', 'ellipse', 'cuboid']
+const shapeTools = [
+  { value: 'line', label: 'Линия' },
+  { value: 'rect', label: 'Прямоугольник' },
+  { value: 'ellipse', label: 'Круг/Эллипс' },
+  { value: 'cuboid', label: 'Параллелепипед' }
+]
 
 const colors = [
   { value: '#111111', label: 'Чёрный' },
@@ -36,8 +45,8 @@ const emit = defineEmits(['update:open', 'insert'])
 
 const dialog = ref(null)
 const canvas = ref(null)
-const strokes = ref([])
-const activeStroke = ref(null)
+const elements = ref([])
+const activeElement = ref(null)
 const activePointerId = ref(null)
 const canvasSize = ref({ ...DEFAULT_SIZE })
 const tool = ref('pen')
@@ -53,15 +62,17 @@ const historyIndex = ref(0)
 
 const canUndo = computed(() => historyIndex.value > 0)
 const canRedo = computed(() => historyIndex.value < history.value.length - 1)
-const hasStrokes = computed(() => strokes.value.length > 0)
-const hasPenStrokes = computed(() => strokes.value.some((stroke) => stroke.tool === 'pen'))
-const canInsert = computed(() => hasPenStrokes.value && !saving.value)
+const hasElements = computed(() => elements.value.length > 0)
+const hasDrawable = computed(() =>
+  elements.value.some((element) => element.kind === 'shape' || element.tool === 'pen')
+)
+const canInsert = computed(() => hasDrawable.value && !saving.value)
 
 let resizeObserver = null
 
 function resetState() {
-  strokes.value = []
-  activeStroke.value = null
+  elements.value = []
+  activeElement.value = null
   activePointerId.value = null
   history.value = [[]]
   historyIndex.value = 0
@@ -93,7 +104,7 @@ function closeDialog() {
 
 function onDialogClose() {
   activePointerId.value = null
-  activeStroke.value = null
+  activeElement.value = null
   emit('update:open', false)
 }
 
@@ -114,10 +125,10 @@ watch(
   }
 )
 
-function commit(nextStrokes) {
-  strokes.value = nextStrokes
+function commit(nextElements) {
+  elements.value = nextElements
   const next = history.value.slice(0, historyIndex.value + 1)
-  next.push(nextStrokes)
+  next.push(nextElements)
   while (next.length > MAX_HISTORY_STEPS + 1) {
     next.shift()
   }
@@ -131,7 +142,7 @@ function undo() {
     return
   }
   historyIndex.value -= 1
-  strokes.value = history.value[historyIndex.value]
+  elements.value = history.value[historyIndex.value]
   redraw()
 }
 
@@ -140,7 +151,7 @@ function redo() {
     return
   }
   historyIndex.value += 1
-  strokes.value = history.value[historyIndex.value]
+  elements.value = history.value[historyIndex.value]
   redraw()
 }
 
@@ -157,7 +168,7 @@ function onKeyDown(event) {
   if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) {
     return
   }
-  if (saving.value || activeStroke.value || !canUndo.value) {
+  if (saving.value || activeElement.value || !canUndo.value) {
     return
   }
 
@@ -166,7 +177,7 @@ function onKeyDown(event) {
 }
 
 function clear() {
-  if (!hasStrokes.value) {
+  if (!hasElements.value) {
     return
   }
   commit([])
@@ -178,7 +189,6 @@ function selectTool(value) {
 
 function selectColor(value) {
   color.value = value
-  tool.value = 'pen'
 }
 
 function selectWidth(value) {
@@ -193,15 +203,26 @@ function selectSize(size) {
   const scaleX = size.width / current.width
   const scaleY = size.height / current.height
   const scale = (scaleX + scaleY) / 2
-  const remap = (stroke) => ({
-    ...stroke,
-    width: stroke.width * scale,
-    points: stroke.points.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }))
-  })
+  const remap = (element) => {
+    const nextWidth = element.width * scale
+    if (element.kind === 'shape') {
+      return {
+        ...element,
+        width: nextWidth,
+        start: { x: element.start.x * scaleX, y: element.start.y * scaleY },
+        end: { x: element.end.x * scaleX, y: element.end.y * scaleY }
+      }
+    }
+    return {
+      ...element,
+      width: nextWidth,
+      points: element.points.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }))
+    }
+  }
   canvasSize.value = { width: size.width, height: size.height }
-  strokes.value = strokes.value.map(remap)
+  elements.value = elements.value.map(remap)
   history.value = history.value.map((snapshot) => snapshot.map(remap))
-  activeStroke.value = activeStroke.value ? remap(activeStroke.value) : null
+  activeElement.value = activeElement.value ? remap(activeElement.value) : null
   nextTick(resizeCanvas)
 }
 
@@ -235,11 +256,83 @@ function redraw() {
   context.setTransform(element.width / logicalWidth, 0, 0, element.height / logicalHeight, 0, 0)
   context.fillStyle = '#ffffff'
   context.fillRect(0, 0, logicalWidth, logicalHeight)
-  for (const stroke of strokes.value) {
-    drawStroke(context, stroke)
+  for (const element of elements.value) {
+    drawElement(context, element)
   }
-  if (activeStroke.value) {
-    drawStroke(context, activeStroke.value)
+  if (activeElement.value) {
+    drawElement(context, activeElement.value)
+  }
+}
+
+function drawElement(context, element) {
+  if (element.kind === 'shape') {
+    drawShape(context, element)
+    return
+  }
+  drawStroke(context, element)
+}
+
+function drawShape(context, shape) {
+  context.strokeStyle = shape.color
+  context.fillStyle = shape.color
+  context.lineWidth = shape.width
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+
+  if (shape.shape === 'line') {
+    context.beginPath()
+    context.moveTo(shape.start.x, shape.start.y)
+    context.lineTo(shape.end.x, shape.end.y)
+    context.stroke()
+    return
+  }
+
+  if (shape.shape === 'rect') {
+    const box = normalizedBox(shape.start, shape.end)
+    context.beginPath()
+    context.rect(box.x, box.y, box.width, box.height)
+    context.stroke()
+    return
+  }
+
+  if (shape.shape === 'ellipse') {
+    const box = normalizedBox(shape.start, shape.end)
+    context.beginPath()
+    context.ellipse(
+      box.x + box.width / 2,
+      box.y + box.height / 2,
+      box.width / 2,
+      box.height / 2,
+      0,
+      0,
+      Math.PI * 2
+    )
+    context.stroke()
+    return
+  }
+
+  if (shape.shape === 'cuboid') {
+    const box = normalizedBox(shape.start, shape.end)
+    const depth = cuboidDepth(box)
+    const front = [
+      { x: box.x, y: box.y },
+      { x: box.x + box.width, y: box.y },
+      { x: box.x + box.width, y: box.y + box.height },
+      { x: box.x, y: box.y + box.height }
+    ]
+    context.beginPath()
+    context.rect(box.x, box.y, box.width, box.height)
+    // Видны только верхнее и правое ребра задней грани; скрытые не рисуем.
+    context.moveTo(front[0].x + depth, front[0].y - depth)
+    context.lineTo(front[1].x + depth, front[1].y - depth)
+    context.lineTo(front[2].x + depth, front[2].y - depth)
+    context.moveTo(front[0].x, front[0].y)
+    context.lineTo(front[0].x + depth, front[0].y - depth)
+    context.moveTo(front[1].x, front[1].y)
+    context.lineTo(front[1].x + depth, front[1].y - depth)
+    context.moveTo(front[2].x, front[2].y)
+    context.lineTo(front[2].x + depth, front[2].y - depth)
+    context.stroke()
   }
 }
 
@@ -287,17 +380,66 @@ function distance(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
+function normalizedBox(start, end) {
+  return {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    width: Math.abs(end.x - start.x),
+    height: Math.abs(end.y - start.y)
+  }
+}
+
+function cuboidDepth(box) {
+  return CUBOID_DEPTH_FACTOR * Math.min(box.width, box.height)
+}
+
+function constrainShapeEnd(shape, start, end, shiftKey) {
+  if (!shiftKey) {
+    return end
+  }
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  if (shape === 'line') {
+    const length = Math.hypot(dx, dy)
+    if (length === 0) {
+      return end
+    }
+    const step = Math.PI / 4
+    const angle = Math.round(Math.atan2(dy, dx) / step) * step
+    return {
+      x: start.x + length * Math.cos(angle),
+      y: start.y + length * Math.sin(angle)
+    }
+  }
+  if (shape === 'rect' || shape === 'ellipse') {
+    const size = Math.max(Math.abs(dx), Math.abs(dy))
+    return {
+      x: start.x + (dx < 0 ? -1 : 1) * size,
+      y: start.y + (dy < 0 ? -1 : 1) * size
+    }
+  }
+  return end
+}
+
 function addPoint(event) {
-  const stroke = activeStroke.value
-  if (!stroke) {
+  const element = activeElement.value
+  if (!element) {
     return
   }
   const point = pointFromEvent(event)
-  const last = stroke.points[stroke.points.length - 1]
+  const last = element.points[element.points.length - 1]
   if (last && distance(last, point) < MIN_POINT_DISTANCE) {
     return
   }
-  stroke.points.push(point)
+  element.points.push(point)
+}
+
+function updateShapeEnd(event) {
+  const element = activeElement.value
+  if (!element || element.kind !== 'shape') {
+    return
+  }
+  element.end = constrainShapeEnd(element.shape, element.start, pointFromEvent(event), event.shiftKey)
 }
 
 function onPointerDown(event) {
@@ -320,20 +462,38 @@ function onPointerDown(event) {
   event.preventDefault()
   canvas.value?.setPointerCapture?.(event.pointerId)
   activePointerId.value = event.pointerId
-  activeStroke.value = {
-    tool: tool.value,
-    color: color.value,
-    width: width.value,
-    points: [pointFromEvent(event)]
+  const point = pointFromEvent(event)
+  if (SHAPE_TOOLS.includes(tool.value)) {
+    activeElement.value = {
+      kind: 'shape',
+      shape: tool.value,
+      color: color.value,
+      width: width.value,
+      start: { ...point },
+      end: { ...point }
+    }
+  } else {
+    activeElement.value = {
+      kind: 'stroke',
+      tool: tool.value,
+      color: color.value,
+      width: width.value,
+      points: [point]
+    }
   }
   redraw()
 }
 
 function onPointerMove(event) {
-  if (event.pointerId !== activePointerId.value || !activeStroke.value) {
+  if (event.pointerId !== activePointerId.value || !activeElement.value) {
     return
   }
   event.preventDefault()
+  if (activeElement.value.kind === 'shape') {
+    updateShapeEnd(event)
+    redraw()
+    return
+  }
   const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : []
   if (coalesced.length > 0) {
     for (const sample of coalesced) {
@@ -345,25 +505,36 @@ function onPointerMove(event) {
   redraw()
 }
 
-function finishStroke(event) {
+function finishElement(event) {
   if (event.pointerId !== activePointerId.value) {
     return
   }
-  const stroke = activeStroke.value
+  if (event.type === 'pointerup') {
+    updateShapeEnd(event)
+  }
+  const element = activeElement.value
   activePointerId.value = null
-  activeStroke.value = null
+  activeElement.value = null
   if (canvas.value?.hasPointerCapture?.(event.pointerId)) {
     canvas.value.releasePointerCapture(event.pointerId)
   }
-  if (stroke && stroke.points.length > 0) {
-    commit([...strokes.value, stroke])
+  if (element && element.kind === 'shape') {
+    if (distance(element.start, element.end) >= MIN_SHAPE_SIZE) {
+      commit([...elements.value, element])
+      return
+    }
+    redraw()
+    return
+  }
+  if (element && element.points.length > 0) {
+    commit([...elements.value, element])
     return
   }
   redraw()
 }
 
 function onPointerCancel(event) {
-  finishStroke(event)
+  finishElement(event)
 }
 
 function formatNumber(value) {
@@ -403,19 +574,60 @@ function pathData(points) {
   return data
 }
 
+function shapeSVG(element) {
+  const stroke = `fill="none" stroke="${element.color}" stroke-width="${formatNumber(element.width)}"`
+
+  if (element.shape === 'line') {
+    return `<line x1="${formatNumber(element.start.x)}" y1="${formatNumber(element.start.y)}" x2="${formatNumber(element.end.x)}" y2="${formatNumber(element.end.y)}" ${stroke} stroke-linecap="round"/>`
+  }
+
+  const box = normalizedBox(element.start, element.end)
+  if (element.shape === 'rect') {
+    return `<rect x="${formatNumber(box.x)}" y="${formatNumber(box.y)}" width="${formatNumber(box.width)}" height="${formatNumber(box.height)}" ${stroke} stroke-linejoin="round"/>`
+  }
+
+  if (element.shape === 'ellipse') {
+    return `<ellipse cx="${formatNumber(box.x + box.width / 2)}" cy="${formatNumber(box.y + box.height / 2)}" rx="${formatNumber(box.width / 2)}" ry="${formatNumber(box.height / 2)}" ${stroke}/>`
+  }
+
+  const depth = cuboidDepth(box)
+  const backX = box.x + depth
+  const backY = box.y - depth
+  const edges = [
+    [backX, backY, backX + box.width, backY],
+    [backX + box.width, backY, backX + box.width, backY + box.height],
+    [box.x, box.y, backX, backY],
+    [box.x + box.width, box.y, backX + box.width, backY],
+    [box.x + box.width, box.y + box.height, backX + box.width, backY + box.height]
+  ]
+  return [
+    `<g ${stroke} stroke-linecap="round" stroke-linejoin="round">`,
+    `<rect x="${formatNumber(box.x)}" y="${formatNumber(box.y)}" width="${formatNumber(box.width)}" height="${formatNumber(box.height)}"/>`,
+    ...edges.map(
+      ([x1, y1, x2, y2]) => `<line x1="${formatNumber(x1)}" y1="${formatNumber(y1)}" x2="${formatNumber(x2)}" y2="${formatNumber(y2)}"/>`
+    ),
+    '</g>'
+  ].join('')
+}
+
+function elementSVG(element) {
+  if (element.kind === 'shape') {
+    return shapeSVG(element)
+  }
+  const strokeColor = element.tool === 'eraser' ? '#ffffff' : element.color
+  const lineWidth = element.tool === 'eraser' ? element.width * ERASER_WIDTH_FACTOR : element.width
+  return `<path d="${pathData(element.points)}" fill="none" stroke="${strokeColor}" stroke-width="${formatNumber(lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`
+}
+
 function buildSVG() {
   const logicalWidth = canvasSize.value.width
   const logicalHeight = canvasSize.value.height
-  const paths = strokes.value.map((stroke) => {
-    const strokeColor = stroke.tool === 'eraser' ? '#ffffff' : stroke.color
-    const lineWidth = stroke.tool === 'eraser' ? stroke.width * ERASER_WIDTH_FACTOR : stroke.width
-    return `<path d="${pathData(stroke.points)}" fill="none" stroke="${strokeColor}" stroke-width="${formatNumber(lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`
-  })
+  const content = elements.value.map(elementSVG)
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${logicalWidth} ${logicalHeight}" width="${logicalWidth}" height="${logicalHeight}">`,
     `<rect width="${logicalWidth}" height="${logicalHeight}" fill="#ffffff"/>`,
-    ...paths,
+    ...content,
     '</svg>'
   ].join('')
 }
@@ -472,7 +684,7 @@ onBeforeUnmount(() => {
         </header>
 
         <p class="admin-hint drawing-dialog__hint">
-          Нарисуйте схему пером или мышью. Ластик стирает белым цветом, история хранит до 50 шагов, Ctrl+Z (Ctrl+я в русской раскладке) отменяет последний шаг.
+          Нарисуйте схему пером или мышью. Фигуры рисуются перетаскиванием, при удержании Shift линия ограничивается углом 45°, прямоугольник становится квадратом, а эллипс — кругом. Ластик стирает белым цветом, история хранит до 50 шагов, Ctrl+Z (Ctrl+я в русской раскладке) отменяет последний шаг.
         </p>
 
         <div class="drawing-dialog__tools">
@@ -497,10 +709,24 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
+          <div class="drawing-dialog__group" role="group" aria-label="Фигуры">
+            <button
+              v-for="item in shapeTools"
+              :key="item.value"
+              type="button"
+              class="secondary drawing-dialog__tool"
+              :aria-pressed="tool === item.value"
+              :disabled="saving"
+              @click="selectTool(item.value)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+
           <div class="drawing-dialog__group" role="group" aria-label="История">
             <button type="button" class="secondary" :disabled="!canUndo || saving" @click="undo">Отмена</button>
             <button type="button" class="secondary" :disabled="!canRedo || saving" @click="redo">Повтор</button>
-            <button type="button" class="secondary" :disabled="!hasStrokes || saving" @click="clear">Очистить</button>
+            <button type="button" class="secondary" :disabled="!hasElements || saving" @click="clear">Очистить</button>
           </div>
         </div>
 
@@ -558,9 +784,9 @@ onBeforeUnmount(() => {
           :aria-busy="saving"
           @pointerdown="onPointerDown"
           @pointermove="onPointerMove"
-          @pointerup="finishStroke"
+          @pointerup="finishElement"
           @pointercancel="onPointerCancel"
-          @lostpointercapture="finishStroke"
+          @lostpointercapture="finishElement"
         ></canvas>
 
         <label class="drawing-dialog__caption">

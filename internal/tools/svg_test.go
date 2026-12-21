@@ -167,6 +167,49 @@ func TestSanitizeSVGKeepsViewBoxCase(t *testing.T) {
 	}
 }
 
+// TestSanitizeSVGVectorShapes проверяет, что эталонный SVG со всеми векторными
+// фигурами ручного холста проходит очистку по allowlist без потери элементов
+// и считается видимой графикой при проверке hasGraphicElements.
+func TestSanitizeSVGVectorShapes(t *testing.T) {
+	source := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">` +
+		`<rect width="320" height="200" fill="#ffffff"/>` +
+		`<line x1="10" y1="20" x2="90" y2="20" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="round"/>` +
+		`<rect x="40" y="50" width="80" height="50" fill="none" stroke="#1565c0" stroke-width="2" stroke-linejoin="round"/>` +
+		`<ellipse cx="200" cy="75" rx="30" ry="20" fill="none" stroke="#c62828" stroke-width="4"/>` +
+		`<g fill="none" stroke="#2e7d32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+		`<rect x="100" y="100" width="60" height="40"/>` +
+		`<line x1="115" y1="90" x2="175" y2="90"/>` +
+		`<line x1="175" y1="90" x2="175" y2="130"/>` +
+		`<line x1="100" y1="100" x2="115" y2="90"/>` +
+		`<line x1="160" y1="100" x2="175" y2="90"/>` +
+		`<line x1="160" y1="140" x2="175" y2="130"/>` +
+		`</g>` +
+		`</svg>`
+
+	result, err := SanitizeSVG([]byte(source))
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(result)
+	for _, want := range []string{
+		`viewBox="0 0 320 200"`,
+		`<line x1="10" y1="20" x2="90" y2="20" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="round"`,
+		`<rect x="40" y="50" width="80" height="50" fill="none" stroke="#1565c0" stroke-width="2" stroke-linejoin="round"`,
+		`<ellipse cx="200" cy="75" rx="30" ry="20" fill="none" stroke="#c62828" stroke-width="4"`,
+		`<g fill="none" stroke="#2e7d32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`,
+		`<rect x="100" y="100" width="60" height="40"`,
+		`<line x1="160" y1="140" x2="175" y2="130"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("результат не содержит %q:\n%s", want, text)
+		}
+	}
+	if !hasGraphicElements(result) {
+		t.Errorf("hasGraphicElements не увидел фигуры:\n%s", text)
+	}
+}
+
 // TestSanitizeSVGStripsActiveContent проверяет, что активное содержимое и
 // внешние ссылки отсутствуют в сохранённом рисунке.
 func TestSanitizeSVGStripsActiveContent(t *testing.T) {
