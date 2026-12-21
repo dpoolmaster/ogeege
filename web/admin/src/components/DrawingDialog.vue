@@ -8,6 +8,7 @@ const sizes = [
   { width: 480, height: 320 },
   { width: 320, height: 200 }
 ]
+const DEFAULT_SIZE = { width: 320, height: 200 }
 const MIN_POINT_DISTANCE = 0.8
 const MAX_HISTORY_STEPS = 50
 const ERASER_WIDTH_FACTOR = 3
@@ -21,10 +22,12 @@ const colors = [
 ]
 
 const widths = [
+  { value: 1, label: 'Ультратонкая' },
   { value: 2, label: 'Тонкая' },
   { value: 4, label: 'Средняя' },
   { value: 8, label: 'Толстая' }
 ]
+const DEFAULT_WIDTH = widths[1].value
 
 const props = defineProps({
   open: { type: Boolean, default: false }
@@ -36,10 +39,10 @@ const canvas = ref(null)
 const strokes = ref([])
 const activeStroke = ref(null)
 const activePointerId = ref(null)
-const canvasSize = ref({ width: sizes[0].width, height: sizes[0].height })
+const canvasSize = ref({ ...DEFAULT_SIZE })
 const tool = ref('pen')
 const color = ref(colors[0].value)
-const width = ref(widths[1].value)
+const width = ref(DEFAULT_WIDTH)
 const caption = ref(DEFAULT_CAPTION)
 const penSeen = ref(false)
 const error = ref('')
@@ -64,12 +67,12 @@ function resetState() {
   historyIndex.value = 0
   tool.value = 'pen'
   color.value = colors[0].value
-  width.value = widths[1].value
+  width.value = DEFAULT_WIDTH
   caption.value = DEFAULT_CAPTION
   penSeen.value = false
   error.value = ''
   saving.value = false
-  canvasSize.value = { width: sizes[0].width, height: sizes[0].height }
+  canvasSize.value = { ...DEFAULT_SIZE }
 }
 
 function openDialog() {
@@ -139,6 +142,27 @@ function redo() {
   historyIndex.value += 1
   strokes.value = history.value[historyIndex.value]
   redraw()
+}
+
+function onKeyDown(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+    return
+  }
+  const key = event.key.toLowerCase()
+  // code не зависит от раскладки; key нужен для окружений, где code пустой.
+  if (event.code !== 'KeyZ' && key !== 'z' && key !== 'я') {
+    return
+  }
+  const target = event.target
+  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) {
+    return
+  }
+  if (saving.value || activeStroke.value || !canUndo.value) {
+    return
+  }
+
+  event.preventDefault()
+  undo()
 }
 
 function clear() {
@@ -439,6 +463,7 @@ onBeforeUnmount(() => {
       aria-labelledby="drawing-dialog-title"
       @close="onDialogClose"
       @click="onBackdropClick"
+      @keydown="onKeyDown"
     >
       <article>
         <header>
@@ -447,7 +472,7 @@ onBeforeUnmount(() => {
         </header>
 
         <p class="admin-hint drawing-dialog__hint">
-          Нарисуйте схему пером или мышью. Ластик стирает белым цветом, история хранит до 50 шагов.
+          Нарисуйте схему пером или мышью. Ластик стирает белым цветом, история хранит до 50 шагов, Ctrl+Z (Ctrl+я в русской раскладке) отменяет последний шаг.
         </p>
 
         <div class="drawing-dialog__tools">
