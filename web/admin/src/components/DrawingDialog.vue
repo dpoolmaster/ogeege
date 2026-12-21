@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, jsonBody } from '../api'
+import ToolIcon from './ToolIcon.vue'
 
 const sizes = [
   { width: 654, height: 458 },
@@ -15,13 +16,95 @@ const MAX_HISTORY_STEPS = 50
 const ERASER_WIDTH_FACTOR = 3
 const DEFAULT_CAPTION = 'Рисунок к задаче'
 const CUBOID_DEPTH_FACTOR = 0.25
-const SHAPE_TOOLS = ['line', 'rect', 'ellipse', 'cuboid']
-const shapeTools = [
+const PARALLELOGRAM_SKEW_FACTOR = 0.25
+const TRAPEZOID_TOP_FACTOR = 0.5
+const ARC_SAGITTA_FACTOR = 0.25
+const SHIFT_ARC_SAGITTA_FACTOR = 0.5
+const ACUTE_TRIANGLE_BASE_FACTOR = 1.5
+const OBTUSE_TRIANGLE_HEIGHT_FACTOR = 0.35
+const OBTUSE_TRIANGLE_APEX_FACTOR = 0.35
+const OBTUSE_BASE_OFFSET_FACTOR = 0.35
+const RIGHT_ANGLE_MARKER_SIZE = 9
+const TRAPEZOID_RIGHT_SHAPES = ['trapezoid-right-left', 'trapezoid-right-right']
+const RIGHT_ANGLE_MARKER_SHAPES = ['triangle-right', 'triangle-right-right', ...TRAPEZOID_RIGHT_SHAPES]
+const TRAPEZOID_FREE = 'trapezoid-free'
+const RIGHT_ANGLE = 'right-angle'
+const POLYGON_SHAPES = [
+  'parallelogram',
+  'rhombus',
+  'triangle-acute',
+  'triangle-right',
+  'triangle-right-right',
+  'triangle-obtuse',
+  'triangle-obtuse-base',
+  'triangle-obtuse-base-right',
+  'trapezoid-isosceles',
+  'trapezoid-right-left',
+  'trapezoid-right-right',
+  TRAPEZOID_FREE
+]
+const SHAPE_TOOLS = [
+  'line',
+  'rect',
+  'parallelogram',
+  'rhombus',
+  'triangle-acute',
+  'triangle-right',
+  'triangle-right-right',
+  'triangle-obtuse',
+  'triangle-obtuse-base',
+  'triangle-obtuse-base-right',
+  'ellipse',
+  'arc',
+  'cuboid',
+  'trapezoid-isosceles',
+  'trapezoid-right-left',
+  'trapezoid-right-right',
+  RIGHT_ANGLE
+]
+const figureTools = [
   { value: 'line', label: 'Линия' },
   { value: 'rect', label: 'Прямоугольник' },
+  { value: 'parallelogram', label: 'Параллелограмм' },
+  { value: 'rhombus', label: 'Ромб' },
+  { value: 'triangle-acute', label: 'Остроугольный треугольник' },
+  { value: 'triangle-right', label: 'Прямоугольный треугольник' },
+  { value: 'triangle-right-right', label: 'Прямоугольный треугольник с прямым углом справа' },
+  { value: 'triangle-obtuse', label: 'Тупоугольный треугольник' },
+  { value: 'triangle-obtuse-base', label: 'Тупоугольный с углом при основании' },
+  { value: 'triangle-obtuse-base-right', label: 'Тупоугольный с углом при основании справа' },
   { value: 'ellipse', label: 'Круг/Эллипс' },
+  { value: 'arc', label: 'Дуга' },
   { value: 'cuboid', label: 'Параллелепипед' }
 ]
+const trapezoidTools = [
+  { value: 'trapezoid-isosceles', label: 'Равнобедренная' },
+  { value: 'trapezoid-right-left', label: 'Прямоугольная слева' },
+  { value: 'trapezoid-right-right', label: 'Прямоугольная справа' },
+  { value: TRAPEZOID_FREE, label: 'Произвольная' }
+]
+const toolLabels = {
+  pen: 'Перо',
+  eraser: 'Ластик',
+  line: 'Линия',
+  rect: 'Прямоугольник',
+  parallelogram: 'Параллелограмм',
+  rhombus: 'Ромб',
+  'triangle-acute': 'Остроугольный треугольник',
+  'triangle-right': 'Прямоугольный треугольник',
+  'triangle-right-right': 'Прямоугольный треугольник с прямым углом справа',
+  'triangle-obtuse': 'Тупоугольный треугольник',
+  'triangle-obtuse-base': 'Тупоугольный треугольник с углом при основании',
+  'triangle-obtuse-base-right': 'Тупоугольный треугольник с углом при основании справа',
+  ellipse: 'Круг/Эллипс',
+  arc: 'Дуга',
+  cuboid: 'Параллелепипед',
+  'trapezoid-isosceles': 'Равнобедренная трапеция',
+  'trapezoid-right-left': 'Прямоугольная трапеция слева',
+  'trapezoid-right-right': 'Прямоугольная трапеция справа',
+  [TRAPEZOID_FREE]: 'Произвольная трапеция',
+  [RIGHT_ANGLE]: 'Прямой угол'
+}
 
 const colors = [
   { value: '#111111', label: 'Чёрный' },
@@ -36,7 +119,7 @@ const widths = [
   { value: 4, label: 'Средняя' },
   { value: 8, label: 'Толстая' }
 ]
-const DEFAULT_WIDTH = widths[1].value
+const DEFAULT_WIDTH = widths[0].value
 
 const props = defineProps({
   open: { type: Boolean, default: false }
@@ -47,6 +130,7 @@ const dialog = ref(null)
 const canvas = ref(null)
 const elements = ref([])
 const activeElement = ref(null)
+const pendingBase = ref(null)
 const activePointerId = ref(null)
 const canvasSize = ref({ ...DEFAULT_SIZE })
 const tool = ref('pen')
@@ -73,6 +157,7 @@ let resizeObserver = null
 function resetState() {
   elements.value = []
   activeElement.value = null
+  pendingBase.value = null
   activePointerId.value = null
   history.value = [[]]
   historyIndex.value = 0
@@ -96,6 +181,10 @@ function openDialog() {
   })
 }
 
+function resetPendingTrapezoid() {
+  pendingBase.value = null
+}
+
 function closeDialog() {
   if (dialog.value?.open) {
     dialog.value.close()
@@ -103,9 +192,19 @@ function closeDialog() {
 }
 
 function onDialogClose() {
+  resetPendingTrapezoid()
   activePointerId.value = null
   activeElement.value = null
   emit('update:open', false)
+}
+
+function onDialogCancel(event) {
+  if (!pendingBase.value) {
+    return
+  }
+  event.preventDefault()
+  resetPendingTrapezoid()
+  redraw()
 }
 
 function onBackdropClick(event) {
@@ -141,6 +240,7 @@ function undo() {
   if (!canUndo.value) {
     return
   }
+  resetPendingTrapezoid()
   historyIndex.value -= 1
   elements.value = history.value[historyIndex.value]
   redraw()
@@ -150,6 +250,7 @@ function redo() {
   if (!canRedo.value) {
     return
   }
+  resetPendingTrapezoid()
   historyIndex.value += 1
   elements.value = history.value[historyIndex.value]
   redraw()
@@ -177,21 +278,26 @@ function onKeyDown(event) {
 }
 
 function clear() {
+  resetPendingTrapezoid()
   if (!hasElements.value) {
+    redraw()
     return
   }
   commit([])
 }
 
 function selectTool(value) {
+  resetPendingTrapezoid()
   tool.value = value
 }
 
 function selectColor(value) {
+  resetPendingTrapezoid()
   color.value = value
 }
 
 function selectWidth(value) {
+  resetPendingTrapezoid()
   width.value = value
 }
 
@@ -200,18 +306,53 @@ function selectSize(size) {
   if (current.width === size.width && current.height === size.height) {
     return
   }
+  resetPendingTrapezoid()
   const scaleX = size.width / current.width
   const scaleY = size.height / current.height
   const scale = (scaleX + scaleY) / 2
   const remap = (element) => {
     const nextWidth = element.width * scale
-    if (element.kind === 'shape') {
+    if (element.kind === 'trapezoid-base') {
       return {
         ...element,
         width: nextWidth,
         start: { x: element.start.x * scaleX, y: element.start.y * scaleY },
         end: { x: element.end.x * scaleX, y: element.end.y * scaleY }
       }
+    }
+    if (element.kind === 'shape') {
+      if (element.shape === TRAPEZOID_FREE) {
+        return {
+          ...element,
+          width: nextWidth,
+          points: element.points.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }))
+        }
+      }
+      const start = { x: element.start.x * scaleX, y: element.start.y * scaleY }
+      if (element.shape === RIGHT_ANGLE) {
+        return {
+          ...element,
+          width: nextWidth,
+          start,
+          end: {
+            x: start.x + (element.end.x - element.start.x) * scale,
+            y: start.y + (element.end.y - element.start.y) * scale
+          }
+        }
+      }
+      const next = {
+        ...element,
+        width: nextWidth,
+        start,
+        end: { x: element.end.x * scaleX, y: element.end.y * scaleY }
+      }
+      if (element.shape === 'arc') {
+        next.sagittaRatio = element.sagittaRatio ?? ARC_SAGITTA_FACTOR
+      }
+      if (element.angleSize) {
+        next.angleSize = element.angleSize * scale
+      }
+      return next
     }
     return {
       ...element,
@@ -259,14 +400,39 @@ function redraw() {
   for (const element of elements.value) {
     drawElement(context, element)
   }
+  if (pendingBase.value) {
+    drawPendingBase(context)
+  }
   if (activeElement.value) {
     drawElement(context, activeElement.value)
   }
 }
 
+function drawPendingBase(context) {
+  const base = pendingBase.value
+  context.strokeStyle = color.value
+  context.lineWidth = width.value
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+  context.beginPath()
+  context.moveTo(base.x1, base.y)
+  context.lineTo(base.x2, base.y)
+  context.stroke()
+}
+
 function drawElement(context, element) {
   if (element.kind === 'shape') {
     drawShape(context, element)
+    return
+  }
+  if (element.kind === 'trapezoid-base') {
+    context.strokeStyle = element.color
+    context.lineWidth = element.width
+    context.lineCap = 'round'
+    context.beginPath()
+    context.moveTo(element.start.x, element.start.y)
+    context.lineTo(element.end.x, element.start.y)
+    context.stroke()
     return
   }
   drawStroke(context, element)
@@ -333,6 +499,53 @@ function drawShape(context, shape) {
     context.moveTo(front[2].x, front[2].y)
     context.lineTo(front[2].x + depth, front[2].y - depth)
     context.stroke()
+    return
+  }
+
+  if (POLYGON_SHAPES.includes(shape.shape)) {
+    const points = shapePolygonPoints(shape)
+    if (!points || points.length < 3) {
+      return
+    }
+    context.beginPath()
+    context.moveTo(points[0].x, points[0].y)
+    for (let index = 1; index < points.length; index += 1) {
+      context.lineTo(points[index].x, points[index].y)
+    }
+    context.closePath()
+    context.stroke()
+    if (RIGHT_ANGLE_MARKER_SHAPES.includes(shape.shape)) {
+      const marker = shapeRightAnglePoints(shape)
+      context.beginPath()
+      context.moveTo(marker[0].x, marker[0].y)
+      context.lineTo(marker[1].x, marker[1].y)
+      context.lineTo(marker[2].x, marker[2].y)
+      context.stroke()
+    }
+    return
+  }
+
+  if (shape.shape === 'arc') {
+    const arc = arcGeometry(shape.start, shape.end, shape.sagittaRatio ?? ARC_SAGITTA_FACTOR)
+    if (!arc) {
+      return
+    }
+    context.beginPath()
+    context.arc(arc.center.x, arc.center.y, arc.radius, arc.startAngle, arc.endAngle, arc.anticlockwise)
+    context.stroke()
+    return
+  }
+
+  if (shape.shape === RIGHT_ANGLE) {
+    const points = rightAngleGeometry(shape.start, shape.end)
+    if (!points) {
+      return
+    }
+    context.beginPath()
+    context.moveTo(points[0].x, points[0].y)
+    context.lineTo(points[1].x, points[1].y)
+    context.lineTo(points[2].x, points[2].y)
+    context.stroke()
   }
 }
 
@@ -393,6 +606,260 @@ function cuboidDepth(box) {
   return CUBOID_DEPTH_FACTOR * Math.min(box.width, box.height)
 }
 
+function parallelogramPoints(box) {
+  const skew = PARALLELOGRAM_SKEW_FACTOR * Math.min(box.width, box.height)
+  return [
+    { x: box.x + skew, y: box.y },
+    { x: box.x + box.width, y: box.y },
+    { x: box.x + box.width - skew, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height }
+  ]
+}
+
+function rhombusPoints(box) {
+  const cx = box.x + box.width / 2
+  const cy = box.y + box.height / 2
+  return [
+    { x: cx, y: box.y },
+    { x: box.x + box.width, y: cy },
+    { x: cx, y: box.y + box.height },
+    { x: box.x, y: cy }
+  ]
+}
+
+function trapezoidIsoscelesPoints(box) {
+  const topWidth = box.width * TRAPEZOID_TOP_FACTOR
+  const topX = box.x + (box.width - topWidth) / 2
+  return [
+    { x: topX, y: box.y },
+    { x: topX + topWidth, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height }
+  ]
+}
+
+function trapezoidRightLeftPoints(box) {
+  const topWidth = box.width * TRAPEZOID_TOP_FACTOR
+  return [
+    { x: box.x, y: box.y },
+    { x: box.x + topWidth, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height }
+  ]
+}
+
+function trapezoidRightRightPoints(box) {
+  const topWidth = box.width * TRAPEZOID_TOP_FACTOR
+  const topX = box.x + box.width - topWidth
+  return [
+    { x: topX, y: box.y },
+    { x: box.x + box.width, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height }
+  ]
+}
+
+function triangleAcutePoints(box) {
+  // Равнобедренный треугольник остроугольный, пока основание меньше удвоенной высоты.
+  const baseWidth = Math.min(box.width, box.height * ACUTE_TRIANGLE_BASE_FACTOR)
+  const baseX = box.x + (box.width - baseWidth) / 2
+  return [
+    { x: box.x + box.width / 2, y: box.y },
+    { x: baseX + baseWidth, y: box.y + box.height },
+    { x: baseX, y: box.y + box.height }
+  ]
+}
+
+function triangleRightPoints(box, mirror = false) {
+  if (mirror) {
+    return [
+      { x: box.x + box.width, y: box.y },
+      { x: box.x + box.width, y: box.y + box.height },
+      { x: box.x, y: box.y + box.height }
+    ]
+  }
+  return [
+    { x: box.x, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height }
+  ]
+}
+
+function cornerRightAnglePoints(box, corner, size = RIGHT_ANGLE_MARKER_SIZE) {
+  if (corner === 'bottom-right') {
+    const vertexX = box.x + box.width
+    const vertexY = box.y + box.height
+    return [
+      { x: vertexX, y: vertexY - size },
+      { x: vertexX - size, y: vertexY - size },
+      { x: vertexX - size, y: vertexY }
+    ]
+  }
+  const vertexX = box.x
+  const vertexY = box.y + box.height
+  return [
+    { x: vertexX, y: vertexY - size },
+    { x: vertexX + size, y: vertexY - size },
+    { x: vertexX + size, y: vertexY }
+  ]
+}
+
+function shapeRightAnglePoints(shape) {
+  const box = normalizedBox(shape.start, shape.end)
+  const size = shape.angleSize ?? RIGHT_ANGLE_MARKER_SIZE
+  const corner = shape.shape === 'triangle-right-right' || shape.shape === 'trapezoid-right-right'
+    ? 'bottom-right'
+    : 'bottom-left'
+  return cornerRightAnglePoints(box, corner, size)
+}
+
+function triangleObtusePoints(box) {
+  // Высота меньше половины основания, поэтому угол при вершине тупой;
+  // вершина смещена от середины, чтобы треугольник был разносторонним.
+  const height = Math.min(box.height, box.width * OBTUSE_TRIANGLE_HEIGHT_FACTOR)
+  const apexX = box.x + box.width * OBTUSE_TRIANGLE_APEX_FACTOR
+  const apexY = box.y + box.height - height
+  return [
+    { x: apexX, y: apexY },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x, y: box.y + box.height }
+  ]
+}
+
+function triangleObtuseBasePoints(box, mirror = false) {
+  if (mirror) {
+    return [
+      { x: box.x + box.width, y: box.y },
+      { x: box.x, y: box.y + box.height },
+      { x: box.x + box.width * (1 - OBTUSE_BASE_OFFSET_FACTOR), y: box.y + box.height }
+    ]
+  }
+  // Вершина левее левого конца основания: угол при основании тупой.
+  return [
+    { x: box.x, y: box.y },
+    { x: box.x + box.width, y: box.y + box.height },
+    { x: box.x + box.width * OBTUSE_BASE_OFFSET_FACTOR, y: box.y + box.height }
+  ]
+}
+
+function shapePolygonPoints(element) {
+  if (element.shape === TRAPEZOID_FREE) {
+    return element.points
+  }
+  const box = normalizedBox(element.start, element.end)
+  if (element.shape === 'parallelogram') {
+    return parallelogramPoints(box)
+  }
+  if (element.shape === 'rhombus') {
+    return rhombusPoints(box)
+  }
+  if (element.shape === 'triangle-acute') {
+    return triangleAcutePoints(box)
+  }
+  if (element.shape === 'triangle-right') {
+    return triangleRightPoints(box)
+  }
+  if (element.shape === 'triangle-right-right') {
+    return triangleRightPoints(box, true)
+  }
+  if (element.shape === 'triangle-obtuse') {
+    return triangleObtusePoints(box)
+  }
+  if (element.shape === 'triangle-obtuse-base') {
+    return triangleObtuseBasePoints(box)
+  }
+  if (element.shape === 'triangle-obtuse-base-right') {
+    return triangleObtuseBasePoints(box, true)
+  }
+  if (element.shape === 'trapezoid-isosceles') {
+    return trapezoidIsoscelesPoints(box)
+  }
+  if (element.shape === 'trapezoid-right-left') {
+    return trapezoidRightLeftPoints(box)
+  }
+  return trapezoidRightRightPoints(box)
+}
+
+function arcGeometry(start, end, sagittaRatio) {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const chord = Math.hypot(dx, dy)
+  if (chord === 0) {
+    return null
+  }
+  const sagitta = chord * sagittaRatio
+  const radius = (sagitta * sagitta + (chord * chord) / 4) / (2 * sagitta)
+  // Нормаль к хорде; обратное направление перетаскивания меняет сторону изгиба.
+  const nx = -dy / chord
+  const ny = dx / chord
+  const mx = (start.x + end.x) / 2
+  const my = (start.y + end.y) / 2
+  const center = { x: mx - nx * (radius - sagitta), y: my - ny * (radius - sagitta) }
+  const startAngle = Math.atan2(start.y - center.y, start.x - center.x)
+  const endAngle = Math.atan2(end.y - center.y, end.x - center.x)
+  const bulge = { x: mx + nx * sagitta, y: my + ny * sagitta }
+  const bulgeAngle = Math.atan2(bulge.y - center.y, bulge.x - center.x)
+  const normalize = (angle) => {
+    const full = Math.PI * 2
+    return ((angle % full) + full) % full
+  }
+  const delta = normalize(endAngle - startAngle)
+  const bulgeDelta = normalize(bulgeAngle - startAngle)
+  const anticlockwise = bulgeDelta > delta
+  return {
+    radius,
+    center,
+    startAngle,
+    endAngle,
+    anticlockwise,
+    largeArc: sagitta > chord / 2 + 1e-6 ? 1 : 0,
+    // В SVG sweep-flag=1 соответствует положительному направлению угла (y вниз).
+    sweep: anticlockwise ? 0 : 1
+  }
+}
+
+function rightAngleGeometry(start, end) {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const length = Math.hypot(dx, dy)
+  if (length === 0) {
+    return null
+  }
+  const ux = dx / length
+  const uy = dy / length
+  const side = length / Math.SQRT2
+  const cos = Math.SQRT1_2
+  const sin = Math.SQRT1_2
+  const a = {
+    x: start.x + side * (ux * cos - uy * sin),
+    y: start.y + side * (ux * sin + uy * cos)
+  }
+  const b = {
+    x: start.x + side * (ux * cos + uy * sin),
+    y: start.y + side * (-ux * sin + uy * cos)
+  }
+  return [a, { ...end }, b]
+}
+
+function freeTrapezoidPoints(baseA, baseB) {
+  const top = baseA.y <= baseB.y ? baseA : baseB
+  const bottom = baseA.y <= baseB.y ? baseB : baseA
+  return [
+    { x: top.x1, y: top.y },
+    { x: top.x2, y: top.y },
+    { x: bottom.x2, y: bottom.y },
+    { x: bottom.x1, y: bottom.y }
+  ]
+}
+
+function normalizeBase(start, end) {
+  return {
+    y: start.y,
+    x1: Math.min(start.x, end.x),
+    x2: Math.max(start.x, end.x)
+  }
+}
+
 function constrainShapeEnd(shape, start, end, shiftKey) {
   if (!shiftKey) {
     return end
@@ -400,6 +867,18 @@ function constrainShapeEnd(shape, start, end, shiftKey) {
   const dx = end.x - start.x
   const dy = end.y - start.y
   if (shape === 'line') {
+    const length = Math.hypot(dx, dy)
+    if (length === 0) {
+      return end
+    }
+    const step = Math.PI / 4
+    const angle = Math.round(Math.atan2(dy, dx) / step) * step
+    return {
+      x: start.x + length * Math.cos(angle),
+      y: start.y + length * Math.sin(angle)
+    }
+  }
+  if (shape === RIGHT_ANGLE) {
     const length = Math.hypot(dx, dy)
     if (length === 0) {
       return end
@@ -440,6 +919,9 @@ function updateShapeEnd(event) {
     return
   }
   element.end = constrainShapeEnd(element.shape, element.start, pointFromEvent(event), event.shiftKey)
+  if (element.shape === 'arc') {
+    element.sagittaRatio = event.shiftKey ? SHIFT_ARC_SAGITTA_FACTOR : ARC_SAGITTA_FACTOR
+  }
 }
 
 function onPointerDown(event) {
@@ -463,7 +945,27 @@ function onPointerDown(event) {
   canvas.value?.setPointerCapture?.(event.pointerId)
   activePointerId.value = event.pointerId
   const point = pointFromEvent(event)
-  if (SHAPE_TOOLS.includes(tool.value)) {
+  if (tool.value === TRAPEZOID_FREE) {
+    if (pendingBase.value) {
+      activeElement.value = {
+        kind: 'shape',
+        shape: TRAPEZOID_FREE,
+        color: color.value,
+        width: width.value,
+        start: { ...point },
+        end: { ...point },
+        points: freeTrapezoidPoints(pendingBase.value, { y: point.y, x1: point.x, x2: point.x })
+      }
+    } else {
+      activeElement.value = {
+        kind: 'trapezoid-base',
+        color: color.value,
+        width: width.value,
+        start: { ...point },
+        end: { ...point }
+      }
+    }
+  } else if (SHAPE_TOOLS.includes(tool.value)) {
     activeElement.value = {
       kind: 'shape',
       shape: tool.value,
@@ -471,6 +973,12 @@ function onPointerDown(event) {
       width: width.value,
       start: { ...point },
       end: { ...point }
+    }
+    if (tool.value === 'arc') {
+      activeElement.value.sagittaRatio = event.shiftKey ? SHIFT_ARC_SAGITTA_FACTOR : ARC_SAGITTA_FACTOR
+    }
+    if (RIGHT_ANGLE_MARKER_SHAPES.includes(tool.value)) {
+      activeElement.value.angleSize = RIGHT_ANGLE_MARKER_SIZE
     }
   } else {
     activeElement.value = {
@@ -489,8 +997,17 @@ function onPointerMove(event) {
     return
   }
   event.preventDefault()
+  if (activeElement.value.kind === 'trapezoid-base') {
+    activeElement.value.end = pointFromEvent(event)
+    redraw()
+    return
+  }
   if (activeElement.value.kind === 'shape') {
     updateShapeEnd(event)
+    if (activeElement.value.shape === TRAPEZOID_FREE && pendingBase.value) {
+      const second = normalizeBase(activeElement.value.start, activeElement.value.end)
+      activeElement.value.points = freeTrapezoidPoints(pendingBase.value, second)
+    }
     redraw()
     return
   }
@@ -518,6 +1035,32 @@ function finishElement(event) {
   if (canvas.value?.hasPointerCapture?.(event.pointerId)) {
     canvas.value.releasePointerCapture(event.pointerId)
   }
+  if (element && element.kind === 'trapezoid-base') {
+    if (event.type === 'pointerup') {
+      const base = normalizeBase(element.start, element.end)
+      if (base.x2 - base.x1 >= MIN_SHAPE_SIZE) {
+        pendingBase.value = base
+      }
+    }
+    redraw()
+    return
+  }
+  if (element && element.kind === 'shape' && element.shape === TRAPEZOID_FREE && pendingBase.value) {
+    if (event.type === 'pointerup') {
+      const second = normalizeBase(element.start, element.end)
+      if (
+        second.x2 - second.x1 >= MIN_SHAPE_SIZE &&
+        Math.abs(second.y - pendingBase.value.y) >= MIN_SHAPE_SIZE
+      ) {
+        element.points = freeTrapezoidPoints(pendingBase.value, second)
+        pendingBase.value = null
+        commit([...elements.value, element])
+        return
+      }
+    }
+    redraw()
+    return
+  }
   if (element && element.kind === 'shape') {
     if (distance(element.start, element.end) >= MIN_SHAPE_SIZE) {
       commit([...elements.value, element])
@@ -526,7 +1069,7 @@ function finishElement(event) {
     redraw()
     return
   }
-  if (element && element.points.length > 0) {
+  if (element && element.kind === 'stroke' && element.points.length > 0) {
     commit([...elements.value, element])
     return
   }
@@ -579,6 +1122,36 @@ function shapeSVG(element) {
 
   if (element.shape === 'line') {
     return `<line x1="${formatNumber(element.start.x)}" y1="${formatNumber(element.start.y)}" x2="${formatNumber(element.end.x)}" y2="${formatNumber(element.end.y)}" ${stroke} stroke-linecap="round"/>`
+  }
+
+  if (POLYGON_SHAPES.includes(element.shape)) {
+    const points = shapePolygonPoints(element)
+    const list = points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ')
+    if (RIGHT_ANGLE_MARKER_SHAPES.includes(element.shape)) {
+      const marker = shapeRightAnglePoints(element)
+      const markerList = marker.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ')
+      return `<polygon points="${list}" ${stroke} stroke-linejoin="round"/><polyline points="${markerList}" ${stroke} stroke-linecap="round" stroke-linejoin="round"/>`
+    }
+    return `<polygon points="${list}" ${stroke} stroke-linejoin="round"/>`
+  }
+
+  if (element.shape === 'arc') {
+    const arc = arcGeometry(element.start, element.end, element.sagittaRatio ?? ARC_SAGITTA_FACTOR)
+    if (!arc) {
+      return ''
+    }
+    const largeArcFlag = arc.largeArc
+    const d = `M ${formatNumber(element.start.x)} ${formatNumber(element.start.y)} A ${formatNumber(arc.radius)} ${formatNumber(arc.radius)} 0 ${largeArcFlag} ${arc.sweep} ${formatNumber(element.end.x)} ${formatNumber(element.end.y)}`
+    return `<path d="${d}" ${stroke} stroke-linecap="round"/>`
+  }
+
+  if (element.shape === RIGHT_ANGLE) {
+    const points = rightAngleGeometry(element.start, element.end)
+    if (!points) {
+      return ''
+    }
+    const list = points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ')
+    return `<polyline points="${list}" ${stroke} stroke-linecap="round" stroke-linejoin="round"/>`
   }
 
   const box = normalizedBox(element.start, element.end)
@@ -643,8 +1216,9 @@ async function save() {
       method: 'POST',
       body: jsonBody({ svg: buildSVG(), caption: caption.value })
     })
-    emit('insert', { url: result.url, caption: result.caption || caption.value })
+    const payload = { url: result.url, caption: result.caption || caption.value }
     closeDialog()
+    emit('insert', payload)
   } catch (err) {
     error.value = err.fields?.svg || err.fields?.caption || err.message || 'Не удалось сохранить рисунок'
   } finally {
@@ -674,59 +1248,161 @@ onBeforeUnmount(() => {
       class="drawing-dialog"
       aria-labelledby="drawing-dialog-title"
       @close="onDialogClose"
+      @cancel="onDialogCancel"
       @click="onBackdropClick"
       @keydown="onKeyDown"
     >
       <article>
         <header>
           <strong id="drawing-dialog-title">Рисунок от руки</strong>
-          <button type="button" class="admin-help-close" aria-label="Закрыть" @click="closeDialog">×</button>
-        </header>
-
-        <p class="admin-hint drawing-dialog__hint">
-          Нарисуйте схему пером или мышью. Фигуры рисуются перетаскиванием, при удержании Shift линия ограничивается углом 45°, прямоугольник становится квадратом, а эллипс — кругом. Ластик стирает белым цветом, история хранит до 50 шагов, Ctrl+Z (Ctrl+я в русской раскладке) отменяет последний шаг.
-        </p>
-
-        <div class="drawing-dialog__tools">
-          <div class="drawing-dialog__group" role="group" aria-label="Инструмент">
+          <div class="drawing-dialog__header-actions">
             <button
               type="button"
-              class="secondary drawing-dialog__tool"
+              class="admin-help-close drawing-dialog__help-toggle"
+              popovertarget="drawing-dialog-help"
+              aria-label="Справка по рисованию"
+              title="Справка по рисованию"
+            >
+              ?
+            </button>
+            <button type="button" class="admin-help-close" aria-label="Закрыть" @click="closeDialog">×</button>
+          </div>
+        </header>
+
+        <div id="drawing-dialog-help" popover class="drawing-dialog__help">
+          <p>
+            Нарисуйте схему пером или мышью. Фигуры и обозначения рисуются перетаскиванием: при удержании Shift
+            линия ограничивается углом 45°, прямоугольник становится квадратом, эллипс — кругом, дуга —
+            полуокружностью, а прямой угол выравнивается по шагу 45°. Произвольная трапеция строится двумя
+            перетаскиваниями оснований; Esc отменяет её незавершённое первое основание. Ластик стирает белым
+            цветом, история хранит до 50 шагов, Ctrl+Z (Ctrl+я в русской раскладке) отменяет последний шаг.
+          </p>
+        </div>
+
+        <div class="drawing-dialog__tools">
+          <div class="drawing-dialog__group" role="group" aria-label="Инструмент и история">
+            <button
+              type="button"
+              class="secondary drawing-dialog__tool drawing-dialog__icon"
+              aria-label="Перо"
+              title="Перо"
               :aria-pressed="tool === 'pen'"
               :disabled="saving"
               @click="selectTool('pen')"
             >
-              Перо
+              <ToolIcon name="pen" />
             </button>
             <button
               type="button"
-              class="secondary drawing-dialog__tool"
+              class="secondary drawing-dialog__tool drawing-dialog__icon"
+              aria-label="Ластик"
+              title="Ластик"
               :aria-pressed="tool === 'eraser'"
               :disabled="saving"
               @click="selectTool('eraser')"
             >
-              Ластик
+              <ToolIcon name="eraser" />
+            </button>
+            <button
+              type="button"
+              class="secondary drawing-dialog__icon"
+              aria-label="Отмена"
+              title="Отмена"
+              :disabled="!canUndo || saving"
+              @click="undo"
+            >
+              <ToolIcon name="undo" />
+            </button>
+            <button
+              type="button"
+              class="secondary drawing-dialog__icon"
+              aria-label="Повтор"
+              title="Повтор"
+              :disabled="!canRedo || saving"
+              @click="redo"
+            >
+              <ToolIcon name="redo" />
+            </button>
+            <button
+              type="button"
+              class="secondary drawing-dialog__icon"
+              aria-label="Очистить"
+              title="Очистить"
+              :disabled="!hasElements || saving"
+              @click="clear"
+            >
+              <ToolIcon name="clear" />
             </button>
           </div>
 
-          <div class="drawing-dialog__group" role="group" aria-label="Фигуры">
+          <div class="drawing-dialog__group" role="group" aria-label="Фигуры и обозначения">
             <button
-              v-for="item in shapeTools"
+              v-for="item in figureTools"
               :key="item.value"
               type="button"
-              class="secondary drawing-dialog__tool"
+              class="secondary drawing-dialog__tool drawing-dialog__icon"
+              :aria-label="item.label"
+              :title="item.label"
               :aria-pressed="tool === item.value"
               :disabled="saving"
               @click="selectTool(item.value)"
             >
-              {{ item.label }}
+              <ToolIcon :name="item.value" />
+            </button>
+            <button
+              v-for="item in trapezoidTools"
+              :key="item.value"
+              type="button"
+              class="secondary drawing-dialog__tool drawing-dialog__icon"
+              :aria-label="toolLabels[item.value]"
+              :title="toolLabels[item.value]"
+              :aria-pressed="tool === item.value"
+              :disabled="saving"
+              @click="selectTool(item.value)"
+            >
+              <ToolIcon :name="item.value" />
+            </button>
+            <button
+              type="button"
+              class="secondary drawing-dialog__tool drawing-dialog__icon"
+              :aria-label="toolLabels[RIGHT_ANGLE]"
+              :title="toolLabels[RIGHT_ANGLE]"
+              :aria-pressed="tool === RIGHT_ANGLE"
+              :disabled="saving"
+              @click="selectTool(RIGHT_ANGLE)"
+            >
+              <ToolIcon :name="RIGHT_ANGLE" />
             </button>
           </div>
 
-          <div class="drawing-dialog__group" role="group" aria-label="История">
-            <button type="button" class="secondary" :disabled="!canUndo || saving" @click="undo">Отмена</button>
-            <button type="button" class="secondary" :disabled="!canRedo || saving" @click="redo">Повтор</button>
-            <button type="button" class="secondary" :disabled="!hasElements || saving" @click="clear">Очистить</button>
+          <div class="drawing-dialog__group" role="group" aria-label="Толщина и цвет">
+            <button
+              v-for="item in widths"
+              :key="item.value"
+              type="button"
+              class="secondary drawing-dialog__width drawing-dialog__icon"
+              :aria-label="item.label"
+              :title="item.label"
+              :aria-pressed="width === item.value"
+              :disabled="saving"
+              @click="selectWidth(item.value)"
+            >
+              <ToolIcon :name="`width-${item.value}`" />
+            </button>
+            <button
+              v-for="item in colors"
+              :key="item.value"
+              type="button"
+              class="drawing-dialog__color"
+              :class="{ 'is-selected': color === item.value }"
+              :aria-label="item.label"
+              :title="item.label"
+              :aria-pressed="color === item.value"
+              :disabled="saving"
+              @click="selectColor(item.value)"
+            >
+              <span class="drawing-dialog__color-dot" :style="{ '--drawing-color': item.value }"></span>
+            </button>
           </div>
         </div>
 
@@ -742,35 +1418,6 @@ onBeforeUnmount(() => {
           >
             {{ item.width }}×{{ item.height }}
           </button>
-        </div>
-
-        <div class="drawing-dialog__group" role="group" aria-label="Толщина штриха">
-          <button
-            v-for="item in widths"
-            :key="item.value"
-            type="button"
-            class="secondary drawing-dialog__width"
-            :aria-pressed="width === item.value"
-            :disabled="saving"
-            @click="selectWidth(item.value)"
-          >
-            {{ item.label }}
-          </button>
-        </div>
-
-        <div class="drawing-dialog__group" role="group" aria-label="Цвет штриха">
-          <button
-            v-for="item in colors"
-            :key="item.value"
-            type="button"
-            class="drawing-dialog__color"
-            :class="{ 'is-selected': color === item.value }"
-            :style="{ '--drawing-color': item.value }"
-            :aria-label="item.label"
-            :aria-pressed="color === item.value"
-            :disabled="saving"
-            @click="selectColor(item.value)"
-          ></button>
         </div>
 
         <canvas

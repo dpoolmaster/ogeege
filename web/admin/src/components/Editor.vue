@@ -149,11 +149,25 @@ function insertFormula() {
   }
 }
 
+let drawingSelection = null
+
+function openDrawing() {
+  drawingSelection = editor.value?.state.selection ?? null
+  drawingOpen.value = true
+}
+
 function insertDrawing({ url, caption }) {
   if (!url || !editor.value) {
+    drawingOpen.value = false
     return
   }
-  editor.value.chain().focus().setImage({ src: url, alt: caption || '' }).run()
+  const chain = editor.value.chain().focus()
+  if (drawingSelection) {
+    chain.setTextSelection({ from: drawingSelection.from, to: drawingSelection.to })
+  }
+  chain.setImage({ src: url, alt: caption || '' }).run()
+  drawingSelection = null
+  drawingOpen.value = false
 }
 
 onMounted(() => {
@@ -174,7 +188,7 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleBulletList().run()">Список</button>
       <button type="button" :disabled="disabled" @click="editor.chain().focus().toggleCodeBlock().run()">Код</button>
       <button type="button" :disabled="disabled" @click="insertFormula">Формула</button>
-      <button type="button" :disabled="disabled" @click="drawingOpen = true">Рисунок</button>
+      <button type="button" :disabled="disabled" @click="openDrawing">Рисунок</button>
     </div>
     <div class="editor-grid">
       <EditorContent :editor="editor" class="editor-surface" :class="{ 'editor-surface--disabled': disabled }" />

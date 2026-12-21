@@ -210,6 +210,45 @@ func TestSanitizeSVGVectorShapes(t *testing.T) {
 	}
 }
 
+// TestSanitizeSVGMoreVectorShapes проверяет, что эталонный SVG с новыми фигурами
+// ручного холста (параллелограмм, ромб, трапеции, дуга, прямой угол) проходит
+// очистку по allowlist без потери элементов и считается видимой графикой.
+func TestSanitizeSVGMoreVectorShapes(t *testing.T) {
+	source := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">` +
+		`<rect width="320" height="200" fill="#ffffff"/>` +
+		`<polygon points="20,10 90,10 80,50 10,50" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="round"/>` +
+		`<polygon points="110,10 150,30 110,50 70,30" fill="none" stroke="#1565c0" stroke-width="2" stroke-linejoin="round"/>` +
+		`<polygon points="190,10 230,10 250,50 170,50" fill="none" stroke="#c62828" stroke-width="2" stroke-linejoin="round"/>` +
+		`<polygon points="160,70 200,70 220,110 140,110" fill="none" stroke="#2e7d32" stroke-width="2" stroke-linejoin="round"/>` +
+		`<polygon points="240,70 290,70 300,110 230,110" fill="none" stroke="#2e7d32" stroke-width="2" stroke-linejoin="round"/>` +
+		`<polygon points="20,70 80,70 70,110 30,110" fill="none" stroke="#2e7d32" stroke-width="2" stroke-linejoin="round"/>` +
+		`<path d="M 30 130 A 40 40 0 0 1 90 130" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="round"/>` +
+		`<polyline points="120,140 150,170 180,140" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` +
+		`</svg>`
+
+	result, err := SanitizeSVG([]byte(source))
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(result)
+	for _, want := range []string{
+		`viewBox="0 0 320 200"`,
+		`<polygon points="20,10 90,10 80,50 10,50" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="round"`,
+		`<polygon points="110,10 150,30 110,50 70,30"`,
+		`<polygon points="20,70 80,70 70,110 30,110"`,
+		`<path d="M 30 130 A 40 40 0 0 1 90 130" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="round"`,
+		`<polyline points="120,140 150,170 180,140" fill="none" stroke="#111111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("результат не содержит %q:\n%s", want, text)
+		}
+	}
+	if !hasGraphicElements(result) {
+		t.Errorf("hasGraphicElements не увидел новые фигуры:\n%s", text)
+	}
+}
+
 // TestSanitizeSVGStripsActiveContent проверяет, что активное содержимое и
 // внешние ссылки отсутствуют в сохранённом рисунке.
 func TestSanitizeSVGStripsActiveContent(t *testing.T) {
