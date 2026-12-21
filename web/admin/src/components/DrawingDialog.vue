@@ -14,7 +14,7 @@ const MIN_POINT_DISTANCE = 0.8
 const MIN_SHAPE_SIZE = 2
 const MAX_HISTORY_STEPS = 50
 const ERASER_WIDTH_FACTOR = 3
-const DEFAULT_CAPTION = 'Рисунок к задаче'
+const DEFAULT_CAPTION = ''
 const CUBOID_DEPTH_FACTOR = 0.25
 const PARALLELOGRAM_SKEW_FACTOR = 0.25
 const TRAPEZOID_TOP_FACTOR = 0.5
@@ -1438,7 +1438,7 @@ onBeforeUnmount(() => {
 
         <label class="drawing-dialog__caption">
           Подпись
-          <input v-model="caption" type="text" :disabled="saving" placeholder="Рисунок к задаче" />
+          <input v-model="caption" type="text" :disabled="saving" />
         </label>
 
         <p v-if="error" class="admin-error" role="alert">

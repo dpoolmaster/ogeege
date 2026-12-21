@@ -628,7 +628,7 @@ func TestCreateManualDrawing(t *testing.T) {
 		}
 	})
 
-	t.Run("подпись по умолчанию", func(t *testing.T) {
+	t.Run("пустая подпись остаётся пустой", func(t *testing.T) {
 		store := newFakeStore()
 		repo := newFakeRepository()
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
@@ -638,14 +638,11 @@ func TestCreateManualDrawing(t *testing.T) {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 
-		if result.Caption != DefaultCaption {
+		if result.Caption != "" {
 			t.Fatalf("подпись = %q", result.Caption)
 		}
-		if result.Markdown != DrawingMarkdown(result.ID) {
-			t.Fatalf("Markdown = %q", result.Markdown)
-		}
 		stored := repo.drawings[result.ID]
-		if stored == nil || stored.Caption != DefaultCaption {
+		if stored == nil || stored.Caption != "" {
 			t.Fatalf("сохранённый рисунок = %+v", stored)
 		}
 	})

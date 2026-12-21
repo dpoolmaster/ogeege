@@ -244,8 +244,8 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 //
 // Клиент присылает готовый SVG; сервер очищает его по allowlist, проверяет
 // размер и наличие графических элементов, сохраняет объект под ключом
-// drawings/<uuid>.svg и запись с источником manual. Подпись нормализуется,
-// пустая заменяется подписью по умолчанию.
+// drawings/<uuid>.svg и запись с источником manual. Подпись нормализуется
+// и может оставаться пустой.
 func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption string, userID uuid.UUID) (*DrawingResult, error) {
 	if len(svg) == 0 {
 		return nil, fmt.Errorf("%w: введите SVG рисунка", ErrInvalid)
@@ -266,9 +266,6 @@ func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption s
 	}
 
 	caption = markdown.NormalizeImageAlt(caption)
-	if caption == "" {
-		caption = DefaultCaption
-	}
 
 	id, err := ids.New()
 	if err != nil {
@@ -481,12 +478,9 @@ func DrawingMarkdown(id uuid.UUID) string {
 }
 
 // DrawingMarkdownFor возвращает Markdown-изображение с экранированной
-// подписью; пустая подпись заменяется подписью по умолчанию.
+// подписью; пустая подпись даёт пустой alt-текст.
 func DrawingMarkdownFor(id uuid.UUID, caption string) string {
-	if markdown.NormalizeImageAlt(caption) == "" {
-		caption = DefaultCaption
-	}
-
+	caption = markdown.NormalizeImageAlt(caption)
 	return "![" + markdown.EscapeImageAlt(caption) + "](" + DrawingURL(id) + ")"
 }
 

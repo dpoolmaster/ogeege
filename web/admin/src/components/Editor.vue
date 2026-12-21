@@ -161,11 +161,21 @@ function insertDrawing({ url, caption }) {
     drawingOpen.value = false
     return
   }
+  const captionText = String(caption || '').trim()
   const chain = editor.value.chain().focus()
   if (drawingSelection) {
     chain.setTextSelection({ from: drawingSelection.from, to: drawingSelection.to })
   }
-  chain.setImage({ src: url, alt: caption || '' }).run()
+  chain.setImage({ src: url, alt: captionText })
+  if (captionText) {
+    // Markdown не выводит alt под изображением: дублируем подпись отдельной
+    // курсивной строкой, как у иллюстраций теории.
+    chain.insertContent({
+      type: 'paragraph',
+      content: [{ type: 'text', text: captionText, marks: [{ type: 'italic' }] }]
+    })
+  }
+  chain.run()
   drawingSelection = null
   drawingOpen.value = false
 }
