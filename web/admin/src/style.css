@@ -2436,6 +2436,8 @@ body {
   padding: 0;
   border: none;
   border-radius: var(--pico-border-radius);
+  /* Ширина всплывающего поля метки; по ней же ограничивается его сдвиг у правого края. */
+  --drawing-text-width: 7rem;
 }
 
 .drawing-dialog::backdrop {
@@ -2485,11 +2487,13 @@ body {
 }
 
 .drawing-dialog__help {
-  width: min(90vw, 34rem);
-  max-height: 80vh;
+  width: min(92vw, 46rem);
+  max-height: 84vh;
   margin: auto;
-  padding: 0.85rem 1rem;
+  padding: 0.9rem 1.1rem;
   overflow-y: auto;
+  /* Поля входят в max-height и width: у popover в top layer box-sizing не наследуется. */
+  box-sizing: border-box;
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
   background: var(--pico-background-color);
@@ -2497,10 +2501,45 @@ body {
   box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.2);
 }
 
+/* Справка разбита на разделы: заголовок, вводная строка и компактный список инструментов. */
+.drawing-dialog__help-section + .drawing-dialog__help-section {
+  margin-top: 0.75rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--pico-muted-border-color);
+}
+
+.drawing-dialog__help h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+
 .drawing-dialog__help p {
-  margin: 0;
+  margin: 0 0 0.35rem;
   font-size: 0.85rem;
   line-height: 1.45;
+}
+
+.drawing-dialog__help ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.drawing-dialog__help li + li {
+  margin-top: 0.2rem;
+}
+
+/* Код в справке не должен разъезжаться по строкам: синтаксис индексов читают целиком. */
+.drawing-dialog__help code {
+  font-size: 0.95em;
+  white-space: nowrap;
+}
+
+.drawing-dialog__help kbd {
+  padding: 0 0.3rem;
+  font-size: 0.85em;
 }
 
 .drawing-dialog__tools {
@@ -2612,12 +2651,19 @@ body {
   outline-offset: 1px;
 }
 
+/* Обёртка задаёт систему координат для поля метки: оно позиционируется в процентах
+   от холста, поэтому остаётся у точки клика при любом размере. */
+.drawing-dialog__canvas-wrap {
+  position: relative;
+  width: 100%;
+  max-width: var(--drawing-max-width);
+  margin: 0 auto;
+}
+
 .drawing-dialog__canvas {
   display: block;
   width: 100%;
-  max-width: var(--drawing-max-width);
   height: auto;
-  margin: 0 auto;
   aspect-ratio: var(--drawing-aspect);
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
@@ -2625,6 +2671,24 @@ body {
   cursor: crosshair;
   touch-action: none;
   overscroll-behavior: contain;
+}
+
+/* Нижний левый угол поля совпадает с точкой клика — она же якорь базовой линии метки. */
+.drawing-dialog__text {
+  position: absolute;
+  z-index: 2;
+  width: var(--drawing-text-width);
+  margin: 0;
+  padding: 0;
+  transform: translateY(-100%);
+}
+
+.drawing-dialog__text-field {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0.15rem 0.4rem;
+  font-size: 0.9rem;
 }
 
 .drawing-dialog__caption {
@@ -2673,6 +2737,11 @@ body {
     height: 18px;
   }
 
+  .drawing-dialog__text-field {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
   .drawing-dialog__group {
     gap: 0.5rem;
   }
@@ -2694,7 +2763,7 @@ body {
     padding: 0.75rem;
   }
 
-  .drawing-dialog__canvas {
+  .drawing-dialog__canvas-wrap {
     max-width: 100%;
   }
 

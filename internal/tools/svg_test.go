@@ -249,6 +249,40 @@ func TestSanitizeSVGMoreVectorShapes(t *testing.T) {
 	}
 }
 
+// TestSanitizeSVGKeepsTextMarks проверяет, что метка ручного холста со всеми
+// атрибутами шрифта выживает в очистке, а выравнивание по точке, не входящее
+// в allowlist, вырезается: метка в сохранённом рисунке остаётся текстом.
+func TestSanitizeSVGKeepsTextMarks(t *testing.T) {
+	source := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">` +
+		`<rect width="320" height="200" fill="#ffffff"/>` +
+		`<text x="40" y="60" font-family="sans-serif" font-size="12" font-style="normal" fill="#c62828">A&amp;B</text>` +
+		`<text x="80" y="90" font-family="sans-serif" font-size="12" fill="#111111" text-anchor="middle" dominant-baseline="central">C</text>` +
+		`</svg>`
+
+	result, err := SanitizeSVG([]byte(source))
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(result)
+	for _, want := range []string{
+		`<text x="40" y="60" font-family="sans-serif" font-size="12" font-style="normal" fill="#c62828">A&amp;B</text>`,
+		`<text x="80" y="90" font-family="sans-serif" font-size="12" fill="#111111">C</text>`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("результат не содержит %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"text-anchor", "dominant-baseline"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("результат содержит %q:\n%s", unwanted, text)
+		}
+	}
+	if !hasGraphicElements(result) {
+		t.Errorf("hasGraphicElements не увидел метку:\n%s", text)
+	}
+}
+
 // TestSanitizeSVGStripsActiveContent проверяет, что активное содержимое и
 // внешние ссылки отсутствуют в сохранённом рисунке.
 func TestSanitizeSVGStripsActiveContent(t *testing.T) {

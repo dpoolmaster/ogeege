@@ -87,6 +87,10 @@ defineProps({
     <template v-else-if="name === 'right-angle'">
       <polyline points="5,5 12,12 19,5" />
     </template>
+    <template v-else-if="name === 'text'">
+      <path d="M5 19L12 5l7 14" />
+      <path d="M8 13h8" />
+    </template>
     <template v-else-if="name === 'undo'">
       <path d="M9 7L4 12l5 5" />
       <path d="M4 12h10a5 5 0 0 1 0 10h-2" />

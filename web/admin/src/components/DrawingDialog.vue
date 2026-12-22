@@ -25,6 +25,14 @@ const OBTUSE_TRIANGLE_HEIGHT_FACTOR = 0.35
 const OBTUSE_TRIANGLE_APEX_FACTOR = 0.35
 const OBTUSE_BASE_OFFSET_FACTOR = 0.35
 const RIGHT_ANGLE_MARKER_SIZE = 9
+// Размер метки — доля высоты холста, поэтому относительный размер одинаков на всех размерах.
+const TEXT_FONT_SIZE_FACTOR = 0.06
+// Гарнитура задаётся явно и на холсте, и в SVG: иначе сохранённый рисунок отрисуется шрифтом зрителя.
+const TEXT_FONT_FAMILY = 'sans-serif'
+// Кегль индекса и его смещение от базовой линии считаются долями базового кегля метки.
+const LABEL_INDEX_SCALE = 0.7
+const LABEL_SUB_SHIFT = 0.28
+const LABEL_SUP_SHIFT = 0.4
 const TRAPEZOID_RIGHT_SHAPES = ['trapezoid-right-left', 'trapezoid-right-right']
 const RIGHT_ANGLE_MARKER_SHAPES = ['triangle-right', 'triangle-right-right', ...TRAPEZOID_RIGHT_SHAPES]
 const TRAPEZOID_FREE = 'trapezoid-free'
@@ -74,7 +82,6 @@ const figureTools = [
   { value: 'triangle-obtuse-base', label: 'Тупоугольный с углом при основании' },
   { value: 'triangle-obtuse-base-right', label: 'Тупоугольный с углом при основании справа' },
   { value: 'ellipse', label: 'Круг/Эллипс' },
-  { value: 'arc', label: 'Дуга' },
   { value: 'cuboid', label: 'Параллелепипед' }
 ]
 const trapezoidTools = [
@@ -83,9 +90,12 @@ const trapezoidTools = [
   { value: 'trapezoid-right-right', label: 'Прямоугольная справа' },
   { value: TRAPEZOID_FREE, label: 'Произвольная' }
 ]
+// Дуга, прямой угол и текст выносятся во вторую строку панели — под строку фигур.
+const secondRowTools = ['arc', RIGHT_ANGLE, 'text']
 const toolLabels = {
   pen: 'Перо',
   eraser: 'Ластик',
+  text: 'Текст',
   line: 'Линия',
   rect: 'Прямоугольник',
   parallelogram: 'Параллелограмм',
@@ -140,6 +150,9 @@ const caption = ref(DEFAULT_CAPTION)
 const penSeen = ref(false)
 const error = ref('')
 const saving = ref(false)
+// Открытое поле ввода метки: якорь, цвет и размер фиксируются в момент клика.
+const textField = ref(null)
+const textFieldElement = ref(null)
 
 const history = ref([[]])
 const historyIndex = ref(0)
@@ -148,9 +161,28 @@ const canUndo = computed(() => historyIndex.value > 0)
 const canRedo = computed(() => historyIndex.value < history.value.length - 1)
 const hasElements = computed(() => elements.value.length > 0)
 const hasDrawable = computed(() =>
-  elements.value.some((element) => element.kind === 'shape' || element.tool === 'pen')
+  elements.value.some(
+    (element) => element.kind === 'shape' || element.kind === 'text' || element.tool === 'pen'
+  )
 )
 const canInsert = computed(() => hasDrawable.value && !saving.value)
+
+// Поле ввода позиционируется в процентах от холста: при смене размера, повороте
+// экрана и виртуальной клавиатуре оно остаётся у точки привязки.
+const textFieldStyle = computed(() => {
+  const field = textField.value
+  if (!field) {
+    return {}
+  }
+  const size = canvasSize.value
+  const left = (field.start.x / size.width) * 100
+  const top = (field.start.y / size.height) * 100
+  return {
+    // У правого края поле сдвигается внутрь, чтобы не появлялась горизонтальная прокрутка.
+    left: `min(${left}%, calc(100% - var(--drawing-text-width)))`,
+    top: `${top}%`
+  }
+})
 
 let resizeObserver = null
 
@@ -168,11 +200,15 @@ function resetState() {
   penSeen.value = false
   error.value = ''
   saving.value = false
+  textField.value = null
   canvasSize.value = { ...DEFAULT_SIZE }
 }
 
 function openDialog() {
   resetState()
+  // Горячие клавиши слушаем на документе: после закрытия поля метки фокус уходит
+  // на body, и события клавиатуры до диалога уже не всплывают.
+  document.addEventListener('keydown', onKeyDown)
   nextTick(() => {
     if (dialog.value && !dialog.value.open) {
       dialog.value.showModal()
@@ -193,16 +229,20 @@ function closeDialog() {
 
 function onDialogClose() {
   resetPendingTrapezoid()
+  textField.value = null
   activePointerId.value = null
   activeElement.value = null
+  document.removeEventListener('keydown', onKeyDown)
   emit('update:open', false)
 }
 
 function onDialogCancel(event) {
-  if (!pendingBase.value) {
+  if (!pendingBase.value && !textField.value) {
     return
   }
+  // Открытое поле ввода перехватывает Esc: рисунок и диалог остаются на месте.
   event.preventDefault()
+  cancelTextField()
   resetPendingTrapezoid()
   redraw()
 }
@@ -311,6 +351,13 @@ function selectSize(size) {
   const scaleY = size.height / current.height
   const scale = (scaleX + scaleY) / 2
   const remap = (element) => {
+    if (element.kind === 'text') {
+      return {
+        ...element,
+        start: { x: element.start.x * scaleX, y: element.start.y * scaleY },
+        fontSize: element.fontSize * scale
+      }
+    }
     const nextWidth = element.width * scale
     if (element.kind === 'trapezoid-base') {
       return {
@@ -425,6 +472,10 @@ function drawElement(context, element) {
     drawShape(context, element)
     return
   }
+  if (element.kind === 'text') {
+    drawText(context, element)
+    return
+  }
   if (element.kind === 'trapezoid-base') {
     context.strokeStyle = element.color
     context.lineWidth = element.width
@@ -436,6 +487,91 @@ function drawElement(context, element) {
     return
   }
   drawStroke(context, element)
+}
+
+// Метка разбирается на фрагменты: `_` даёт нижний индекс, `^` — верхний.
+// Индексом становится группа в фигурных скобках или один следующий символ; пустая
+// группа и маркер без символа остаются обычным текстом, чтобы не терять набранное.
+function labelRuns(text) {
+  const runs = []
+  let base = ''
+  const flushBase = () => {
+    if (base !== '') {
+      runs.push({ text: base, shift: '' })
+      base = ''
+    }
+  }
+
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    const next = text[index + 1]
+    const shift = char === '_' ? 'sub' : char === '^' ? 'sup' : ''
+    if (shift === '' || next === undefined) {
+      base += char
+      index += 1
+      continue
+    }
+
+    let value = next
+    let length = 2
+    if (next === '{') {
+      const end = text.indexOf('}', index + 2)
+      value = end < 0 ? '' : text.slice(index + 2, end)
+      length = end < 0 ? 2 : end - index + 1
+    }
+    if (value === '') {
+      base += char
+      index += 1
+      continue
+    }
+
+    flushBase()
+    runs.push({ text: value, shift })
+    index += length
+  }
+  flushBase()
+
+  return runs.length > 0 ? runs : [{ text, shift: '' }]
+}
+
+function labelRunFontSize(run, fontSize) {
+  return run.shift === '' ? fontSize : fontSize * LABEL_INDEX_SCALE
+}
+
+function labelRunOffsetY(run, fontSize) {
+  if (run.shift === 'sub') {
+    return fontSize * LABEL_SUB_SHIFT
+  }
+  if (run.shift === 'sup') {
+    return -fontSize * LABEL_SUP_SHIFT
+  }
+  return 0
+}
+
+// Ширина фрагмента меряется тем же контекстом, что рисует предпросмотр, поэтому
+// позиции фрагментов в SVG совпадают с холстом.
+function measureLabelRun(text, fontSize) {
+  const context = canvas.value?.getContext('2d')
+  if (!context) {
+    return text.length * fontSize * 0.55
+  }
+  context.font = `${fontSize}px ${TEXT_FONT_FAMILY}`
+  return context.measureText(text).width
+}
+
+function drawText(context, element) {
+  context.fillStyle = element.color
+  // Якорь метки — левый край базовой линии в точке клика; те же координаты уходят в SVG.
+  context.textAlign = 'left'
+  context.textBaseline = 'alphabetic'
+  let x = element.start.x
+  for (const run of labelRuns(element.text)) {
+    const fontSize = labelRunFontSize(run, element.fontSize)
+    context.font = `${fontSize}px ${TEXT_FONT_FAMILY}`
+    context.fillText(run.text, x, element.start.y + labelRunOffsetY(run, element.fontSize))
+    x += context.measureText(run.text).width
+  }
 }
 
 function drawShape(context, shape) {
@@ -579,6 +715,85 @@ function drawStroke(context, stroke) {
   const last = points[points.length - 1]
   context.lineTo(last.x, last.y)
   context.stroke()
+}
+
+function currentTextFontSize() {
+  return canvasSize.value.height * TEXT_FONT_SIZE_FACTOR
+}
+
+// Поле открывается в точке клика. Набранное в предыдущем поле фиксируется,
+// поэтому метки можно ставить подряд, не переключая инструмент.
+function startTextField(event) {
+  event.preventDefault()
+  commitTextField()
+  const point = pointFromEvent(event)
+  textField.value = {
+    start: { x: point.x, y: point.y },
+    color: color.value,
+    fontSize: currentTextFontSize(),
+    value: '',
+    // Blur до автофокуса относится к смене фокуса при клике и не должен закрывать поле.
+    focused: false
+  }
+  nextTick(() => {
+    textFieldElement.value?.focus()
+  })
+  redraw()
+}
+
+function commitTextField() {
+  const field = textField.value
+  if (!field) {
+    return
+  }
+  textField.value = null
+  const text = field.value.trim()
+  if (text === '') {
+    redraw()
+    return
+  }
+  commit([
+    ...elements.value,
+    {
+      kind: 'text',
+      text,
+      color: field.color,
+      fontSize: field.fontSize,
+      start: { ...field.start }
+    }
+  ])
+}
+
+function cancelTextField() {
+  if (!textField.value) {
+    return
+  }
+  textField.value = null
+  redraw()
+  // Фокус возвращается на холст, чтобы горячие клавиши продолжали работать.
+  canvas.value?.focus()
+}
+
+// Подтверждение по Enter: в отличие от потери фокуса, набранное ставится с возвратом
+// фокуса на холст, иначе после закрытия поля клавиатура перестаёт управлять рисунком.
+function submitTextField() {
+  commitTextField()
+  canvas.value?.focus()
+}
+
+function onTextFieldFocus(field) {
+  if (textField.value === field) {
+    field.focused = true
+  }
+}
+
+function onTextFieldBlur(field) {
+  // Blur от смены фокуса при клике по холсту уже обработан обработчиком указателя:
+  // либо поле заменено новым, либо новое поле ещё не получило фокус.
+  if (textField.value !== field || !field.focused) {
+    return
+  }
+  commitTextField()
 }
 
 function pointFromEvent(event) {
@@ -941,6 +1156,11 @@ function onPointerDown(event) {
     return
   }
 
+  if (tool.value === 'text') {
+    startTextField(event)
+    return
+  }
+
   event.preventDefault()
   canvas.value?.setPointerCapture?.(event.pointerId)
   activePointerId.value = event.pointerId
@@ -1183,9 +1403,33 @@ function shapeSVG(element) {
   ].join('')
 }
 
+// SVG разбирается сервером в строгом режиме, поэтому недопустимые в XML символы
+// экранируются уже при сборке рисунка.
+function escapeText(value) {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function textSVG(element) {
+  // Индекс выгружается отдельным <text>: tspan, dy и baseline-shift серверный
+  // allowlist не разрешает, а явные x, y и font-size сохраняются.
+  let x = element.start.x
+  let markup = ''
+  for (const run of labelRuns(element.text)) {
+    const fontSize = labelRunFontSize(run, element.fontSize)
+    const y = element.start.y + labelRunOffsetY(run, element.fontSize)
+    markup += `<text x="${formatNumber(x)}" y="${formatNumber(y)}" font-family="${TEXT_FONT_FAMILY}" font-size="${formatNumber(fontSize)}" fill="${element.color}">${escapeText(run.text)}</text>`
+    x += measureLabelRun(run.text, fontSize)
+  }
+
+  return markup
+}
+
 function elementSVG(element) {
   if (element.kind === 'shape') {
     return shapeSVG(element)
+  }
+  if (element.kind === 'text') {
+    return textSVG(element)
   }
   const strokeColor = element.tool === 'eraser' ? '#ffffff' : element.color
   const lineWidth = element.tool === 'eraser' ? element.width * ERASER_WIDTH_FACTOR : element.width
@@ -1238,6 +1482,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  document.removeEventListener('keydown', onKeyDown)
 })
 </script>
 
@@ -1250,7 +1495,6 @@ onBeforeUnmount(() => {
       @close="onDialogClose"
       @cancel="onDialogCancel"
       @click="onBackdropClick"
-      @keydown="onKeyDown"
     >
       <article>
         <header>
@@ -1269,14 +1513,50 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div id="drawing-dialog-help" popover class="drawing-dialog__help">
-          <p>
-            Нарисуйте схему пером или мышью. Фигуры и обозначения рисуются перетаскиванием: при удержании Shift
-            линия ограничивается углом 45°, прямоугольник становится квадратом, эллипс — кругом, дуга —
-            полуокружностью, а прямой угол выравнивается по шагу 45°. Произвольная трапеция строится двумя
-            перетаскиваниями оснований; Esc отменяет её незавершённое первое основание. Ластик стирает белым
-            цветом, история хранит до 50 шагов, Ctrl+Z (Ctrl+я в русской раскладке) отменяет последний шаг.
-          </p>
+        <div id="drawing-dialog-help" popover class="drawing-dialog__help" aria-label="Справка по рисованию">
+          <section class="drawing-dialog__help-section">
+            <h3>Перо и ластик</h3>
+            <ul>
+              <li><strong>Перо</strong> — свободные штрихи мышью, пальцем или пером.</li>
+              <li><strong>Ластик</strong> — стирает белым цветом с утроенной толщиной.</li>
+              <li>На планшете после первого касания пером касания ладонью игнорируются.</li>
+            </ul>
+          </section>
+
+          <section class="drawing-dialog__help-section">
+            <h3>Фигуры и трапеции</h3>
+            <p>Тяните указатель от начальной точки до конечной; короткое нажатие фигуру не создаёт.</p>
+            <ul>
+              <li><strong>Линия</strong> — от начала до конца перетаскивания.</li>
+              <li><strong>Прямоугольник</strong> и <strong>Круг/Эллипс</strong> — по ограничивающей рамке.</li>
+              <li><strong>Параллелограмм</strong> — верхнее основание сдвинуто вправо; <strong>Ромб</strong> вписан в рамку.</li>
+              <li><strong>Треугольники</strong> — остроугольный, прямоугольный (с маркером прямого угла слева или справа), тупоугольный (сверху или при основании).</li>
+              <li><strong>Параллелепипед</strong> — по передней грани с наклоном задней.</li>
+              <li><strong>Трапеции</strong> — равнобедренная и прямоугольная слева или справа (с маркером прямого угла).</li>
+              <li><strong>Произвольная трапеция</strong> — два перетаскивания оснований; первое ждёт второго.</li>
+            </ul>
+          </section>
+
+          <section class="drawing-dialog__help-section">
+            <h3>Дуга, прямой угол и текст</h3>
+            <ul>
+              <li><strong>Дуга</strong> — по хорде со стрелкой изгиба; сторона изгиба зависит от направления.</li>
+              <li><strong>Прямой угол</strong> — от вершины внутрь угла; маркер — квадратная скобка.</li>
+              <li><strong>Текст</strong> — клик открывает поле ввода, <kbd>Enter</kbd> или клик мимо поля ставит метку, <kbd>Esc</kbd> отменяет ввод, пустая строка метку не добавляет.</li>
+              <li>Индексы: <code>A_1</code> — нижний, <code>x^2</code> — верхний, <code>B_{12}</code> — группой; <code>A_{}</code> индексом не становится.</li>
+            </ul>
+          </section>
+
+          <section class="drawing-dialog__help-section">
+            <h3>Клавиши и общие правила</h3>
+            <ul>
+              <li><kbd>Shift</kbd> — линия и прямой угол по шагу 45°, прямоугольник — квадрат, эллипс — круг, дуга — полуокружность.</li>
+              <li><kbd>Esc</kbd> — отменяет незавершённое основание трапеции или поле ввода метки, диалог не закрывает.</li>
+              <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>Ctrl</kbd>+<kbd>я</kbd>) — отмена; повтор и очистка тоже отменяются, история — до 50 шагов.</li>
+              <li>Холст 654×458, 640×400, 480×320 или 320×200; при смене размера всё пересчитывается.</li>
+              <li>Цвет и толщина инструмент не переключают; ручек редактирования нет — исправление отменой шага.</li>
+            </ul>
+          </section>
         </div>
 
         <div class="drawing-dialog__tools">
@@ -1335,7 +1615,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div class="drawing-dialog__group" role="group" aria-label="Фигуры и обозначения">
+          <div class="drawing-dialog__group" role="group" aria-label="Фигуры и трапеции">
             <button
               v-for="item in figureTools"
               :key="item.value"
@@ -1362,16 +1642,21 @@ onBeforeUnmount(() => {
             >
               <ToolIcon :name="item.value" />
             </button>
+          </div>
+
+          <div class="drawing-dialog__group" role="group" aria-label="Дуга, прямой угол и текст">
             <button
+              v-for="name in secondRowTools"
+              :key="name"
               type="button"
               class="secondary drawing-dialog__tool drawing-dialog__icon"
-              :aria-label="toolLabels[RIGHT_ANGLE]"
-              :title="toolLabels[RIGHT_ANGLE]"
-              :aria-pressed="tool === RIGHT_ANGLE"
+              :aria-label="toolLabels[name]"
+              :title="toolLabels[name]"
+              :aria-pressed="tool === name"
               :disabled="saving"
-              @click="selectTool(RIGHT_ANGLE)"
+              @click="selectTool(name)"
             >
-              <ToolIcon :name="RIGHT_ANGLE" />
+              <ToolIcon :name="name" />
             </button>
           </div>
 
@@ -1420,21 +1705,45 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <canvas
-          ref="canvas"
-          class="drawing-dialog__canvas"
+        <div
+          class="drawing-dialog__canvas-wrap"
           :style="{
             '--drawing-aspect': `${canvasSize.width} / ${canvasSize.height}`,
             '--drawing-max-width': `calc(58vh * ${canvasSize.width} / ${canvasSize.height})`
           }"
-          aria-label="Холст для рисования"
-          :aria-busy="saving"
-          @pointerdown="onPointerDown"
-          @pointermove="onPointerMove"
-          @pointerup="finishElement"
-          @pointercancel="onPointerCancel"
-          @lostpointercapture="finishElement"
-        ></canvas>
+        >
+          <canvas
+            ref="canvas"
+            class="drawing-dialog__canvas"
+            tabindex="0"
+            aria-label="Холст для рисования"
+            :aria-busy="saving"
+            @pointerdown="onPointerDown"
+            @pointermove="onPointerMove"
+            @pointerup="finishElement"
+            @pointercancel="onPointerCancel"
+            @lostpointercapture="finishElement"
+          ></canvas>
+          <form
+            v-if="textField"
+            class="drawing-dialog__text"
+            :style="textFieldStyle"
+            @submit.prevent="submitTextField"
+          >
+            <input
+              ref="textFieldElement"
+              v-model="textField.value"
+              type="text"
+              class="drawing-dialog__text-field"
+              aria-label="Текст метки"
+              autocomplete="off"
+              :disabled="saving"
+              @focus="onTextFieldFocus(textField)"
+              @blur="onTextFieldBlur(textField)"
+              @keydown.esc.prevent.stop="cancelTextField"
+            />
+          </form>
+        </div>
 
         <label class="drawing-dialog__caption">
           Подпись
