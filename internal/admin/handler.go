@@ -145,6 +145,10 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/fop/import/preview", h.previewFopImport)
 	group.POST("/fop/import/apply", h.applyFopImport)
 
+	group.GET("/kim-fop-links", h.getKimFopLinks)
+	group.POST("/kim-fop-links/preview", h.previewKimFopLinksImport)
+	group.POST("/kim-fop-links/apply", h.applyKimFopLinksImport)
+
 	group.GET("/score-scales", h.listScoreScales)
 	group.PUT("/score-scales/:examYearId", h.replaceScoreScales)
 
@@ -460,8 +464,14 @@ func (h *Handler) listKimNumbers(c *gin.Context) {
 		h.writeError(c, err)
 		return
 	}
+	fopCodes, err := h.content.ListKimFopCodes(c.Request.Context(), filter.ExamYearID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
 	responses := toKimNumberResponses(items)
 	attachKimTopicCodes(responses, codes)
+	attachKimFopCodes(responses, fopCodes)
 	c.JSON(http.StatusOK, gin.H{"items": responses, "next_cursor": nextCursor(len(items), filter.Limit, kimNumberIDs(items))})
 }
 
@@ -2589,6 +2599,78 @@ func (h *Handler) applyFopImport(c *gin.Context) {
 	c.JSON(http.StatusOK, toFopImportResultResponse(result))
 }
 
+func (h *Handler) getKimFopLinks(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	examYearID, ok := parseUUID(c.Query("exam_year_id"))
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	view, err := h.service.GetKimFopLinks(c.Request.Context(), actor, examYearID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKimFopLinksViewResponse(view))
+}
+
+func (h *Handler) previewKimFopLinksImport(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filename, data, ok := h.kimFopUpload(c)
+	if !ok {
+		return
+	}
+	examYearID, ok := parseUUID(c.PostForm("exam_year_id"))
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	preview, err := h.service.PreviewKimFopLinksImport(c.Request.Context(), actor, examYearID, filename, data)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKimFopPreviewResponse(preview))
+}
+
+func (h *Handler) applyKimFopLinksImport(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filename, data, ok := h.kimFopUpload(c)
+	if !ok {
+		return
+	}
+	examYearID, ok := parseUUID(c.PostForm("exam_year_id"))
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите учебный год", map[string]string{"exam_year_id": "обязательное поле"})
+		return
+	}
+	sourceHash, err := hex.DecodeString(strings.TrimSpace(c.PostForm("source_hash")))
+	if err != nil || len(sourceHash) == 0 {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Некорректный хеш файла", map[string]string{"source_hash": "ожидается hex-строка"})
+		return
+	}
+	fopDocumentID, ok := parseUUID(c.PostForm("fop_document_id"))
+	if !ok {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Укажите редакцию ФОП", map[string]string{"fop_document_id": "обязательное поле"})
+		return
+	}
+	result, err := h.service.ApplyKimFopLinksImport(c.Request.Context(), actor, examYearID, filename, data, sourceHash, fopDocumentID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKimFopApplyResponse(result))
+}
+
 func (h *Handler) fopPatch(c *gin.Context) (map[string]json.RawMessage, bool) {
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	if err != nil {
@@ -2605,6 +2687,14 @@ func (h *Handler) fopPatch(c *gin.Context) (map[string]json.RawMessage, bool) {
 }
 
 func (h *Handler) fopUpload(c *gin.Context) (string, []byte, bool) {
+	return h.uploadJSONFile(c, MaxFopImportBytes, "выберите JSON-файл главы")
+}
+
+func (h *Handler) kimFopUpload(c *gin.Context) (string, []byte, bool) {
+	return h.uploadJSONFile(c, MaxKimFopImportBytes, "выберите JSON-файл связей")
+}
+
+func (h *Handler) uploadJSONFile(c *gin.Context, maxBytes int64, fileHint string) (string, []byte, bool) {
 	header, err := c.FormFile("file")
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
@@ -2612,33 +2702,33 @@ func (h *Handler) fopUpload(c *gin.Context) (string, []byte, bool) {
 			httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
 			return "", nil, false
 		}
-		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Файл обязателен", map[string]string{"file": "выберите JSON-файл главы"})
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Файл обязателен", map[string]string{"file": fileHint})
 		return "", nil, false
 	}
 	if header.Size <= 0 {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Файл пуст", map[string]string{"file": "файл не должен быть пустым"})
 		return "", nil, false
 	}
-	if header.Size > MaxFopImportBytes {
+	if header.Size > maxBytes {
 		httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
 		return "", nil, false
 	}
 	file, err := header.Open()
 	if err != nil {
-		h.logger.Error("не удалось открыть загруженный файл ФОП", "error", err)
+		h.logger.Error("не удалось открыть загруженный файл", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
 		return "", nil, false
 	}
 	defer func() {
 		_ = file.Close()
 	}()
-	data, err := io.ReadAll(io.LimitReader(file, MaxFopImportBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
-		h.logger.Error("не удалось прочитать загруженный файл ФОП", "error", err)
+		h.logger.Error("не удалось прочитать загруженный файл", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
 		return "", nil, false
 	}
-	if int64(len(data)) > MaxFopImportBytes {
+	if int64(len(data)) > maxBytes {
 		httpserver.AbortWithError(c, http.StatusRequestEntityTooLarge, "bad_request", "Файл слишком большой")
 		return "", nil, false
 	}
@@ -2650,11 +2740,14 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 	var validationErr *content.ValidationError
 	var deleteConflict *content.DeleteConflictError
 	var codeConflict *content.CodeConflictError
+	var fopLinkConflict *content.FopLinkConflictError
 	switch {
 	case errors.As(err, &deleteConflict):
 		httpserver.AbortWithDetails(c, http.StatusConflict, "conflict", deleteConflict.Message, relatedDetails(deleteConflict.Related))
 	case errors.As(err, &codeConflict):
 		httpserver.AbortWithFields(c, http.StatusConflict, "conflict", codeConflict.Message, map[string]string{codeConflict.Field: codeConflict.Message})
+	case errors.As(err, &fopLinkConflict):
+		httpserver.AbortWithFields(c, http.StatusConflict, "conflict", fopLinkConflict.Message, map[string]string{fopLinkConflict.Field: fopLinkConflict.Message})
 	case errors.As(err, &validationErr):
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", validationErr.Message, map[string]string{validationErr.Field: validationErr.Message})
 	case errors.Is(err, content.ErrConflict):

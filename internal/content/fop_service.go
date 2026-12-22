@@ -212,6 +212,9 @@ func (s *Service) ApplyFopImport(ctx context.Context, filename string, data, exp
 			if !confirmOverwrite {
 				return invalid("confirm_overwrite", "Файл главы отличается от сохранённого: подтвердите перезапись")
 			}
+			if err := s.ensureFopChapterLinksPreserved(ctx, q, document.ID, chapterNode.ID, parsed); err != nil {
+				return err
+			}
 			if err := s.repo.DeleteFopChapterSubtree(ctx, q, document.ID, chapterNode.ID); err != nil {
 				return err
 			}
@@ -385,6 +388,20 @@ func (s *Service) UpdateFopNode(ctx context.Context, id uuid.UUID, patch FopNode
 	}
 	if updated.Kind != "" && !updated.Kind.Valid() {
 		return nil, invalid("kind", "вид абзаца должен быть body или amendment_note")
+	}
+
+	if updated.Code != node.Code {
+		refs, err := s.repo.ListKimContentLinkRefs(ctx, s.db, node.DocumentID, node.Code)
+		if err != nil {
+			return nil, err
+		}
+		if len(refs) > 0 {
+			return nil, &FopLinkConflictError{
+				Field:   "code",
+				Message: "Изменение кода узла запрещено: " + formatFopLinkRefs(refs),
+				Refs:    refs,
+			}
+		}
 	}
 
 	updated.UpdatedAt = s.clock.Now()
@@ -608,6 +625,117 @@ func sortedFieldNames(fields map[string]json.RawMessage) []string {
 	sort.Strings(names)
 
 	return names
+}
+
+func (s *Service) ensureFopChapterLinksPreserved(ctx context.Context, q db.Querier, documentID, chapterNodeID uuid.UUID, parsed *FopParsedChapter) error {
+	nodes, err := s.repo.ListFopChapterNodes(ctx, q, documentID, chapterNodeID)
+	if err != nil {
+		return err
+	}
+	oldCodes := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		if node.Code != "" {
+			oldCodes[node.Code] = struct{}{}
+		}
+	}
+	if len(oldCodes) == 0 {
+		return nil
+	}
+	refs, err := s.repo.ListKimContentLinkRefs(ctx, q, documentID, "")
+	if err != nil {
+		return err
+	}
+	var usedRefs []KimFopLinkRef
+	for _, ref := range refs {
+		if _, ok := oldCodes[ref.ContentCode]; ok {
+			usedRefs = append(usedRefs, ref)
+		}
+	}
+	if len(usedRefs) == 0 {
+		return nil
+	}
+	incomingCounts := make(map[string]int, len(parsed.Nodes))
+	for _, node := range parsed.Nodes {
+		if node.Code != "" {
+			incomingCounts[node.Code]++
+		}
+	}
+	affectedCodes := make(map[string]struct{})
+	for _, ref := range usedRefs {
+		if incomingCounts[ref.ContentCode] != 1 {
+			affectedCodes[ref.ContentCode] = struct{}{}
+		}
+	}
+	if len(affectedCodes) == 0 {
+		return nil
+	}
+	affectedRefs := make([]KimFopLinkRef, 0)
+	for _, ref := range usedRefs {
+		if _, ok := affectedCodes[ref.ContentCode]; ok {
+			affectedRefs = append(affectedRefs, ref)
+		}
+	}
+
+	return &FopLinkConflictError{
+		Field:   "chapter",
+		Message: "Перезапись главы запрещена: используемые коды не сохранены однозначно в новой версии главы. " + formatFopLinkRefs(affectedRefs),
+		Refs:    affectedRefs,
+	}
+}
+
+func formatFopLinkRefs(refs []KimFopLinkRef) string {
+	type yearKey struct {
+		code string
+		year int
+	}
+	numbersByYear := make(map[yearKey]map[int]struct{})
+	codes := make(map[string]struct{})
+	for _, ref := range refs {
+		codes[ref.ContentCode] = struct{}{}
+		key := yearKey{code: ref.ContentCode, year: ref.Year}
+		if numbersByYear[key] == nil {
+			numbersByYear[key] = make(map[int]struct{})
+		}
+		numbersByYear[key][ref.KimNumber] = struct{}{}
+	}
+	sortedCodes := make([]string, 0, len(codes))
+	for code := range codes {
+		sortedCodes = append(sortedCodes, code)
+	}
+	sort.Strings(sortedCodes)
+
+	parts := make([]string, 0, len(sortedCodes))
+	for _, code := range sortedCodes {
+		years := make([]int, 0)
+		seenYears := make(map[int]struct{})
+		for key := range numbersByYear {
+			if key.code != code {
+				continue
+			}
+			if _, ok := seenYears[key.year]; ok {
+				continue
+			}
+			seenYears[key.year] = struct{}{}
+			years = append(years, key.year)
+		}
+		sort.Ints(years)
+		yearParts := make([]string, 0, len(years))
+		for _, year := range years {
+			numbers := make([]int, 0, len(numbersByYear[yearKey{code: code, year: year}]))
+			for number := range numbersByYear[yearKey{code: code, year: year}] {
+				numbers = append(numbers, number)
+			}
+			sort.Ints(numbers)
+			labels := make([]string, 0, len(numbers))
+			for _, number := range numbers {
+				labels = append(labels, fmt.Sprintf("№%d", number))
+			}
+			yearParts = append(yearParts, fmt.Sprintf("%d/%d — %s", year-1, year, strings.Join(labels, ", ")))
+		}
+		parts = append(parts, fmt.Sprintf("код %q: %s", code, strings.Join(yearParts, "; ")))
+	}
+
+	return strings.Join(parts, "; ")
 }
 
 func fopChapterFromNode(node FopNode) FopChapter {

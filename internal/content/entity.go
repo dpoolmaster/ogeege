@@ -214,6 +214,29 @@ type KimTopicCode struct {
 	Code        string
 }
 
+// KimFopCode — код элемента содержания ФОП, связанный с номером КИМ.
+// Hierarchy содержит путь от корня документа до связанного кода и его подпункты.
+type KimFopCode struct {
+	KimNumberID uuid.UUID
+	Code        string
+	Title       string
+	Hierarchy   []KimFopHierarchyNode
+}
+
+// KimFopHierarchyNode — узел иерархии ФОП для связанного кода.
+// Depth отсчитывается от корня документа (0 — корень), IsTarget отмечает сам код.
+type KimFopHierarchyNode struct {
+	ID       uuid.UUID
+	NodeType FopNodeType
+	Code     string
+	Heading  string
+	Title    string
+	Text     string
+	Caption  string
+	Depth    int
+	IsTarget bool
+}
+
 // Theory — версия теоретического материала темы.
 type Theory struct {
 	ID        uuid.UUID

@@ -14,12 +14,16 @@ const html = ref('')
 const error = ref('')
 const loading = ref(false)
 
+const routeSections = {
+  'kim-fop-links': 'admin-kim-fop'
+}
+
 function sectionId() {
   if (props.section) {
     return props.section
   }
   const segment = route.path.split('/').filter(Boolean)[0] || ''
-  return segment ? 'admin-' + segment : ''
+  return routeSections[segment] || (segment ? 'admin-' + segment : '')
 }
 
 async function open() {

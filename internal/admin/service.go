@@ -52,6 +52,7 @@ type ContentAdmin interface {
 	DeleteKimNumber(ctx context.Context, id uuid.UUID) error
 	ListKimTopics(ctx context.Context, kimNumberID uuid.UUID) ([]content.KimTopic, error)
 	ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimTopicCode, error)
+	ListKimFopCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimFopCode, error)
 	SetKimTopics(ctx context.Context, kimNumberID uuid.UUID, topics []content.KimTopicInput) ([]content.KimTopic, error)
 	TransferKimTopicsToSubtopics(ctx context.Context, in content.KimTopicTransferInput) ([]content.KimTopic, error)
 
@@ -141,6 +142,10 @@ type ContentAdmin interface {
 	ApplyFopImport(ctx context.Context, filename string, data, expectedHash []byte, confirmOverwrite bool) (*content.FopImportResult, error)
 	UpdateFopNode(ctx context.Context, id uuid.UUID, patch content.FopNodePatch) (*content.FopNode, error)
 	UpdateFopTableRow(ctx context.Context, id uuid.UUID, patch content.FopTableRowPatch) (*content.FopTableRow, error)
+
+	GetKimFopLinks(ctx context.Context, examYearID uuid.UUID) (*content.KimFopLinksView, error)
+	PreviewKimFopLinksImport(ctx context.Context, examYearID uuid.UUID, filename string, data []byte) (*content.KimFopLinksPreview, error)
+	ApplyKimFopLinksImport(ctx context.Context, examYearID uuid.UUID, filename string, data, expectedHash []byte, expectedDocumentID uuid.UUID) (*content.KimFopLinksApplyResult, error)
 }
 
 // UserAdmin описывает административные операции над пользователями.
@@ -1662,6 +1667,81 @@ func (s *Service) UpdateFopTableRow(ctx context.Context, actor Actor, id uuid.UU
 	s.recordAudit(ctx, actor, "update", "fop_row", &id, nil, row)
 
 	return row, nil
+}
+
+// kimFopLinksAuditResult — результат попытки предпросмотра или применения связей
+// для журнала аудита.
+type kimFopLinksAuditResult struct {
+	ExamYearID       uuid.UUID  `json:"exam_year_id"`
+	Success          bool       `json:"success"`
+	Error            string     `json:"error,omitempty"`
+	FopDocumentID    *uuid.UUID `json:"fop_document_id,omitempty"`
+	LinkCount        int        `json:"link_count"`
+	Added            int        `json:"added"`
+	Removed          int        `json:"removed"`
+	Unchanged        bool       `json:"unchanged"`
+	ValidationErrors int        `json:"validation_errors"`
+}
+
+// GetKimFopLinks возвращает связи номеров КИМ с кодами ФОП за учебный год.
+func (s *Service) GetKimFopLinks(ctx context.Context, actor Actor, examYearID uuid.UUID) (*content.KimFopLinksView, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	return s.content.GetKimFopLinks(ctx, examYearID)
+}
+
+// PreviewKimFopLinksImport проверяет файл связей и пишет аудит попытки.
+func (s *Service) PreviewKimFopLinksImport(ctx context.Context, actor Actor, examYearID uuid.UUID, filename string, data []byte) (*content.KimFopLinksPreview, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	preview, err := s.content.PreviewKimFopLinksImport(ctx, examYearID, filename, data)
+	if err != nil {
+		s.recordAudit(ctx, actor, "preview", "kim_fop_links", &examYearID, nil,
+			kimFopLinksAuditResult{ExamYearID: examYearID, Success: false, Error: err.Error()})
+		return nil, err
+	}
+	var documentID *uuid.UUID
+	if preview.FopDocument != nil {
+		id := preview.FopDocument.ID
+		documentID = &id
+	}
+	s.recordAudit(ctx, actor, "preview", "kim_fop_links", &examYearID, nil, kimFopLinksAuditResult{
+		ExamYearID: examYearID, Success: true, FopDocumentID: documentID,
+		LinkCount: preview.LinkCount, Added: len(preview.Added), Removed: len(preview.Removed),
+		Unchanged: preview.Unchanged, ValidationErrors: len(preview.Errors),
+	})
+
+	return preview, nil
+}
+
+// ApplyKimFopLinksImport применяет снимок связей и пишет аудит попытки.
+func (s *Service) ApplyKimFopLinksImport(ctx context.Context, actor Actor, examYearID uuid.UUID, filename string, data, expectedHash []byte, expectedDocumentID uuid.UUID) (*content.KimFopLinksApplyResult, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	result, err := s.content.ApplyKimFopLinksImport(ctx, examYearID, filename, data, expectedHash, expectedDocumentID)
+	if err != nil {
+		s.recordAudit(ctx, actor, "apply", "kim_fop_links", &examYearID, nil,
+			kimFopLinksAuditResult{ExamYearID: examYearID, Success: false, Error: err.Error()})
+		return nil, err
+	}
+	var documentID *uuid.UUID
+	if result.FopDocument != nil {
+		id := result.FopDocument.ID
+		documentID = &id
+	}
+	s.recordAudit(ctx, actor, "apply", "kim_fop_links", &examYearID, nil, kimFopLinksAuditResult{
+		ExamYearID: examYearID, Success: true, FopDocumentID: documentID,
+		LinkCount: result.LinkCount, Added: len(result.Added), Removed: len(result.Removed),
+		Unchanged: result.Unchanged,
+	})
+
+	return result, nil
 }
 
 func (s *Service) recordAudit(ctx context.Context, actor Actor, action, entity string, entityID *uuid.UUID, before, after any) {

@@ -389,6 +389,8 @@ func run() error {
 			"/api/admin/tools/drawings/manual": storage.MaxUploadRequestBytes,
 			"/api/admin/fop/import/preview":    admin.MaxFopImportBytes + (1 << 20),
 			"/api/admin/fop/import/apply":      admin.MaxFopImportBytes + (1 << 20),
+			"/api/admin/kim-fop-links/preview": admin.MaxKimFopImportBytes + (1 << 20),
+			"/api/admin/kim-fop-links/apply":   admin.MaxKimFopImportBytes + (1 << 20),
 		},
 		RouteWriteLimits: routeWriteLimits(cfg),
 		Pinger:           pool,

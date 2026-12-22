@@ -2773,3 +2773,92 @@ body {
     padding: 0.65rem 0.75rem;
   }
 }
+
+.kim-fop-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.kim-fop-codes code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.admin-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.admin-confirm input {
+  width: auto;
+  margin: 0;
+}
+
+.kim-number-row {
+  cursor: pointer;
+}
+
+.kim-number-row--expanded td {
+  border-bottom: 0;
+}
+
+.kim-number-cell {
+  vertical-align: top;
+}
+
+.kim-number-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.kim-number-toggle {
+  width: auto;
+  margin: 0;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+
+.kim-number-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.kim-number-details-row td {
+  padding: 0.75rem 1rem;
+  background: var(--pico-form-element-background-color);
+}
+
+.kim-fop-hierarchy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.kim-fop-hierarchy__code {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--pico-muted-border-color);
+}
+
+.kim-fop-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.kim-fop-tree__node {
+  margin: 0.1rem 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.kim-fop-tree__node--target {
+  font-weight: 600;
+}

@@ -40,7 +40,12 @@ func TestRegistryCompleteness(t *testing.T) {
 		})
 	}
 
-	if len(seen) != 25 {
-		t.Fatalf("разделов в реестре = %d, ожидалось 25", len(seen))
+	if len(seen) != 26 {
+		t.Fatalf("разделов в реестре = %d, ожидалось 26", len(seen))
+	}
+	if section, ok := Lookup("admin-kim-fop"); !ok {
+		t.Fatal("раздел admin-kim-fop не зарегистрирован")
+	} else if section.Title != "Связи КИМ и ФОП" || len(section.Roles) != 2 {
+		t.Fatalf("раздел admin-kim-fop = %+v", section)
 	}
 }

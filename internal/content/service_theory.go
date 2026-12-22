@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
 )
 
@@ -237,7 +238,7 @@ func (s *Service) ListPublishedTheory(ctx context.Context, examID, examYearID uu
 	var kims []KimNumber
 	var links []KimTopic
 	if examYearID != uuid.Nil {
-		kims, err = s.listKimNumbersForYear(ctx, examYearID)
+		kims, err = s.listKimNumbersForYear(ctx, s.db, examYearID)
 		if err != nil {
 			return nil, err
 		}
@@ -340,12 +341,12 @@ func selectPrimaryKim(links []KimTopic, kims map[uuid.UUID]KimNumber) (KimTopic,
 	return best, bestKim, found
 }
 
-func (s *Service) listKimNumbersForYear(ctx context.Context, examYearID uuid.UUID) ([]KimNumber, error) {
+func (s *Service) listKimNumbersForYear(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]KimNumber, error) {
 	const limit = 200
 	var result []KimNumber
 	cursor := uuid.Nil
 	for {
-		page, err := s.repo.ListKimNumbers(ctx, s.db, KimNumberFilter{
+		page, err := s.repo.ListKimNumbers(ctx, q, KimNumberFilter{
 			Cursor: cursor, ExamYearID: &examYearID, Limit: limit,
 		})
 		if err != nil {

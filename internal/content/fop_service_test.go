@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,6 +20,18 @@ type fopEditRepo struct {
 	row         *FopTableRow
 	updatedNode *FopNode
 	updatedRow  *FopTableRow
+	linkRefs    []KimFopLinkRef
+}
+
+func (r *fopEditRepo) ListKimContentLinkRefs(_ context.Context, _ db.Querier, _ uuid.UUID, code string) ([]KimFopLinkRef, error) {
+	var result []KimFopLinkRef
+	for _, ref := range r.linkRefs {
+		if code != "" && ref.ContentCode != code {
+			continue
+		}
+		result = append(result, ref)
+	}
+	return result, nil
 }
 
 func (r *fopEditRepo) GetFopNode(context.Context, db.Querier, uuid.UUID) (*FopNode, error) {
@@ -168,6 +181,43 @@ func TestUpdateFopNodeValidByType(t *testing.T) {
 				t.Fatalf("служебные поля изменены: %+v", repo.updatedNode)
 			}
 		})
+	}
+}
+
+func TestUpdateFopNodeLinkedCodeConflict(t *testing.T) {
+	repo, original, service := newFopEditFixture(FopNodeSection)
+	examYearID := uuid.Must(uuid.NewV7())
+	repo.linkRefs = []KimFopLinkRef{
+		{ContentCode: "19.1", ExamYearID: examYearID, Year: 2027, KimNumber: 1},
+		{ContentCode: "19.1", ExamYearID: examYearID, Year: 2027, KimNumber: 2},
+	}
+
+	_, err := service.UpdateFopNode(context.Background(), original.ID, fopPatch(map[string]any{"code": "19.1.1"}))
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("ожидался конфликт, получено %v", err)
+	}
+	var conflict *FopLinkConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("ожидалась FopLinkConflictError, получено %T", err)
+	}
+	if conflict.Field != "code" || len(conflict.Refs) != 2 {
+		t.Fatalf("конфликт = %+v", conflict)
+	}
+	for _, fragment := range []string{"код \"19.1\"", "2026/2027", "№1", "№2"} {
+		if !strings.Contains(conflict.Message, fragment) {
+			t.Fatalf("в сообщении конфликта нет %q: %s", fragment, conflict.Message)
+		}
+	}
+	if repo.updatedNode != nil {
+		t.Fatal("при конфликте код узла изменён")
+	}
+
+	updated, err := service.UpdateFopNode(context.Background(), original.ID, fopPatch(map[string]any{"heading": "Новый заголовок"}))
+	if err != nil {
+		t.Fatalf("изменение остальных полей: %v", err)
+	}
+	if updated.Code != "19.1" || updated.Heading != "Новый заголовок" || repo.updatedNode == nil {
+		t.Fatalf("узел = %+v", updated)
 	}
 }
 

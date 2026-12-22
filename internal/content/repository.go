@@ -29,6 +29,7 @@ type Repository interface {
 	UpdateExamYear(ctx context.Context, q db.Querier, year *ExamYear) error
 	GetExamYear(ctx context.Context, q db.Querier, id uuid.UUID) (*ExamYear, error)
 	GetExamYearByYear(ctx context.Context, q db.Querier, examID uuid.UUID, year int) (*ExamYear, error)
+	LockExamYear(ctx context.Context, q db.Querier, id uuid.UUID) error
 	GetLatestPublishedExamYear(ctx context.Context, q db.Querier, examID uuid.UUID) (*ExamYear, error)
 	ListExamYears(ctx context.Context, q db.Querier, filter ExamYearFilter) ([]ExamYear, error)
 	SetExamYearStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error
@@ -67,6 +68,7 @@ type Repository interface {
 	ListKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) ([]KimTopic, error)
 	ListKimTopicsByExamYear(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]KimTopic, error)
 	ListKimTopicCodes(ctx context.Context, q db.Querier, examYearID *uuid.UUID) ([]KimTopicCode, error)
+	ListKimFopCodes(ctx context.Context, q db.Querier, examYearID *uuid.UUID) ([]KimFopCode, error)
 	GetKimTopic(ctx context.Context, q db.Querier, kimNumberID, topicID uuid.UUID) (*KimTopic, error)
 
 	CreateTheory(ctx context.Context, q db.Querier, theory *Theory) error
@@ -166,6 +168,11 @@ type Repository interface {
 	UpdateFopChapterSourceHash(ctx context.Context, q db.Querier, nodeID uuid.UUID, hash []byte, now time.Time) error
 	UpdateFopNodeFields(ctx context.Context, q db.Querier, node *FopNode) error
 	UpdateFopTableRowFields(ctx context.Context, q db.Querier, row *FopTableRow) error
+
+	ListKimContentElements(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]KimContentElement, error)
+	ReplaceKimContentElements(ctx context.Context, q db.Querier, examYearID uuid.UUID, elements []KimContentElement) error
+	ListFopCodeOccurrences(ctx context.Context, q db.Querier, codes []string) ([]KimFopCodeOccurrence, error)
+	ListKimContentLinkRefs(ctx context.Context, q db.Querier, documentID uuid.UUID, code string) ([]KimFopLinkRef, error)
 
 	UpsertExternalTask(ctx context.Context, q db.Querier, task *ExternalTask) error
 	GetExternalTask(ctx context.Context, q db.Querier, id uuid.UUID) (*ExternalTask, error)

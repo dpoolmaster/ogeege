@@ -7,6 +7,7 @@ import { loadAllTopics, topicOptionLabel } from '../topics'
 const items = ref([])
 const examYears = ref([])
 const exams = ref([])
+const expandedRows = ref(new Set())
 const error = ref('')
 const actionError = ref('')
 const actionDetails = ref([])
@@ -87,6 +88,33 @@ function examIDForYear(yearID) {
 
 function topicLabel(topic) {
   return topic.code ? topicOptionLabel(topic) : topic.title
+}
+
+function isExpanded(id) {
+  return expandedRows.value.has(id)
+}
+
+function toggleExpanded(id) {
+  const next = new Set(expandedRows.value)
+  if (next.has(id)) {
+    next.delete(id)
+  } else {
+    next.add(id)
+  }
+  expandedRows.value = next
+}
+
+function fopNodeLabel(node) {
+  const code = String(node.code || '').trim()
+  const text = String(node.title || node.heading || node.text || node.caption || '').trim()
+  if (code && text) {
+    return text.startsWith(code) ? text : `${code} — ${text}`
+  }
+  return code || text || 'Без названия'
+}
+
+function hierarchyFromSecondLevel(fopCode) {
+  return (fopCode.hierarchy || []).filter((node) => node.depth > 0)
 }
 
 function toggleTopic(topic, checked) {
@@ -218,25 +246,74 @@ onMounted(() => {
     </label>
     <button type="submit">Создать</button>
   </form>
-  <table>
-    <thead>
-      <tr><th>Год</th><th>Номер</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Темы</th><th></th></tr>
-    </thead>
-    <tbody>
-      <tr v-for="item in items" :key="item.id">
-        <td>{{ examYearLabels[item.exam_year_id] || item.exam_year_id }}</td>
-        <td>{{ item.number }}</td>
-        <td>{{ item.part }}</td>
-        <td>{{ item.answer_type }}</td>
-        <td>{{ item.max_primary_score }}</td>
-        <td>
-          <button type="button" class="secondary" @click="openTopics(item)">Темы</button>
-          <p v-if="item.topic_codes?.length" class="admin-hint kim-topic-codes">{{ item.topic_codes.join(', ') }}</p>
-        </td>
-        <td><button class="secondary" @click="remove(item)">Удалить</button></td>
-      </tr>
-    </tbody>
-  </table>
+  <div class="admin-table-scroll">
+    <table>
+      <thead>
+        <tr><th>Номер</th><th>Год</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Темы</th><th></th></tr>
+      </thead>
+      <tbody>
+        <template v-for="item in items" :key="item.id">
+          <tr
+            class="kim-number-row"
+            :class="{ 'kim-number-row--expanded': isExpanded(item.id) }"
+            @click="toggleExpanded(item.id)"
+          >
+            <td class="kim-number-cell">
+              <div class="kim-number-head">
+                <button
+                  type="button"
+                  class="secondary kim-number-toggle"
+                  :aria-expanded="isExpanded(item.id) ? 'true' : 'false'"
+                  :aria-label="isExpanded(item.id) ? `Свернуть иерархию ФОП для номера ${item.number}` : `Раскрыть иерархию ФОП для номера ${item.number}`"
+                  @click.stop="toggleExpanded(item.id)"
+                >
+                  {{ isExpanded(item.id) ? '▾' : '▸' }}
+                </button>
+                <span class="kim-number-value">{{ item.number }}</span>
+              </div>
+            </td>
+            <td>{{ examYearLabels[item.exam_year_id] || item.exam_year_id }}</td>
+            <td>{{ item.part }}</td>
+            <td>{{ item.answer_type }}</td>
+            <td>{{ item.max_primary_score }}</td>
+            <td>
+              <button type="button" class="secondary" @click.stop="openTopics(item)">Темы</button>
+              <p v-if="item.topic_codes?.length" class="admin-hint kim-topic-codes">{{ item.topic_codes.join(', ') }}</p>
+            </td>
+            <td><button type="button" class="secondary" @click.stop="remove(item)">Удалить</button></td>
+          </tr>
+          <tr v-if="isExpanded(item.id)" class="kim-number-details-row">
+            <td colspan="7">
+              <div v-if="item.fop_codes?.length" class="kim-fop-hierarchy">
+                <div v-for="fopCode in item.fop_codes" :key="fopCode.code" class="kim-fop-hierarchy__code">
+                  <ol
+                    v-if="hierarchyFromSecondLevel(fopCode).length"
+                    class="kim-fop-tree"
+                    :aria-label="`Иерархия кода ${fopCode.code}`"
+                  >
+                    <li
+                      v-for="node in hierarchyFromSecondLevel(fopCode)"
+                      :key="node.id"
+                      class="kim-fop-tree__node"
+                      :class="{ 'kim-fop-tree__node--target': node.is_target }"
+                      :style="{ paddingLeft: Math.max(node.depth - 1, 0) * 1.25 + 'rem' }"
+                    >
+                      <span v-if="node.depth > 1" aria-hidden="true">└ </span>
+                      <span>{{ fopNodeLabel(node) }}</span>
+                    </li>
+                  </ol>
+                  <p v-else class="admin-hint">
+                    Иерархия кода <code>{{ fopCode.code }}</code> не найдена в зафиксированной редакции ФОП.
+                  </p>
+                </div>
+              </div>
+              <p v-else class="admin-hint">У номера нет связанных кодов ФОП.</p>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
   <dialog ref="topicsDialog" class="admin-help-dialog" @click.self="closeTopics">
     <article>
       <header>

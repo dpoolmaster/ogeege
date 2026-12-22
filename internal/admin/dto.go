@@ -343,16 +343,35 @@ type examYearResponse struct {
 }
 
 type kimNumberResponse struct {
-	ID              uuid.UUID `json:"id"`
-	ExamYearID      uuid.UUID `json:"exam_year_id"`
-	Number          int       `json:"number"`
-	Part            int       `json:"part"`
-	AnswerType      string    `json:"answer_type"`
-	MaxPrimaryScore int       `json:"max_primary_score"`
-	Title           string    `json:"title"`
-	TopicCodes      []string  `json:"topic_codes"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID              uuid.UUID            `json:"id"`
+	ExamYearID      uuid.UUID            `json:"exam_year_id"`
+	Number          int                  `json:"number"`
+	Part            int                  `json:"part"`
+	AnswerType      string               `json:"answer_type"`
+	MaxPrimaryScore int                  `json:"max_primary_score"`
+	Title           string               `json:"title"`
+	TopicCodes      []string             `json:"topic_codes"`
+	FopCodes        []kimFopCodeResponse `json:"fop_codes"`
+	CreatedAt       time.Time            `json:"created_at"`
+	UpdatedAt       time.Time            `json:"updated_at"`
+}
+
+type kimFopCodeResponse struct {
+	Code      string                        `json:"code"`
+	Title     string                        `json:"title"`
+	Hierarchy []kimFopHierarchyNodeResponse `json:"hierarchy"`
+}
+
+type kimFopHierarchyNodeResponse struct {
+	ID       uuid.UUID `json:"id"`
+	NodeType string    `json:"node_type"`
+	Code     string    `json:"code"`
+	Heading  string    `json:"heading"`
+	Title    string    `json:"title"`
+	Text     string    `json:"text"`
+	Caption  string    `json:"caption"`
+	Depth    int       `json:"depth"`
+	IsTarget bool      `json:"is_target"`
 }
 
 type kimTopicResponse struct {
@@ -580,7 +599,8 @@ func toKimNumberResponse(number *content.KimNumber) kimNumberResponse {
 	return kimNumberResponse{
 		ID: number.ID, ExamYearID: number.ExamYearID, Number: number.Number, Part: number.Part,
 		AnswerType: string(number.AnswerType), MaxPrimaryScore: number.MaxPrimaryScore, Title: number.Title,
-		TopicCodes: []string{}, CreatedAt: number.CreatedAt, UpdatedAt: number.UpdatedAt,
+		TopicCodes: []string{}, FopCodes: []kimFopCodeResponse{},
+		CreatedAt: number.CreatedAt, UpdatedAt: number.UpdatedAt,
 	}
 }
 
@@ -604,6 +624,30 @@ func attachKimTopicCodes(responses []kimNumberResponse, codes []content.KimTopic
 			continue
 		}
 		responses[position].TopicCodes = append(responses[position].TopicCodes, code.Code)
+	}
+}
+
+func attachKimFopCodes(responses []kimNumberResponse, codes []content.KimFopCode) {
+	index := make(map[uuid.UUID]int, len(responses))
+	for i := range responses {
+		index[responses[i].ID] = i
+	}
+	for _, code := range codes {
+		position, ok := index[code.KimNumberID]
+		if !ok {
+			continue
+		}
+		hierarchy := make([]kimFopHierarchyNodeResponse, 0, len(code.Hierarchy))
+		for _, node := range code.Hierarchy {
+			hierarchy = append(hierarchy, kimFopHierarchyNodeResponse{
+				ID: node.ID, NodeType: string(node.NodeType), Code: node.Code,
+				Heading: node.Heading, Title: node.Title, Text: node.Text, Caption: node.Caption,
+				Depth: node.Depth, IsTarget: node.IsTarget,
+			})
+		}
+		responses[position].FopCodes = append(responses[position].FopCodes, kimFopCodeResponse{
+			Code: code.Code, Title: code.Title, Hierarchy: hierarchy,
+		})
 	}
 }
 
@@ -1888,4 +1932,151 @@ func toFopImportResultResponse(result *content.FopImportResult) fopImportResultR
 		Replaced: result.Replaced, Unchanged: result.Unchanged,
 		Nodes: result.Nodes, Rows: result.Rows,
 	}
+}
+
+// MaxKimFopImportBytes — максимальный размер JSON-файла связей КИМ и ФОП.
+const MaxKimFopImportBytes int64 = 16 << 20
+
+type kimFopLinkResponse struct {
+	ID            uuid.UUID `json:"id"`
+	KimNumber     int       `json:"kim_number"`
+	ContentCode   string    `json:"content_code"`
+	FopDocumentID uuid.UUID `json:"fop_document_id"`
+}
+
+type kimFopLinksViewResponse struct {
+	ExamYearID  uuid.UUID            `json:"exam_year_id"`
+	Year        int                  `json:"year"`
+	Links       []kimFopLinkResponse `json:"links"`
+	FopDocument *fopDocumentResponse `json:"fop_document"`
+}
+
+type kimFopLinkPairResponse struct {
+	TaskNumber  int    `json:"task_number"`
+	ContentCode string `json:"content_code"`
+}
+
+type kimFopImportErrorResponse struct {
+	Index   *int   `json:"index,omitempty"`
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+type kimFopPreviewResponse struct {
+	ExamYearID  uuid.UUID                   `json:"exam_year_id"`
+	SourceHash  string                      `json:"source_hash"`
+	FopDocument *fopDocumentResponse        `json:"fop_document"`
+	LinkCount   int                         `json:"link_count"`
+	Pairs       []kimFopLinkPairResponse    `json:"pairs"`
+	Added       []kimFopLinkPairResponse    `json:"added"`
+	Removed     []kimFopLinkPairResponse    `json:"removed"`
+	Unchanged   bool                        `json:"unchanged"`
+	Errors      []kimFopImportErrorResponse `json:"errors"`
+	CanApply    bool                        `json:"can_apply"`
+}
+
+type kimFopApplyResponse struct {
+	ExamYearID  uuid.UUID            `json:"exam_year_id"`
+	SourceHash  string               `json:"source_hash"`
+	FopDocument *fopDocumentResponse `json:"fop_document"`
+	LinkCount   int                  `json:"link_count"`
+	Added       int                  `json:"added"`
+	Removed     int                  `json:"removed"`
+	Unchanged   bool                 `json:"unchanged"`
+}
+
+func toKimFopLinkResponse(element content.KimContentElement) kimFopLinkResponse {
+	return kimFopLinkResponse{
+		ID: element.ID, KimNumber: element.KimNumber,
+		ContentCode: element.ContentCode, FopDocumentID: element.FopDocumentID,
+	}
+}
+
+func toKimFopLinkResponses(elements []content.KimContentElement) []kimFopLinkResponse {
+	result := make([]kimFopLinkResponse, 0, len(elements))
+	for _, element := range elements {
+		result = append(result, toKimFopLinkResponse(element))
+	}
+
+	return result
+}
+
+func toKimFopLinksViewResponse(view *content.KimFopLinksView) kimFopLinksViewResponse {
+	response := kimFopLinksViewResponse{Links: []kimFopLinkResponse{}}
+	if view == nil {
+		return response
+	}
+	response.Links = toKimFopLinkResponses(view.Links)
+	if view.ExamYear != nil {
+		response.ExamYearID = view.ExamYear.ID
+		response.Year = view.ExamYear.Year
+	}
+	if view.FopDocument != nil {
+		document := toFopDocumentResponse(*view.FopDocument)
+		response.FopDocument = &document
+	}
+
+	return response
+}
+
+func toKimFopLinkPairResponses(pairs []content.KimFopLinkPair) []kimFopLinkPairResponse {
+	result := make([]kimFopLinkPairResponse, 0, len(pairs))
+	for _, pair := range pairs {
+		result = append(result, kimFopLinkPairResponse{TaskNumber: pair.TaskNumber, ContentCode: pair.ContentCode})
+	}
+
+	return result
+}
+
+func toKimFopImportErrorResponses(issues []content.KimFopImportError) []kimFopImportErrorResponse {
+	result := make([]kimFopImportErrorResponse, 0, len(issues))
+	for _, issue := range issues {
+		var index *int
+		if issue.Index != nil {
+			value := *issue.Index
+			index = &value
+		}
+		result = append(result, kimFopImportErrorResponse{
+			Index: index, Field: issue.Field, Message: issue.Message,
+		})
+	}
+
+	return result
+}
+
+func toKimFopPreviewResponse(preview *content.KimFopLinksPreview) kimFopPreviewResponse {
+	response := kimFopPreviewResponse{
+		ExamYearID: preview.ExamYearID,
+		SourceHash: hex.EncodeToString(preview.SourceHash),
+		LinkCount:  preview.LinkCount,
+		Pairs:      toKimFopLinkPairResponses(preview.Pairs),
+		Added:      toKimFopLinkPairResponses(preview.Added),
+		Removed:    toKimFopLinkPairResponses(preview.Removed),
+		Unchanged:  preview.Unchanged,
+		Errors:     toKimFopImportErrorResponses(preview.Errors),
+		CanApply:   len(preview.Errors) == 0 && preview.FopDocument != nil,
+	}
+	if preview.FopDocument != nil {
+		document := toFopDocumentResponse(*preview.FopDocument)
+		response.FopDocument = &document
+	}
+
+	return response
+}
+
+func toKimFopApplyResponse(result *content.KimFopLinksApplyResult) kimFopApplyResponse {
+	response := kimFopApplyResponse{
+		ExamYearID: result.ExamYearID,
+		SourceHash: hex.EncodeToString(result.SourceHash),
+		LinkCount:  result.LinkCount,
+		Added:      len(result.Added),
+		Removed:    len(result.Removed),
+		Unchanged:  result.Unchanged,
+	}
+	if result.FopDocument != nil {
+		document := toFopDocumentResponse(*result.FopDocument)
+		response.FopDocument = &document
+	}
+
+	return response
 }
