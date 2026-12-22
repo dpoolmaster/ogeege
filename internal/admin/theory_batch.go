@@ -16,13 +16,14 @@ import (
 
 // theoryBatchRunState — изменяемое состояние пакетного запуска под мьютексом сервиса.
 type theoryBatchRunState struct {
-	topicID   uuid.UUID
-	actor     Actor
-	status    TheoryBatchStatus
-	errText   string
-	startedAt time.Time
-	updatedAt time.Time
-	items     []*theoryBatchItemState
+	topicID    uuid.UUID
+	actor      Actor
+	regenerate bool
+	status     TheoryBatchStatus
+	errText    string
+	startedAt  time.Time
+	updatedAt  time.Time
+	items      []*theoryBatchItemState
 }
 
 type theoryBatchItemState struct {
@@ -36,8 +37,9 @@ type theoryBatchItemState struct {
 }
 
 // StartSubtopicsTheoryGeneration запускает фоновую последовательную генерацию
-// теории для подтем крупной темы, у которых ещё нет теории.
-func (s *Service) StartSubtopicsTheoryGeneration(ctx context.Context, actor Actor, topicID uuid.UUID) (*TheoryBatchRun, error) {
+// теории для подтем крупной темы. В обычном режиме обрабатываются только
+// подтемы без теории, в режиме перегенерации — все подтемы.
+func (s *Service) StartSubtopicsTheoryGeneration(ctx context.Context, actor Actor, topicID uuid.UUID, regenerate bool) (*TheoryBatchRun, error) {
 	if err := requireContent(actor); err != nil {
 		return nil, err
 	}
@@ -77,7 +79,7 @@ func (s *Service) StartSubtopicsTheoryGeneration(ctx context.Context, actor Acto
 	items := make([]*theoryBatchItemState, 0, len(subtopics))
 	for _, subtopic := range subtopics {
 		status := TheoryBatchItemPending
-		if subtopic.HasTheory {
+		if !regenerate && subtopic.HasTheory {
 			status = TheoryBatchItemSkipped
 		} else {
 			hasPending = true
@@ -87,7 +89,7 @@ func (s *Service) StartSubtopicsTheoryGeneration(ctx context.Context, actor Acto
 			orderIndex: subtopic.OrderIndex, status: status,
 		})
 	}
-	if !hasPending {
+	if !regenerate && !hasPending {
 		return nil, &content.ValidationError{
 			Field: "topic_id", Message: "генерировать нечего: у всех подтем уже есть теория",
 		}
@@ -95,7 +97,7 @@ func (s *Service) StartSubtopicsTheoryGeneration(ctx context.Context, actor Acto
 
 	now := s.clock.Now()
 	run := &theoryBatchRunState{
-		topicID: topicID, actor: actor, status: TheoryBatchRunning,
+		topicID: topicID, actor: actor, regenerate: regenerate, status: TheoryBatchRunning,
 		startedAt: now, updatedAt: now, items: items,
 	}
 
@@ -178,7 +180,7 @@ func (s *Service) runTheoryBatch(ctx context.Context, run *theoryBatchRunState) 
 			state.versionID = nil
 		})
 
-		versionID, err := s.processTheoryBatchItem(ctx, run.actor, item)
+		versionID, err := s.processTheoryBatchItem(ctx, run.actor, item, run.regenerate)
 		if err != nil {
 			if isTheoryBatchSystemError(err) {
 				s.failTheoryBatch(run.topicID, item.topicID, err)
@@ -201,7 +203,7 @@ func (s *Service) runTheoryBatch(ctx context.Context, run *theoryBatchRunState) 
 	s.finishTheoryBatch(run.topicID)
 }
 
-func (s *Service) processTheoryBatchItem(ctx context.Context, actor Actor, item *theoryBatchItemState) (*uuid.UUID, error) {
+func (s *Service) processTheoryBatchItem(ctx context.Context, actor Actor, item *theoryBatchItemState, regenerate bool) (*uuid.UUID, error) {
 	prompt, err := s.content.BuildTheoryPrompt(ctx, item.topicID)
 	if err != nil {
 		return nil, err
@@ -224,9 +226,23 @@ func (s *Service) processTheoryBatchItem(ctx context.Context, actor Actor, item 
 	})
 
 	updatedBy := actor.ID
-	theory, err := s.CreateTheoryVersion(ctx, actor, content.TheoryInput{
+	input := content.TheoryInput{
 		TopicID: item.topicID, ContentMD: markdown.NormalizeLaTeX(result.Content), UpdatedBy: &updatedBy,
-	})
+	}
+	var theory *content.Theory
+	if regenerate {
+		versions, listErr := s.content.ListTheoryVersions(ctx, item.topicID)
+		if listErr != nil {
+			return nil, fmt.Errorf("получить версии теории подтемы: %w", listErr)
+		}
+		if len(versions) > 0 && versions[0].Status == content.StatusDraft {
+			theory, err = s.UpdateTheory(ctx, actor, versions[0].ID, input)
+		} else {
+			theory, err = s.CreateTheoryVersion(ctx, actor, input)
+		}
+	} else {
+		theory, err = s.CreateTheoryVersion(ctx, actor, input)
+	}
 	if err != nil {
 		return nil, err
 	}

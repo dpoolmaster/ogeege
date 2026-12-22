@@ -832,7 +832,20 @@ func (h *Handler) startSubtopicsTheoryGeneration(c *gin.Context) {
 	if !ok {
 		return
 	}
-	run, err := h.service.StartSubtopicsTheoryGeneration(c.Request.Context(), actor, id)
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей")
+		return
+	}
+	var request subtopicsTheoryStartRequest
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &request); err != nil {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей",
+				map[string]string{"regenerate": "ожидается логическое значение"})
+			return
+		}
+	}
+	run, err := h.service.StartSubtopicsTheoryGeneration(c.Request.Context(), actor, id, request.Regenerate)
 	if err != nil {
 		h.writeError(c, err)
 		return

@@ -983,7 +983,7 @@ func TestTheoryGenerationNormalizesIllustrations(t *testing.T) {
 		generator := &illustrationGeneratorFake{}
 		service.SetIllustrationGenerator(generator)
 
-		if _, err := service.StartSubtopicsTheoryGeneration(context.Background(), methodist, topicID); err != nil {
+		if _, err := service.StartSubtopicsTheoryGeneration(context.Background(), methodist, topicID, false); err != nil {
 			t.Fatalf("запуск пакета: %v", err)
 		}
 		waitForBatchFinished(t, service, methodist, topicID)

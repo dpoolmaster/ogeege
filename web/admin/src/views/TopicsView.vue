@@ -45,6 +45,7 @@ const batchStatus = ref(null)
 const batchRun = ref(null)
 const batchShowProgress = ref(false)
 const batchStarting = ref(false)
+const batchConfirmRegenerate = ref(false)
 let batchPollTimer = null
 
 const batchItemStatusLabels = {
@@ -421,6 +422,12 @@ const batchStartDisabled = computed(() => {
   return summary.total === 0 || summary.without_theory === 0
 })
 
+const batchCanRegenerate = computed(
+  () =>
+    Boolean(batchStatus.value?.subtopics?.length) &&
+    batchSummary.value.with_theory > 0,
+)
+
 const batchCanRetry = computed(
   () => batchRun.value && batchRun.value.status !== 'running' && batchSummary.value.without_theory > 0,
 )
@@ -531,19 +538,34 @@ async function openSubtopicsTheory(topic) {
   batchRun.value = null
   batchShowProgress.value = false
   batchStarting.value = false
+  batchConfirmRegenerate.value = false
   await nextTick()
   batchDialog.value?.showModal()
   await loadBatchStatus()
 }
 
-async function startSubtopicsTheory() {
+function askSubtopicsRegeneration() {
+  if (!batchCanRegenerate.value || batchStarting.value || batchLoading.value) return
+  batchError.value = ''
+  batchConfirmRegenerate.value = true
+}
+
+function cancelSubtopicsRegeneration() {
+  if (batchStarting.value) return
+  batchConfirmRegenerate.value = false
+}
+
+async function startSubtopicsTheory(regenerate = false) {
   if (!batchTopic.value || batchStarting.value) return
   const topicID = batchTopic.value.id
   batchStarting.value = true
   batchError.value = ''
   try {
-    const run = await api(`/admin/topics/${topicID}/theory/subtopics/start`, { method: 'POST' })
+    const options = { method: 'POST' }
+    if (regenerate) options.body = JSON.stringify({ regenerate: true })
+    const run = await api(`/admin/topics/${topicID}/theory/subtopics/start`, options)
     if (!batchTopic.value || batchTopic.value.id !== topicID) return
+    batchConfirmRegenerate.value = false
     batchRun.value = run
     batchShowProgress.value = true
     stopBatchPolling()
@@ -560,6 +582,10 @@ async function startSubtopicsTheory() {
       batchStarting.value = false
     }
   }
+}
+
+async function confirmSubtopicsRegeneration() {
+  await startSubtopicsTheory(true)
 }
 
 async function retryBatch() {
@@ -580,6 +606,7 @@ function resetBatchDialog() {
   batchRun.value = null
   batchShowProgress.value = false
   batchStarting.value = false
+  batchConfirmRegenerate.value = false
 }
 
 function closeBatchDialog() {
@@ -1257,6 +1284,15 @@ onBeforeUnmount(() => {
           </ul>
         </template>
 
+        <template v-else-if="batchConfirmRegenerate">
+          <p class="subtopics-dialog__warning" role="alert">
+            Существующие черновики подтем будут перезаписаны новым текстом модели. Опубликованные версии не изменятся.
+          </p>
+          <p class="admin-hint subtopics-dialog__status">
+            Перегенерация последовательно обработает все подтемы крупной темы: {{ batchSummary.total }}.
+          </p>
+        </template>
+
         <template v-else-if="batchStatus">
           <p class="theory-batch-summary">
             <span>Всего подтем: {{ batchStatus.summary.total }}</span>
@@ -1275,7 +1311,7 @@ onBeforeUnmount(() => {
             class="admin-hint subtopics-dialog__status"
             role="status"
           >
-            Генерировать нечего: у всех подтем уже есть теория.
+            Генерировать новые черновики нечего: у всех подтем уже есть теория. Можно запустить перегенерацию.
           </p>
           <p v-else class="admin-hint subtopics-dialog__status">
             Будет сгенерирована черновая версия теории для подтем без теории. Уже заполненные подтемы будут пропущены.
@@ -1304,18 +1340,43 @@ onBeforeUnmount(() => {
               v-if="batchCanRetry"
               type="button"
               :disabled="batchStarting || batchLoading"
-              @click="startSubtopicsTheory"
+              @click="startSubtopicsTheory(false)"
             >
               {{ batchStarting ? 'Запуск...' : 'Запустить оставшиеся' }}
+            </button>
+          </template>
+          <template v-else-if="batchConfirmRegenerate">
+            <button
+              type="button"
+              :disabled="batchStarting"
+              @click="confirmSubtopicsRegeneration"
+            >
+              {{ batchStarting ? 'Запуск...' : 'Подтвердить перегенерацию' }}
+            </button>
+            <button
+              type="button"
+              class="secondary"
+              :disabled="batchStarting"
+              @click="cancelSubtopicsRegeneration"
+            >
+              Назад
             </button>
           </template>
           <template v-else>
             <button
               type="button"
               :disabled="batchStartDisabled"
-              @click="startSubtopicsTheory"
+              @click="startSubtopicsTheory(false)"
             >
               {{ batchStarting ? 'Запуск...' : 'Запустить генерацию' }}
+            </button>
+            <button
+              v-if="batchCanRegenerate"
+              type="button"
+              :disabled="batchStarting || batchLoading"
+              @click="askSubtopicsRegeneration"
+            >
+              {{ batchStarting ? 'Запуск...' : 'Запустить перегенерацию' }}
             </button>
           </template>
         </div>

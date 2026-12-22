@@ -121,7 +121,7 @@ func TestSubtopicsTheoryBatchScenarioIntegration(t *testing.T) {
 	}}
 	service.SetTextGenerator(generator)
 
-	if _, err := service.StartSubtopicsTheoryGeneration(ctx, actor, topic.ID); err != nil {
+	if _, err := service.StartSubtopicsTheoryGeneration(ctx, actor, topic.ID, false); err != nil {
 		t.Fatalf("первый запуск: %v", err)
 	}
 	first := waitForBatchFinished(t, service, actor, topic.ID)
@@ -157,7 +157,7 @@ func TestSubtopicsTheoryBatchScenarioIntegration(t *testing.T) {
 		t.Fatalf("черновик темы C = %+v", freshFirst[0])
 	}
 
-	if _, err := service.StartSubtopicsTheoryGeneration(ctx, actor, topic.ID); err != nil {
+	if _, err := service.StartSubtopicsTheoryGeneration(ctx, actor, topic.ID, false); err != nil {
 		t.Fatalf("повторный запуск: %v", err)
 	}
 	second := waitForBatchFinished(t, service, actor, topic.ID)
@@ -174,7 +174,7 @@ func TestSubtopicsTheoryBatchScenarioIntegration(t *testing.T) {
 		t.Fatalf("черновик темы C изменился при повторе: было %+v, стало %+v", freshFirst[0], freshSecond[0])
 	}
 
-	_, err = service.StartSubtopicsTheoryGeneration(ctx, actor, topic.ID)
+	_, err = service.StartSubtopicsTheoryGeneration(ctx, actor, topic.ID, false)
 	var validation *content.ValidationError
 	if !errors.As(err, &validation) || !strings.Contains(validation.Message, "генерировать нечего") {
 		t.Fatalf("запуск после заполнения всех подтем: ошибка = %v", err)

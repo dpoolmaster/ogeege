@@ -80,8 +80,8 @@ func (p testTheoryProvider) TopicsWithPublishedTheory(ctx context.Context, examI
 }
 
 func TestTheoryScenarioIntegration(t *testing.T) {
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
+	databaseURL, ok := os.LookupEnv("TEST_DATABASE_URL")
+	if !ok || databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL не задан")
 	}
 

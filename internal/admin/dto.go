@@ -142,6 +142,10 @@ type theoryGenerationResponse struct {
 	Answer string `json:"answer"`
 }
 
+type subtopicsTheoryStartRequest struct {
+	Regenerate bool `json:"regenerate"`
+}
+
 type subtopicsTheoryStatusResponse struct {
 	TopicID   uuid.UUID                      `json:"topic_id"`
 	Subtopics []subtopicTheoryStateResponse  `json:"subtopics"`
