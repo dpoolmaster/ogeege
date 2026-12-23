@@ -188,6 +188,8 @@ const textFieldElement = ref(null)
 const history = ref([[]])
 const historyIndex = ref(0)
 const piInsertIndex = ref(0)
+const clipboardItem = ref(null)
+const pasteCount = ref(0)
 
 let gesture = null
 
@@ -260,6 +262,8 @@ function resetState() {
   history.value = [[]]
   historyIndex.value = 0
   piInsertIndex.value = 0
+  clipboardItem.value = null
+  pasteCount.value = 0
   tool.value = SELECT_TOOL
   color.value = colors[0].value
   width.value = DEFAULT_WIDTH
@@ -523,14 +527,35 @@ function onKeyDown(event) {
   // code не зависит от раскладки; key нужен для окружений, где code пустой.
   const undoKey = event.code === 'KeyZ' || key === 'z' || key === 'я'
   const redoKey = event.code === 'KeyY' || key === 'y' || key === 'н'
-  if (!undoKey && !redoKey) {
+  const copyKey = event.code === 'KeyC' || key === 'c' || key === 'с'
+  const pasteKey = event.code === 'KeyV' || key === 'v' || key === 'м'
+  if (!undoKey && !redoKey && !copyKey && !pasteKey) {
     return
   }
   const target = event.target
   if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) {
     return
   }
-  if (saving.value || activeElement.value) {
+  if (saving.value || loading.value || activeElement.value) {
+    return
+  }
+  if (copyKey && !event.shiftKey) {
+    if (!selectedItem.value) {
+      return
+    }
+    event.preventDefault()
+    copySelected()
+    return
+  }
+  if (pasteKey && !event.shiftKey) {
+    if (!clipboardItem.value) {
+      return
+    }
+    event.preventDefault()
+    pasteClipboard()
+    return
+  }
+  if (!undoKey && !redoKey) {
     return
   }
   if (undoKey && !event.shiftKey) {
@@ -546,6 +571,37 @@ function onKeyDown(event) {
   }
   event.preventDefault()
   redo()
+}
+
+function copySelected() {
+  const item = selectedItem.value
+  if (!item || saving.value || loading.value) {
+    return
+  }
+  clipboardItem.value = cloneItem(item)
+  pasteCount.value = 0
+}
+
+// Вставка создаёт новый объект внутри диалога: копия получает новый
+// идентификатор, сдвигается по диагонали и сразу становится выделенной.
+function pasteClipboard() {
+  if (!clipboardItem.value || saving.value || loading.value) {
+    return
+  }
+  resetPendingTrapezoid()
+  if (textField.value) {
+    commitTextField()
+  }
+  const size = canvasSize.value
+  const step = Math.max(2, Math.min(size.width, size.height) * 0.03)
+  pasteCount.value += 1
+  const offset = step * pasteCount.value
+  const copy = {
+    ...shiftItem(cloneItem(clipboardItem.value), offset, offset),
+    id: newId()
+  }
+  selectedId.value = copy.id
+  commit([...elements.value, copy])
 }
 
 function clear() {
@@ -2238,6 +2294,7 @@ onBeforeUnmount(() => {
               <li>Клик по объекту или <kbd>Tab</kbd> выделяет его и показывает рамку с угловыми ручками масштабирования.</li>
               <li>Перетаскивание выделенного объекта перемещает его; перетаскивание ручки масштабирует относительно противоположного угла.</li>
               <li>Стрелки сдвигают объект на 1 единицу, со <kbd>Shift</kbd> — на 10; <kbd>Delete</kbd> или <kbd>Backspace</kbd> удаляет.</li>
+              <li>Кнопка «Копировать» или <kbd>Ctrl</kbd>+<kbd>C</kbd> копирует выделенный объект во внутренний буфер диалога; «Вставить» или <kbd>Ctrl</kbd>+<kbd>V</kbd> добавляет копию с новым идентификатором и небольшим диагональным смещением, сразу выделяя её. Повторные вставки продолжают смещение, история сохраняет каждый шаг.</li>
               <li>Цвет и толщина выбранного нативного объекта меняются кнопками панели; у знака π меняются цвет заливки и толщина штрихов; <kbd>Enter</kbd> или двойной клик по подписи открывает её текст.</li>
               <li>Импортированный векторный объект и группа глифов формулы перемещаются, масштабируются и удаляются целиком; их внутренние узлы и символы не редактируются.</li>
             </ul>
@@ -2248,7 +2305,7 @@ onBeforeUnmount(() => {
             <ul>
               <li><strong>Shift</strong> — линия и прямой угол по шагу 45°, прямоугольник — квадрат, эллипс — круг, дуга — полуокружность.</li>
               <li><kbd>Esc</kbd> — отменяет незавершённое основание трапеции или поле ввода метки, а при выделенном объекте снимает выделение и не закрывает диалог.</li>
-              <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>Ctrl</kbd>+<kbd>я</kbd>) — отмена; <kbd>Ctrl</kbd>+<kbd>Y</kbd> или <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> — повтор; история — до 50 шагов.</li>
+              <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>Ctrl</kbd>+<kbd>я</kbd>) — отмена; <kbd>Ctrl</kbd>+<kbd>Y</kbd> или <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> — повтор; <kbd>Ctrl</kbd>+<kbd>C</kbd> — копировать выделенный объект, <kbd>Ctrl</kbd>+<kbd>V</kbd> — вставить копию; история — до 50 шагов.</li>
               <li>Холст 654×458, 640×400, 480×320 или 320×200; при смене размера всё пересчитывается.</li>
               <li>В режиме редактирования загруженная сцена — начальный шаг истории: отмена не убирает её до пустого холста.</li>
             </ul>
@@ -2266,7 +2323,7 @@ onBeforeUnmount(() => {
 
         <template v-if="!loading && !loadError">
           <div class="drawing-dialog__tools">
-            <div class="drawing-dialog__group" role="group" aria-label="Инструмент и история">
+            <div class="drawing-dialog__group" role="group" aria-label="Инструмент, история и буфер обмена">
               <button
                 type="button"
                 class="secondary drawing-dialog__tool drawing-dialog__icon"
@@ -2319,6 +2376,26 @@ onBeforeUnmount(() => {
                 @click="redo"
               >
                 <ToolIcon name="redo" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__icon"
+                aria-label="Копировать"
+                title="Копировать"
+                :disabled="!selectedItem || saving"
+                @click="copySelected"
+              >
+                <ToolIcon name="copy" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__icon"
+                aria-label="Вставить"
+                title="Вставить"
+                :disabled="!clipboardItem || saving"
+                @click="pasteClipboard"
+              >
+                <ToolIcon name="paste" />
               </button>
               <button
                 type="button"

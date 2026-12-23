@@ -102,6 +102,15 @@ defineProps({
       <path d="M15 7l5 5-5 5" />
       <path d="M20 12H10a5 5 0 0 0 0 10h2" />
     </template>
+    <template v-else-if="name === 'copy'">
+      <rect x="8" y="8" width="11" height="11" rx="1" />
+      <path d="M5 16V6a1 1 0 0 1 1-1h9" />
+    </template>
+    <template v-else-if="name === 'paste'">
+      <rect x="5" y="5" width="14" height="16" rx="1" />
+      <path d="M9 5V3h6v2" />
+      <path d="M8 12h8M8 16h6" />
+    </template>
     <template v-else-if="name === 'clear'">
       <path d="M4 7h16" />
       <path d="M9 7V4h6v3" />
