@@ -27,12 +27,15 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		pool.Close()
 	})
 
-	if _, err := pool.Exec(ctx, `DELETE FROM tools.drawings`); err != nil {
-		t.Fatalf("очистить рисунки: %v", err)
+	// Тест работает в транзакции с откатом, чтобы не удалять реальные
+	// рисунки из общей базы при запуске с TEST_DATABASE_URL.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM tools.drawings`)
-	})
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 
 	repo := NewPgDrawingRepository()
 	id := uuid.Must(uuid.NewV7())
@@ -50,11 +53,11 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		CreatedAt:  time.Now().UTC().Truncate(time.Microsecond),
 	}
 
-	if err := repo.CreateDrawing(ctx, pool, drawing); err != nil {
+	if err := repo.CreateDrawing(ctx, tx, drawing); err != nil {
 		t.Fatalf("сохранить рисунок: %v", err)
 	}
 
-	stored, err := repo.GetDrawing(ctx, pool, id)
+	stored, err := repo.GetDrawing(ctx, tx, id)
 	if err != nil {
 		t.Fatalf("прочитать рисунок: %v", err)
 	}
@@ -68,7 +71,7 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		t.Fatalf("автор = %v", stored.CreatedBy)
 	}
 
-	byKey, err := repo.GetDrawingByKey(ctx, pool, drawing.StorageKey)
+	byKey, err := repo.GetDrawingByKey(ctx, tx, drawing.StorageKey)
 	if err != nil {
 		t.Fatalf("прочитать рисунок по ключу: %v", err)
 	}
@@ -76,17 +79,17 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		t.Fatalf("идентификатор по ключу = %s", byKey.ID)
 	}
 
-	if err := repo.DeleteDrawing(ctx, pool, id); err != nil {
+	if err := repo.DeleteDrawing(ctx, tx, id); err != nil {
 		t.Fatalf("удалить рисунок: %v", err)
 	}
 
-	if _, err := repo.GetDrawing(ctx, pool, id); !errors.Is(err, ErrNotFound) {
+	if _, err := repo.GetDrawing(ctx, tx, id); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ожидалась ошибка ErrNotFound, получено %v", err)
 	}
 
 	// Повторное удаление идемпотентно: сервис удаляет объект и запись
 	// независимо, поэтому отсутствие записи не считается ошибкой.
-	if err := repo.DeleteDrawing(ctx, pool, id); err != nil {
+	if err := repo.DeleteDrawing(ctx, tx, id); err != nil {
 		t.Fatalf("повторное удаление: %v", err)
 	}
 
@@ -103,13 +106,13 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		CreatedBy:  &author,
 		CreatedAt:  time.Now().UTC(),
 	}
-	if err := repo.CreateDrawing(ctx, pool, anonymized); err != nil {
+	if err := repo.CreateDrawing(ctx, tx, anonymized); err != nil {
 		t.Fatalf("сохранить рисунок: %v", err)
 	}
-	if err := repo.ClearDrawingAuthor(ctx, pool, author); err != nil {
+	if err := repo.ClearDrawingAuthor(ctx, tx, author); err != nil {
 		t.Fatalf("отвязать автора: %v", err)
 	}
-	cleared, err := repo.GetDrawing(ctx, pool, anonymized.ID)
+	cleared, err := repo.GetDrawing(ctx, tx, anonymized.ID)
 	if err != nil {
 		t.Fatalf("прочитать рисунок: %v", err)
 	}
@@ -133,15 +136,33 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 		pool.Close()
 	})
 
-	if _, err := pool.Exec(ctx, `DELETE FROM tools.drawings`); err != nil {
-		t.Fatalf("очистить рисунки: %v", err)
+	// Тест работает в транзакции с откатом и не удаляет чужие рисунки.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM tools.drawings`)
-	})
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 
 	repo := NewPgDrawingRepository()
-	base := time.Now().UTC().Truncate(time.Microsecond)
+
+	baselineTotal, err := repo.CountDrawings(ctx, tx, "")
+	if err != nil {
+		t.Fatalf("посчитать исходные рисунки: %v", err)
+	}
+	baselineTheory, err := repo.CountDrawings(ctx, tx, SourceTheory)
+	if err != nil {
+		t.Fatalf("посчитать исходные рисунки теории: %v", err)
+	}
+
+	// Тестовые рисунки получают время позже всех существующих, чтобы
+	// проверять порядок страниц независимо от данных в общей базе.
+	var latest time.Time
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(created_at), to_timestamp(0)) FROM tools.drawings`).Scan(&latest); err != nil {
+		t.Fatalf("найти последний рисунок: %v", err)
+	}
+	base := latest.Add(time.Hour).UTC().Truncate(time.Microsecond)
 	first := uuid.Must(uuid.NewV7())
 	second := uuid.Must(uuid.NewV7())
 	for i, id := range []uuid.UUID{first, second} {
@@ -160,20 +181,20 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 			SVGSize:    10,
 			CreatedAt:  base.Add(time.Duration(i) * time.Minute),
 		}
-		if err := repo.CreateDrawing(ctx, pool, drawing); err != nil {
+		if err := repo.CreateDrawing(ctx, tx, drawing); err != nil {
 			t.Fatalf("сохранить рисунок: %v", err)
 		}
 	}
 
-	total, err := repo.CountDrawings(ctx, pool, "")
+	total, err := repo.CountDrawings(ctx, tx, "")
 	if err != nil {
 		t.Fatalf("посчитать рисунки: %v", err)
 	}
-	if total != 2 {
-		t.Fatalf("всего = %d", total)
+	if total != baselineTotal+2 {
+		t.Fatalf("всего = %d, ожидалось %d", total, baselineTotal+2)
 	}
 
-	page, err := repo.ListDrawingsPage(ctx, pool, "", 1, 0)
+	page, err := repo.ListDrawingsPage(ctx, tx, "", 1, 0)
 	if err != nil {
 		t.Fatalf("прочитать страницу: %v", err)
 	}
@@ -181,7 +202,7 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 		t.Fatalf("страница = %+v", page)
 	}
 
-	next, err := repo.ListDrawingsPage(ctx, pool, "", 1, 1)
+	next, err := repo.ListDrawingsPage(ctx, tx, "", 1, 1)
 	if err != nil {
 		t.Fatalf("прочитать вторую страницу: %v", err)
 	}
@@ -189,18 +210,18 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 		t.Fatalf("вторая страница = %+v", next)
 	}
 
-	theoryTotal, err := repo.CountDrawings(ctx, pool, SourceTheory)
+	theoryTotal, err := repo.CountDrawings(ctx, tx, SourceTheory)
 	if err != nil {
 		t.Fatalf("посчитать рисунки теории: %v", err)
 	}
-	if theoryTotal != 1 {
-		t.Fatalf("рисунков теории = %d", theoryTotal)
+	if theoryTotal != baselineTheory+1 {
+		t.Fatalf("рисунков теории = %d, ожидалось %d", theoryTotal, baselineTheory+1)
 	}
-	theoryPage, err := repo.ListDrawingsPage(ctx, pool, SourceTheory, 10, 0)
+	theoryPage, err := repo.ListDrawingsPage(ctx, tx, SourceTheory, 10, 0)
 	if err != nil {
 		t.Fatalf("прочитать рисунки теории: %v", err)
 	}
-	if len(theoryPage) != 1 || theoryPage[0].ID != second {
+	if len(theoryPage) == 0 || theoryPage[0].ID != second {
 		t.Fatalf("рисунки теории = %+v", theoryPage)
 	}
 }

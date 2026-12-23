@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import ErrorToast from '../components/ErrorToast.vue'
 import { relatedLabel, relatedLink } from '../related'
+import { orderTopicsForTree, topicOptionLabel } from '../topics'
 
 const route = useRoute()
 const router = useRouter()
@@ -185,12 +186,18 @@ function batchTheoryButtonTitle(topic) {
     : 'Не у всех подтем есть теория: можно сгенерировать черновики пакетом'
 }
 
+// Родительская тема выбирается только из тем того же трека. Список строится
+// в порядке дерева с отступом по уровню, иначе одноимённые узлы теряются.
 const formParentOptions = computed(() =>
-  allItems.value.filter((topic) => topic.exam_id === form.exam_id && topic.node_type !== 'subtopic'),
+  orderTopicsForTree(
+    allItems.value.filter((topic) => topic.exam_id === form.exam_id && topic.node_type !== 'subtopic'),
+  ),
 )
 
 const filterParentOptions = computed(() =>
-  filter.exam_id ? allItems.value.filter((topic) => topic.exam_id === filter.exam_id) : [],
+  filter.exam_id
+    ? orderTopicsForTree(allItems.value.filter((topic) => topic.exam_id === filter.exam_id))
+    : [],
 )
 
 watch(
@@ -947,7 +954,7 @@ onBeforeUnmount(() => {
       Родительская тема
       <select v-model="filter.parent_id" :disabled="!filter.exam_id">
         <option value="">{{ filter.exam_id ? 'Любая родительская тема' : 'Сначала выберите трек' }}</option>
-        <option v-for="topic in filterParentOptions" :key="topic.id" :value="topic.id">{{ topic.title }}</option>
+        <option v-for="topic in filterParentOptions" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
       </select>
     </label>
     <label>
@@ -968,7 +975,7 @@ onBeforeUnmount(() => {
       Родительская тема
       <select v-model="form.parent_id">
         <option value="">Без родителя</option>
-        <option v-for="topic in formParentOptions" :key="topic.id" :value="topic.id">{{ topic.title }}</option>
+        <option v-for="topic in formParentOptions" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
       </select>
     </label>
     <label>
