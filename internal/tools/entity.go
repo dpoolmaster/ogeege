@@ -146,4 +146,5 @@ type Drawing struct {
 	SVGSize    int64
 	CreatedBy  *uuid.UUID
 	CreatedAt  time.Time
+	Scene      *Scene
 }

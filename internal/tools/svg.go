@@ -50,6 +50,7 @@ var allowedAttributes = map[string]bool{
 	"transform": true,
 	"fill":      true,
 	"stroke":    true,
+	"fill-rule": true,
 	"x":         true,
 	"y":         true,
 	"x1":        true,

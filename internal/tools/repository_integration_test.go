@@ -51,6 +51,7 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 		SVGSize:    512,
 		CreatedBy:  &author,
 		CreatedAt:  time.Now().UTC().Truncate(time.Microsecond),
+		Scene:      mustScene(t),
 	}
 
 	if err := repo.CreateDrawing(ctx, tx, drawing); err != nil {
@@ -70,13 +71,16 @@ func TestDrawingRepositoryIntegration(t *testing.T) {
 	if stored.CreatedBy == nil || *stored.CreatedBy != author {
 		t.Fatalf("автор = %v", stored.CreatedBy)
 	}
+	if stored.Scene == nil || stored.Scene.Version != SceneVersion || len(stored.Scene.Items) != 2 || stored.Scene.Canvas.Width != 320 {
+		t.Fatalf("сцена = %+v", stored.Scene)
+	}
 
 	byKey, err := repo.GetDrawingByKey(ctx, tx, drawing.StorageKey)
 	if err != nil {
 		t.Fatalf("прочитать рисунок по ключу: %v", err)
 	}
-	if byKey.ID != id {
-		t.Fatalf("идентификатор по ключу = %s", byKey.ID)
+	if byKey.ID != id || byKey.Scene == nil || len(byKey.Scene.Items) != 2 {
+		t.Fatalf("рисунок по ключу = %+v", byKey)
 	}
 
 	if err := repo.DeleteDrawing(ctx, tx, id); err != nil {
@@ -181,6 +185,9 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 			SVGSize:    10,
 			CreatedAt:  base.Add(time.Duration(i) * time.Minute),
 		}
+		if i == 1 {
+			drawing.Scene = mustScene(t)
+		}
 		if err := repo.CreateDrawing(ctx, tx, drawing); err != nil {
 			t.Fatalf("сохранить рисунок: %v", err)
 		}
@@ -200,6 +207,9 @@ func TestDrawingRepositoryListIntegration(t *testing.T) {
 	}
 	if len(page) != 1 || page[0].ID != second {
 		t.Fatalf("страница = %+v", page)
+	}
+	if page[0].Scene != nil {
+		t.Fatalf("список вернул сцену: %+v", page[0].Scene)
 	}
 
 	next, err := repo.ListDrawingsPage(ctx, tx, "", 1, 1)

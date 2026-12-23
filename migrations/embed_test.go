@@ -12,8 +12,8 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 48 {
-		t.Fatalf("версия = %d, ожидалась 48", version)
+	if version != 49 {
+		t.Fatalf("версия = %d, ожидалась 49", version)
 	}
 }
 
@@ -41,6 +41,7 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "fop-reference", file: "000046_fop_reference.up.sql", allowed: map[string]bool{"content": true}},
 		{name: "tools-manual-drawing-source", file: "000047_tools_manual_drawing_source.up.sql", allowed: map[string]bool{"tools": true}},
 		{name: "kim-fop-content-links", file: "000048_kim_fop_content_links.up.sql", allowed: map[string]bool{"content": true}},
+		{name: "tools-drawing-scene", file: "000049_tools_drawing_scene.up.sql", allowed: map[string]bool{"tools": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

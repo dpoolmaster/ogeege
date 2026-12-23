@@ -19,7 +19,10 @@ defineProps({
     aria-hidden="true"
     focusable="false"
   >
-    <template v-if="name === 'pen'">
+    <template v-if="name === 'select'">
+      <path d="M5 4l13 7-6 1.5L10 19z" />
+    </template>
+    <template v-else-if="name === 'pen'">
       <path d="M4 20l4-1 10-10a2 2 0 0 0-3-3L5 16l-1 4z" />
       <path d="M13.5 6.5l3 3" />
     </template>

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -22,8 +23,9 @@ INSERT INTO tools.drawings (
     source_mp,
     svg_size,
     created_by,
-    created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    created_at,
+    scene
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 const getDrawingQuery = `
@@ -37,7 +39,8 @@ SELECT
     source_mp,
     svg_size,
     created_by,
-    created_at
+    created_at,
+    scene
 FROM tools.drawings
 WHERE id = $1
 `
@@ -53,7 +56,8 @@ SELECT
     source_mp,
     svg_size,
     created_by,
-    created_at
+    created_at,
+    scene
 FROM tools.drawings
 WHERE storage_key = $1
 `
@@ -139,7 +143,11 @@ func NewPgDrawingRepository() *PgDrawingRepository {
 
 // CreateDrawing сохраняет сведения о рисунке.
 func (r *PgDrawingRepository) CreateDrawing(ctx context.Context, q db.Querier, drawing *Drawing) error {
-	_, err := q.Exec(
+	scene, err := encodeScene(drawing.Scene)
+	if err != nil {
+		return fmt.Errorf("сохранить рисунок: %w", err)
+	}
+	_, err = q.Exec(
 		ctx,
 		insertDrawingQuery,
 		drawing.ID,
@@ -152,6 +160,7 @@ func (r *PgDrawingRepository) CreateDrawing(ctx context.Context, q db.Querier, d
 		drawing.SVGSize,
 		drawing.CreatedBy,
 		drawing.CreatedAt,
+		scene,
 	)
 	if err != nil {
 		return fmt.Errorf("сохранить рисунок: %w", err)
@@ -160,9 +169,9 @@ func (r *PgDrawingRepository) CreateDrawing(ctx context.Context, q db.Querier, d
 	return nil
 }
 
-// GetDrawing возвращает рисунок по идентификатору.
+// GetDrawing возвращает рисунок по идентификатору вместе со сценой.
 func (r *PgDrawingRepository) GetDrawing(ctx context.Context, q db.Querier, id uuid.UUID) (*Drawing, error) {
-	drawing, err := scanDrawing(q.QueryRow(ctx, getDrawingQuery, id))
+	drawing, err := scanDrawingWithScene(q.QueryRow(ctx, getDrawingQuery, id))
 	if err != nil {
 		return nil, fmt.Errorf("прочитать рисунок: %w", err)
 	}
@@ -170,9 +179,9 @@ func (r *PgDrawingRepository) GetDrawing(ctx context.Context, q db.Querier, id u
 	return drawing, nil
 }
 
-// GetDrawingByKey возвращает рисунок по ключу хранилища.
+// GetDrawingByKey возвращает рисунок по ключу хранилища вместе со сценой.
 func (r *PgDrawingRepository) GetDrawingByKey(ctx context.Context, q db.Querier, storageKey string) (*Drawing, error) {
-	drawing, err := scanDrawing(q.QueryRow(ctx, getDrawingByKeyQuery, storageKey))
+	drawing, err := scanDrawingWithScene(q.QueryRow(ctx, getDrawingByKeyQuery, storageKey))
 	if err != nil {
 		return nil, fmt.Errorf("прочитать рисунок по ключу: %w", err)
 	}
@@ -270,4 +279,51 @@ func scanDrawing(row pgx.Row) (*Drawing, error) {
 	}
 
 	return &drawing, nil
+}
+
+func scanDrawingWithScene(row pgx.Row) (*Drawing, error) {
+	var (
+		drawing   Drawing
+		sceneJSON []byte
+	)
+	err := row.Scan(
+		&drawing.ID,
+		&drawing.StorageKey,
+		&drawing.TaskText,
+		&drawing.Kind,
+		&drawing.Caption,
+		&drawing.Source,
+		&drawing.SourceMP,
+		&drawing.SVGSize,
+		&drawing.CreatedBy,
+		&drawing.CreatedAt,
+		&sceneJSON,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(sceneJSON) > 0 {
+		var scene Scene
+		if err := json.Unmarshal(sceneJSON, &scene); err != nil {
+			return nil, fmt.Errorf("разобрать сцену рисунка: %w", err)
+		}
+		drawing.Scene = &scene
+	}
+
+	return &drawing, nil
+}
+
+func encodeScene(scene *Scene) (any, error) {
+	if scene == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(scene)
+	if err != nil {
+		return nil, fmt.Errorf("сериализовать сцену рисунка: %w", err)
+	}
+
+	return string(data), nil
 }

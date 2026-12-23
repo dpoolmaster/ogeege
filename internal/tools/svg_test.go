@@ -107,6 +107,13 @@ func TestSanitizeSVG(t *testing.T) {
 			contains: []string{`fill="url(#grad)"`},
 		},
 		{
+			name: "правило заливки векторного пути сохраняется",
+			source: `<svg xmlns="http://www.w3.org/2000/svg">
+  <path d="M0 0L2 0L2 2Z" fill="#000" fill-rule="evenodd"/>
+</svg>`,
+			contains: []string{`fill-rule="evenodd"`},
+		},
+		{
 			name:    "неразбираемый XML",
 			source:  `<svg><path d="M0 0"</svg>`,
 			wantErr: true,

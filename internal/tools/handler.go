@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -52,8 +53,10 @@ type generateRequest struct {
 }
 
 type manualDrawingRequest struct {
-	SVG     string `json:"svg"`
-	Caption string `json:"caption"`
+	SVG     string          `json:"svg"`
+	Caption string          `json:"caption"`
+	Scene   json.RawMessage `json:"scene"`
+	Kind    string          `json:"kind"`
 }
 
 type drawingResponse struct {
@@ -91,6 +94,7 @@ type drawingDetailResponse struct {
 	Kind     string `json:"kind"`
 	Caption  string `json:"caption"`
 	Source   string `json:"source"`
+	Scene    *Scene `json:"scene,omitempty"`
 }
 
 func (h *Handler) get(c *gin.Context) {
@@ -117,6 +121,7 @@ func (h *Handler) get(c *gin.Context) {
 		Kind:     result.Kind,
 		Caption:  result.Caption,
 		Source:   result.Source,
+		Scene:    result.Scene,
 	})
 }
 
@@ -231,7 +236,12 @@ func (h *Handler) createManual(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.CreateManualDrawing(c.Request.Context(), []byte(req.SVG), req.Caption, user.ID)
+	result, err := h.service.CreateManualDrawing(c.Request.Context(), ManualDrawingInput{
+		SVG:     []byte(req.SVG),
+		Caption: req.Caption,
+		Scene:   req.Scene,
+		Kind:    req.Kind,
+	}, user.ID)
 	if err != nil {
 		h.writeManualError(c, err)
 		return
@@ -280,9 +290,16 @@ func (h *Handler) serveDrawing(c *gin.Context) {
 	}
 }
 
-// writeManualError переводит ошибки ручного SVG в ошибки поля svg, а
-// остальные причины обрабатывает общим маппингом.
+// writeManualError переводит ошибки полей ручного рисунка в ошибки
+// соответствующих полей, а остальные причины обрабатывает общим маппингом.
 func (h *Handler) writeManualError(c *gin.Context, err error) {
+	var fieldErr *FieldError
+	if errors.As(err, &fieldErr) {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			fieldErr.Field: fieldErr.Message,
+		})
+		return
+	}
 	if errors.Is(err, ErrInvalid) {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
 			"svg": err.Error(),

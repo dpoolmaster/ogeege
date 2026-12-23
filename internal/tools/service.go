@@ -3,6 +3,7 @@ package tools
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -110,6 +111,7 @@ type DrawingResult struct {
 	Kind     string
 	Caption  string
 	Source   string
+	Scene    *Scene
 }
 
 // GenerateInput описывает структурированный запрос генерации рисунка.
@@ -240,18 +242,44 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 	return resultFor(id, kind, caption, brief, source), nil
 }
 
+// ManualDrawingInput описывает запрос ручного рисунка из редактора.
+type ManualDrawingInput struct {
+	SVG     []byte
+	Caption string
+	Scene   json.RawMessage
+	Kind    string
+}
+
 // CreateManualDrawing сохраняет SVG, нарисованный от руки в редакторе.
 //
-// Клиент присылает готовый SVG; сервер очищает его по allowlist, проверяет
-// размер и наличие графических элементов, сохраняет объект под ключом
-// drawings/<uuid>.svg и запись с источником manual. Подпись нормализуется
-// и может оставаться пустой.
-func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption string, userID uuid.UUID) (*DrawingResult, error) {
+// Клиент присылает готовый SVG и необязательную сцену с видом рисунка;
+// сервер очищает SVG по allowlist, проверяет сцену и размер, сохраняет
+// объект под ключом drawings/<uuid>.svg и запись с источником manual.
+// Подпись нормализуется и может оставаться пустой. Старый клиент без сцены
+// и вида продолжает работать: вид по умолчанию geometry.
+func (s *Service) CreateManualDrawing(ctx context.Context, input ManualDrawingInput, userID uuid.UUID) (*DrawingResult, error) {
+	kind := strings.TrimSpace(input.Kind)
+	if kind == "" {
+		kind = DefaultKind
+	}
+	if !ValidIllustrationKind(kind) {
+		return nil, &FieldError{
+			Field:   "kind",
+			Message: "неизвестный вид иллюстрации, допустимые: " + strings.Join(IllustrationKindCodes(), ", "),
+		}
+	}
+
+	scene, err := ParseScene(input.Scene)
+	if err != nil {
+		return nil, err
+	}
+
+	svg := input.SVG
 	if len(svg) == 0 {
-		return nil, fmt.Errorf("%w: введите SVG рисунка", ErrInvalid)
+		return nil, &FieldError{Field: "svg", Message: "введите SVG рисунка"}
 	}
 	if int64(len(svg)) > storage.MaxImageBytes {
-		return nil, fmt.Errorf("%w: размер SVG превышает %d байт", ErrInvalid, storage.MaxImageBytes)
+		return nil, &FieldError{Field: "svg", Message: fmt.Sprintf("размер SVG превышает %d байт", storage.MaxImageBytes)}
 	}
 	if s.store == nil || s.repo == nil {
 		return nil, errors.New("инструмент рисунков не настроен")
@@ -262,10 +290,10 @@ func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption s
 		return nil, err
 	}
 	if !hasGraphicElements(sanitized) {
-		return nil, fmt.Errorf("%w: рисунок не содержит графических элементов", ErrInvalid)
+		return nil, &FieldError{Field: "svg", Message: "рисунок не содержит графических элементов"}
 	}
 
-	caption = markdown.NormalizeImageAlt(caption)
+	caption := markdown.NormalizeImageAlt(input.Caption)
 
 	id, err := ids.New()
 	if err != nil {
@@ -282,12 +310,13 @@ func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption s
 	drawing := &Drawing{
 		ID:         id,
 		StorageKey: key,
-		Kind:       DefaultKind,
+		Kind:       kind,
 		Caption:    caption,
 		Source:     SourceManual,
 		SVGSize:    int64(len(sanitized)),
 		CreatedBy:  &author,
 		CreatedAt:  s.clock.Now(),
+		Scene:      scene,
 	}
 	if err := s.repo.CreateDrawing(ctx, s.db, drawing); err != nil {
 		// Компенсирующее удаление: без записи в базе объект никто не найдёт,
@@ -299,7 +328,7 @@ func (s *Service) CreateManualDrawing(ctx context.Context, svg []byte, caption s
 		return nil, fmt.Errorf("сохранить сведения о ручном рисунке: %w", err)
 	}
 
-	return resultFor(id, DefaultKind, caption, "", SourceManual), nil
+	return resultFor(id, kind, caption, "", SourceManual), nil
 }
 
 // GetDrawing возвращает сохранённый рисунок по идентификатору вместе с
@@ -317,7 +346,10 @@ func (s *Service) GetDrawing(ctx context.Context, id uuid.UUID) (*DrawingResult,
 		return nil, fmt.Errorf("прочитать рисунок: %w", err)
 	}
 
-	return resultFor(drawing.ID, drawing.Kind, drawing.Caption, drawing.TaskText, drawing.Source), nil
+	result := resultFor(drawing.ID, drawing.Kind, drawing.Caption, drawing.TaskText, drawing.Source)
+	result.Scene = drawing.Scene
+
+	return result, nil
 }
 
 // Delete удаляет рисунок по идентификатору из адреса запроса.

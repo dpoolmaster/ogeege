@@ -22,8 +22,12 @@ const emit = defineEmits(['update:modelValue', 'uploading', 'error'])
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const DRAWING_URL_PATTERN = /^\/drawings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.svg$/i
+
 const uploading = ref(false)
 const drawingOpen = ref(false)
+const editingDrawing = ref(null)
+let editingImage = null
 
 const lowlight = createLowlight(common)
 const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
@@ -153,6 +157,8 @@ let drawingSelection = null
 
 function openDrawing() {
   drawingSelection = editor.value?.state.selection ?? null
+  editingDrawing.value = null
+  editingImage = null
   drawingOpen.value = true
 }
 
@@ -180,6 +186,138 @@ function insertDrawing({ url, caption }) {
   drawingOpen.value = false
 }
 
+function findImageNode(view, img, src) {
+  const doc = view.state.doc
+  let base = null
+  try {
+    base = view.posAtDOM(img, 0)
+  } catch {
+    base = null
+  }
+  const candidates = []
+  if (typeof base === 'number') {
+    for (let delta = -2; delta <= 2; delta += 1) {
+      candidates.push(base + delta)
+    }
+  }
+  let fallback = null
+  for (const pos of candidates) {
+    if (pos < 0 || pos > doc.content.size) {
+      continue
+    }
+    const node = doc.nodeAt(pos)
+    if (!node || node.type.name !== 'image' || node.attrs.src !== src) {
+      continue
+    }
+    try {
+      const domNode = view.nodeDOM(pos)
+      if (domNode === img || (domNode instanceof Node && domNode.contains(img))) {
+        return { pos, node }
+      }
+    } catch {
+      // Позиция вне отрисованного DOM — проверим следующие кандидаты.
+    }
+    if (!fallback) {
+      fallback = { pos, node }
+    }
+  }
+  return fallback
+}
+
+function onEditorClick(event) {
+  if (props.disabled || !editor.value) {
+    return
+  }
+  const target = event.target
+  if (!(target instanceof Element)) {
+    return
+  }
+  const img = target.closest('img')
+  if (!img) {
+    return
+  }
+  const content = editor.value.view.dom
+  if (!content || !content.contains(img)) {
+    return
+  }
+  const src = img.getAttribute('src') || ''
+  const match = src.match(DRAWING_URL_PATTERN)
+  if (!match) {
+    return
+  }
+  const found = findImageNode(editor.value.view, img, src)
+  if (!found) {
+    return
+  }
+  event.preventDefault()
+  const alt = img.getAttribute('alt') || ''
+  editingImage = { pos: found.pos, oldCaption: alt }
+  editingDrawing.value = {
+    id: match[1].toLowerCase(),
+    url: src,
+    caption: alt,
+    alt
+  }
+  drawingOpen.value = true
+}
+
+function isItalicCaption(node, oldCaption) {
+  if (!oldCaption || node.type.name !== 'paragraph') {
+    return false
+  }
+  if (String(node.textContent || '').trim() !== oldCaption) {
+    return false
+  }
+  let ok = node.childCount > 0
+  node.forEach((child) => {
+    if (!child.isText || !child.marks.some((mark) => mark.type.name === 'italic')) {
+      ok = false
+    }
+  })
+  return ok
+}
+
+function onDrawingUpdate(payload) {
+  if (!editor.value || !editingImage) {
+    return
+  }
+  const { url, caption } = payload
+  const doc = editor.value.state.doc
+  let targetPos = editingImage.pos
+  let node = doc.nodeAt(targetPos)
+  if (!node || node.type.name !== 'image') {
+    targetPos = editingImage.pos - 1
+    node = doc.nodeAt(targetPos)
+  }
+  if (!node || node.type.name !== 'image') {
+    editingImage = null
+    return
+  }
+  const newCaption = String(caption || '').trim()
+  const oldCaption = String(editingImage.oldCaption || '').trim()
+  const tr = editor.value.state.tr
+  tr.setNodeMarkup(targetPos, undefined, {
+    ...node.attrs,
+    src: url,
+    alt: newCaption
+  })
+  const $pos = doc.resolve(targetPos)
+  if ($pos.depth >= 1) {
+    const nextPos = $pos.after(1)
+    const nextNode = doc.nodeAt(nextPos)
+    if (nextNode && isItalicCaption(nextNode, oldCaption)) {
+      if (newCaption) {
+        const marks = [editor.value.schema.marks.italic.create()]
+        tr.replaceWith(nextPos + 1, nextPos + nextNode.nodeSize - 1, editor.value.schema.text(newCaption, marks))
+      } else {
+        tr.delete(nextPos, nextPos + nextNode.nodeSize)
+      }
+    }
+  }
+  editingImage = null
+  editor.value.view.dispatch(tr)
+}
+
 onMounted(() => {
   renderPreview(props.modelValue)
 })
@@ -201,10 +339,20 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="disabled" @click="openDrawing">Рисунок</button>
     </div>
     <div class="editor-grid">
-      <EditorContent :editor="editor" class="editor-surface" :class="{ 'editor-surface--disabled': disabled }" />
+      <EditorContent
+        :editor="editor"
+        class="editor-surface"
+        :class="{ 'editor-surface--disabled': disabled }"
+        @click="onEditorClick"
+      />
       <div ref="preview" class="editor-preview"></div>
     </div>
     <p v-if="uploading" class="admin-hint" role="status">Загрузка изображения…</p>
-    <DrawingDialog v-model:open="drawingOpen" @insert="insertDrawing" />
+    <DrawingDialog
+      v-model:open="drawingOpen"
+      :drawing="editingDrawing"
+      @insert="insertDrawing"
+      @update="onDrawingUpdate"
+    />
   </div>
 </template>

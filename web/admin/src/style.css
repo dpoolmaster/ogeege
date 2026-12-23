@@ -2673,6 +2673,36 @@ body {
   overscroll-behavior: contain;
 }
 
+.drawing-dialog__canvas--select {
+  cursor: default;
+}
+
+.drawing-dialog__item {
+  cursor: move;
+  outline: none;
+}
+
+.drawing-dialog__item--preview {
+  pointer-events: none;
+}
+
+.drawing-dialog__handle {
+  cursor: nwse-resize;
+}
+
+.drawing-dialog__selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.drawing-dialog__load-error {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
 /* Нижний левый угол поля совпадает с точкой клика — она же якорь базовой линии метки. */
 .drawing-dialog__text {
   position: absolute;

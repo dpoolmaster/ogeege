@@ -2,6 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, jsonBody } from '../api'
 import ToolIcon from './ToolIcon.vue'
+import {
+  DEFAULT_CANVAS,
+  IDENTITY_TRANSFORM,
+  cloneItem,
+  newId,
+  normalizeScene,
+  serializeScene
+} from '../drawingScene'
+
+import { importSvgToScene } from '../drawingImport'
 
 const sizes = [
   { width: 654, height: 458 },
@@ -9,12 +19,13 @@ const sizes = [
   { width: 480, height: 320 },
   { width: 320, height: 200 }
 ]
-const DEFAULT_SIZE = { width: 320, height: 200 }
 const MIN_POINT_DISTANCE = 0.8
 const MIN_SHAPE_SIZE = 2
 const MAX_HISTORY_STEPS = 50
 const ERASER_WIDTH_FACTOR = 3
 const DEFAULT_CAPTION = ''
+const DEFAULT_KIND = 'geometry'
+const SELECT_TOOL = 'select'
 const CUBOID_DEPTH_FACTOR = 0.25
 const PARALLELOGRAM_SKEW_FACTOR = 0.25
 const TRAPEZOID_TOP_FACTOR = 0.5
@@ -93,6 +104,7 @@ const trapezoidTools = [
 // Дуга, прямой угол и текст выносятся во вторую строку панели — под строку фигур.
 const secondRowTools = ['arc', RIGHT_ANGLE, 'text']
 const toolLabels = {
+  select: 'Выделить объект',
   pen: 'Перо',
   eraser: 'Ластик',
   text: 'Текст',
@@ -132,40 +144,79 @@ const widths = [
 const DEFAULT_WIDTH = widths[0].value
 
 const props = defineProps({
-  open: { type: Boolean, default: false }
+  open: { type: Boolean, default: false },
+  drawing: { type: Object, default: null }
 })
-const emit = defineEmits(['update:open', 'insert'])
+const emit = defineEmits(['update:open', 'insert', 'update'])
 
 const dialog = ref(null)
 const canvas = ref(null)
 const elements = ref([])
+const selectedId = ref(null)
+const selectionBox = ref(null)
 const activeElement = ref(null)
 const pendingBase = ref(null)
 const activePointerId = ref(null)
-const canvasSize = ref({ ...DEFAULT_SIZE })
+const canvasSize = ref({ ...DEFAULT_CANVAS })
 const tool = ref('pen')
 const color = ref(colors[0].value)
 const width = ref(DEFAULT_WIDTH)
 const caption = ref(DEFAULT_CAPTION)
+const originalKind = ref(DEFAULT_KIND)
 const penSeen = ref(false)
 const error = ref('')
 const saving = ref(false)
-// Открытое поле ввода метки: якорь, цвет и размер фиксируются в момент клика.
+const loading = ref(false)
+const loadError = ref('')
+const initialKey = ref('')
 const textField = ref(null)
 const textFieldElement = ref(null)
 
 const history = ref([[]])
 const historyIndex = ref(0)
 
+let gesture = null
+
+const isEditing = computed(() => Boolean(props.drawing?.id || props.drawing?.url))
 const canUndo = computed(() => historyIndex.value > 0)
 const canRedo = computed(() => historyIndex.value < history.value.length - 1)
 const hasElements = computed(() => elements.value.length > 0)
+const selectedItem = computed(() => elements.value.find((item) => item.id === selectedId.value) || null)
 const hasDrawable = computed(() =>
   elements.value.some(
-    (element) => element.kind === 'shape' || element.kind === 'text' || element.tool === 'pen'
+    (item) =>
+      item.type === 'shape' ||
+      item.type === 'text' ||
+      item.type === 'vector' ||
+      (item.type === 'stroke' && item.tool === 'pen')
   )
 )
-const canInsert = computed(() => hasDrawable.value && !saving.value)
+const currentSignature = computed(() => JSON.stringify({
+  canvas: canvasSize.value,
+  items: elements.value,
+  caption: caption.value
+}))
+const isDirty = computed(() => currentSignature.value !== initialKey.value)
+const canSave = computed(() => {
+  if (saving.value || loading.value || loadError.value) {
+    return false
+  }
+  return isEditing.value ? isDirty.value : hasDrawable.value
+})
+const handleRadius = computed(() => Math.max(4, Math.max(canvasSize.value.width, canvasSize.value.height) * 0.015))
+const selectionHandles = computed(() => {
+  const box = selectionBox.value
+  if (!box) {
+    return []
+  }
+  return [
+    { name: 'nw', x: box.x, y: box.y },
+    { name: 'ne', x: box.x + box.width, y: box.y },
+    { name: 'sw', x: box.x, y: box.y + box.height },
+    { name: 'se', x: box.x + box.width, y: box.y + box.height }
+  ]
+})
+const dialogTitle = computed(() => (isEditing.value ? 'Редактирование рисунка' : 'Рисунок от руки'))
 
 // Поле ввода позиционируется в процентах от холста: при смене размера, повороте
 // экрана и виртуальной клавиатуре оно остаётся у точки привязки.
@@ -184,37 +235,117 @@ const textFieldStyle = computed(() => {
   }
 })
 
-let resizeObserver = null
-
 function resetState() {
   elements.value = []
+  selectedId.value = null
+  selectionBox.value = null
   activeElement.value = null
   pendingBase.value = null
   activePointerId.value = null
+  gesture = null
   history.value = [[]]
   historyIndex.value = 0
-  tool.value = 'pen'
+  tool.value = SELECT_TOOL
   color.value = colors[0].value
   width.value = DEFAULT_WIDTH
   caption.value = DEFAULT_CAPTION
+  originalKind.value = DEFAULT_KIND
   penSeen.value = false
   error.value = ''
   saving.value = false
+  loading.value = false
+  loadError.value = ''
+  initialKey.value = ''
   textField.value = null
-  canvasSize.value = { ...DEFAULT_SIZE }
+  canvasSize.value = { ...DEFAULT_CANVAS }
 }
 
 function openDialog() {
   resetState()
+  if (!isEditing.value) {
+    tool.value = 'pen'
+  }
   // Горячие клавиши слушаем на документе: после закрытия поля метки фокус уходит
   // на body, и события клавиатуры до диалога уже не всплывают.
   document.addEventListener('keydown', onKeyDown)
+  if (isEditing.value) {
+    loading.value = true
+  }
   nextTick(() => {
     if (dialog.value && !dialog.value.open) {
       dialog.value.showModal()
     }
-    resizeCanvas()
+    if (isEditing.value) {
+      loadEditingDrawing()
+      return
+    }
+    initialKey.value = currentSignature.value
+    refreshSelectionBox()
   })
+}
+
+async function loadSvgScene(url) {
+  let response
+  try {
+    response = await fetch(url, { credentials: 'same-origin' })
+  } catch {
+    throw new Error('Не удалось загрузить SVG рисунка')
+  }
+  if (!response.ok) {
+    throw new Error('Не удалось загрузить SVG рисунка')
+  }
+  const source = await response.text()
+  return normalizeScene(importSvgToScene(source))
+}
+
+async function loadEditingDrawing(options = {}) {
+  const drawing = props.drawing
+  if (!drawing) {
+    return
+  }
+  loading.value = true
+  loadError.value = ''
+  error.value = ''
+  selectedId.value = null
+  selectionBox.value = null
+  try {
+    let url = drawing.url
+    if (!options.forceImport) {
+      const detail = await api(`/admin/tools/drawings/${drawing.id}`)
+      originalKind.value = detail.kind || drawing.kind || DEFAULT_KIND
+      caption.value = detail.caption ?? drawing.caption ?? ''
+      url = detail.url || url
+      if (detail.scene) {
+        const scene = normalizeScene(detail.scene)
+        applyLoadedScene(scene)
+        return
+      }
+    } else {
+      if (!originalKind.value) {
+        const detail = await api(`/admin/tools/drawings/${drawing.id}`)
+        originalKind.value = detail.kind || DEFAULT_KIND
+        caption.value = detail.caption ?? drawing.caption ?? ''
+        url = detail.url || url
+      }
+    }
+    const scene = await loadSvgScene(url)
+    applyLoadedScene(scene)
+  } catch (err) {
+    loadError.value = err.message || 'Не удалось открыть рисунок для редактирования'
+  } finally {
+    loading.value = false
+  }
+}
+
+function applyLoadedScene(scene) {
+  canvasSize.value = { width: scene.canvas.width, height: scene.canvas.height }
+  elements.value = scene.items
+  history.value = [scene.items]
+  historyIndex.value = 0
+  selectedId.value = null
+  selectionBox.value = null
+  initialKey.value = currentSignature.value
+  nextTick(() => refreshSelectionBox())
 }
 
 function resetPendingTrapezoid() {
@@ -232,6 +363,9 @@ function onDialogClose() {
   textField.value = null
   activePointerId.value = null
   activeElement.value = null
+  gesture = null
+  selectedId.value = null
+  selectionBox.value = null
   document.removeEventListener('keydown', onKeyDown)
   emit('update:open', false)
 }
@@ -244,7 +378,6 @@ function onDialogCancel(event) {
   event.preventDefault()
   cancelTextField()
   resetPendingTrapezoid()
-  redraw()
 }
 
 function onBackdropClick(event) {
@@ -264,8 +397,66 @@ watch(
   }
 )
 
+function refreshSelectionBox() {
+  const item = selectedItem.value
+  const svg = canvas.value
+  if (!item || !svg) {
+    selectionBox.value = null
+    return
+  }
+  const node = Array.from(svg.querySelectorAll('[data-item-id]')).find(
+    (element) => element.getAttribute('data-item-id') === item.id
+  )
+  if (!node || typeof node.getBBox !== 'function') {
+    selectionBox.value = null
+    return
+  }
+  let box
+  try {
+    box = node.getBBox()
+  } catch {
+    selectionBox.value = null
+    return
+  }
+  let minX = box.x
+  let minY = box.y
+  let maxX = box.x + box.width
+  let maxY = box.y + box.height
+  if (item.type === 'vector') {
+    const transform = item.transform || IDENTITY_TRANSFORM
+    const corners = [
+      { x: box.x, y: box.y },
+      { x: box.x + box.width, y: box.y },
+      { x: box.x + box.width, y: box.y + box.height },
+      { x: box.x, y: box.y + box.height }
+    ].map((point) => applyMatrix(transform, point))
+    minX = Math.min(...corners.map((point) => point.x))
+    maxX = Math.max(...corners.map((point) => point.x))
+    minY = Math.min(...corners.map((point) => point.y))
+    maxY = Math.max(...corners.map((point) => point.y))
+  }
+  let boxWidth = maxX - minX
+  let boxHeight = maxY - minY
+  if (boxWidth < 2) {
+    minX -= (2 - boxWidth) / 2
+    boxWidth = 2
+  }
+  if (boxHeight < 2) {
+    minY -= (2 - boxHeight) / 2
+    boxHeight = 2
+  }
+  selectionBox.value = { x: minX, y: minY, width: boxWidth, height: boxHeight }
+}
+
+function updateSelectionBoxSoon() {
+  nextTick(() => refreshSelectionBox())
+}
+
 function commit(nextElements) {
   elements.value = nextElements
+  if (selectedId.value && !nextElements.some((item) => item.id === selectedId.value)) {
+    selectedId.value = null
+  }
   const next = history.value.slice(0, historyIndex.value + 1)
   next.push(nextElements)
   while (next.length > MAX_HISTORY_STEPS + 1) {
@@ -273,7 +464,12 @@ function commit(nextElements) {
   }
   history.value = next
   historyIndex.value = next.length - 1
-  redraw()
+  updateSelectionBoxSoon()
+}
+
+function setTransientElements(nextElements) {
+  elements.value = nextElements
+  updateSelectionBoxSoon()
 }
 
 function undo() {
@@ -281,9 +477,13 @@ function undo() {
     return
   }
   resetPendingTrapezoid()
+  textField.value = null
   historyIndex.value -= 1
   elements.value = history.value[historyIndex.value]
-  redraw()
+  if (selectedId.value && !elements.value.some((item) => item.id === selectedId.value)) {
+    selectedId.value = null
+  }
+  updateSelectionBoxSoon()
 }
 
 function redo() {
@@ -291,38 +491,55 @@ function redo() {
     return
   }
   resetPendingTrapezoid()
+  textField.value = null
   historyIndex.value += 1
   elements.value = history.value[historyIndex.value]
-  redraw()
+  if (selectedId.value && !elements.value.some((item) => item.id === selectedId.value)) {
+    selectedId.value = null
+  }
+  updateSelectionBoxSoon()
 }
 
 function onKeyDown(event) {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) {
     return
   }
   const key = event.key.toLowerCase()
   // code не зависит от раскладки; key нужен для окружений, где code пустой.
-  if (event.code !== 'KeyZ' && key !== 'z' && key !== 'я') {
+  const undoKey = event.code === 'KeyZ' || key === 'z' || key === 'я'
+  const redoKey = event.code === 'KeyY' || key === 'y' || key === 'н'
+  if (!undoKey && !redoKey) {
     return
   }
   const target = event.target
   if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) {
     return
   }
-  if (saving.value || activeElement.value || !canUndo.value) {
+  if (saving.value || activeElement.value) {
     return
   }
-
+  if (undoKey && !event.shiftKey) {
+    if (!canUndo.value) {
+      return
+    }
+    event.preventDefault()
+    undo()
+    return
+  }
+  if (!canRedo.value) {
+    return
+  }
   event.preventDefault()
-  undo()
+  redo()
 }
 
 function clear() {
   resetPendingTrapezoid()
+  textField.value = null
   if (!hasElements.value) {
-    redraw()
     return
   }
+  selectedId.value = null
   commit([])
 }
 
@@ -331,14 +548,127 @@ function selectTool(value) {
   tool.value = value
 }
 
+function canChangeColor(item) {
+  return item && (item.type === 'shape' || item.type === 'stroke' || item.type === 'text')
+}
+
+function canChangeWidth(item) {
+  return item && (item.type === 'shape' || item.type === 'stroke')
+}
+
 function selectColor(value) {
   resetPendingTrapezoid()
   color.value = value
+  const item = selectedItem.value
+  if (saving.value || !canChangeColor(item)) {
+    return
+  }
+  commit(elements.value.map((current) => {
+    if (current.id !== item.id) {
+      return current
+    }
+    return { ...cloneItem(current), color: value }
+  }))
 }
 
 function selectWidth(value) {
   resetPendingTrapezoid()
   width.value = value
+  const item = selectedItem.value
+  if (saving.value || !canChangeWidth(item)) {
+    return
+  }
+  commit(elements.value.map((current) => {
+    if (current.id !== item.id) {
+      return current
+    }
+    return { ...cloneItem(current), width: value }
+  }))
+}
+
+function scaleSelectedPoint(point, anchor, sx, sy) {
+  return {
+    x: anchor.x + (point.x - anchor.x) * sx,
+    y: anchor.y + (point.y - anchor.y) * sy
+  }
+}
+
+function scaleVectorTransform(transform, anchor, sx, sy) {
+  const [a, b, c, d, e, f] = transform
+  const tx = anchor.x * (1 - sx)
+  const ty = anchor.y * (1 - sy)
+  return [
+    sx * a,
+    sy * b,
+    sx * c,
+    sy * d,
+    sx * e + tx,
+    sy * f + ty
+  ]
+}
+
+function scaleItem(item, anchor, sx, sy, options = {}) {
+  const average = (Math.abs(sx) + Math.abs(sy)) / 2
+  if (item.type === 'vector') {
+    return {
+      ...cloneItem(item),
+      transform: scaleVectorTransform(item.transform, anchor, sx, sy)
+    }
+  }
+  if (item.type === 'shape') {
+    const next = {
+      ...cloneItem(item),
+      start: scaleSelectedPoint(item.start, anchor, sx, sy),
+      end: scaleSelectedPoint(item.end, anchor, sx, sy)
+    }
+    if (item.points) {
+      next.points = item.points.map((point) => scaleSelectedPoint(point, anchor, sx, sy))
+    }
+    if (options.scaleStroke) {
+      next.width = item.width * average
+    }
+    if (item.angleSize !== undefined) {
+      next.angleSize = item.angleSize * average
+    }
+    return next
+  }
+  if (item.type === 'stroke') {
+    return {
+      ...cloneItem(item),
+      points: item.points.map((point) => scaleSelectedPoint(point, anchor, sx, sy)),
+      width: options.scaleStroke ? item.width * average : item.width
+    }
+  }
+  return {
+    ...cloneItem(item),
+    start: scaleSelectedPoint(item.start, anchor, sx, sy),
+    fontSize: item.fontSize * average
+  }
+}
+
+function shiftItem(item, dx, dy) {
+  if (item.type === 'vector') {
+    const transform = [...item.transform]
+    transform[4] += dx
+    transform[5] += dy
+    return { ...cloneItem(item), transform }
+  }
+  const shiftPoint = (point) => ({ x: point.x + dx, y: point.y + dy })
+  if (item.type === 'shape') {
+    const next = {
+      ...cloneItem(item),
+      start: shiftPoint(item.start),
+      end: shiftPoint(item.end)
+    }
+    if (item.points) {
+      next.points = item.points.map(shiftPoint)
+    }
+    return next
+  }
+  if (item.type === 'stroke') {
+    return { ...cloneItem(item), points: item.points.map(shiftPoint) }
+  }
+  return { ...cloneItem(item), start: shiftPoint(item.start) }
 }
 
 function selectSize(size) {
@@ -349,144 +679,12 @@ function selectSize(size) {
   resetPendingTrapezoid()
   const scaleX = size.width / current.width
   const scaleY = size.height / current.height
-  const scale = (scaleX + scaleY) / 2
-  const remap = (element) => {
-    if (element.kind === 'text') {
-      return {
-        ...element,
-        start: { x: element.start.x * scaleX, y: element.start.y * scaleY },
-        fontSize: element.fontSize * scale
-      }
-    }
-    const nextWidth = element.width * scale
-    if (element.kind === 'trapezoid-base') {
-      return {
-        ...element,
-        width: nextWidth,
-        start: { x: element.start.x * scaleX, y: element.start.y * scaleY },
-        end: { x: element.end.x * scaleX, y: element.end.y * scaleY }
-      }
-    }
-    if (element.kind === 'shape') {
-      if (element.shape === TRAPEZOID_FREE) {
-        return {
-          ...element,
-          width: nextWidth,
-          points: element.points.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }))
-        }
-      }
-      const start = { x: element.start.x * scaleX, y: element.start.y * scaleY }
-      if (element.shape === RIGHT_ANGLE) {
-        return {
-          ...element,
-          width: nextWidth,
-          start,
-          end: {
-            x: start.x + (element.end.x - element.start.x) * scale,
-            y: start.y + (element.end.y - element.start.y) * scale
-          }
-        }
-      }
-      const next = {
-        ...element,
-        width: nextWidth,
-        start,
-        end: { x: element.end.x * scaleX, y: element.end.y * scaleY }
-      }
-      if (element.shape === 'arc') {
-        next.sagittaRatio = element.sagittaRatio ?? ARC_SAGITTA_FACTOR
-      }
-      if (element.angleSize) {
-        next.angleSize = element.angleSize * scale
-      }
-      return next
-    }
-    return {
-      ...element,
-      width: nextWidth,
-      points: element.points.map((point) => ({ x: point.x * scaleX, y: point.y * scaleY }))
-    }
-  }
+  const anchor = { x: 0, y: 0 }
+  const remap = (item) => scaleItem(item, anchor, scaleX, scaleY, { scaleStroke: true })
   canvasSize.value = { width: size.width, height: size.height }
   elements.value = elements.value.map(remap)
   history.value = history.value.map((snapshot) => snapshot.map(remap))
-  activeElement.value = activeElement.value ? remap(activeElement.value) : null
-  nextTick(resizeCanvas)
-}
-
-function resizeCanvas() {
-  const element = canvas.value
-  if (!element) {
-    return
-  }
-  const rect = element.getBoundingClientRect()
-  const dpr = window.devicePixelRatio || 1
-  const pixelWidth = Math.max(1, Math.round(rect.width * dpr))
-  const pixelHeight = Math.max(1, Math.round(rect.height * dpr))
-  if (element.width !== pixelWidth || element.height !== pixelHeight) {
-    element.width = pixelWidth
-    element.height = pixelHeight
-  }
-  redraw()
-}
-
-function redraw() {
-  const element = canvas.value
-  if (!element) {
-    return
-  }
-  const context = element.getContext('2d')
-  if (!context) {
-    return
-  }
-  const logicalWidth = canvasSize.value.width
-  const logicalHeight = canvasSize.value.height
-  context.setTransform(element.width / logicalWidth, 0, 0, element.height / logicalHeight, 0, 0)
-  context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, logicalWidth, logicalHeight)
-  for (const element of elements.value) {
-    drawElement(context, element)
-  }
-  if (pendingBase.value) {
-    drawPendingBase(context)
-  }
-  if (activeElement.value) {
-    drawElement(context, activeElement.value)
-  }
-}
-
-function drawPendingBase(context) {
-  const base = pendingBase.value
-  context.strokeStyle = color.value
-  context.lineWidth = width.value
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-  context.beginPath()
-  context.moveTo(base.x1, base.y)
-  context.lineTo(base.x2, base.y)
-  context.stroke()
-}
-
-function drawElement(context, element) {
-  if (element.kind === 'shape') {
-    drawShape(context, element)
-    return
-  }
-  if (element.kind === 'text') {
-    drawText(context, element)
-    return
-  }
-  if (element.kind === 'trapezoid-base') {
-    context.strokeStyle = element.color
-    context.lineWidth = element.width
-    context.lineCap = 'round'
-    context.beginPath()
-    context.moveTo(element.start.x, element.start.y)
-    context.lineTo(element.end.x, element.start.y)
-    context.stroke()
-    return
-  }
-  drawStroke(context, element)
+  updateSelectionBoxSoon()
 }
 
 // Метка разбирается на фрагменты: `_` даёт нижний индекс, `^` — верхний.
@@ -549,263 +747,57 @@ function labelRunOffsetY(run, fontSize) {
   return 0
 }
 
-// Ширина фрагмента меряется тем же контекстом, что рисует предпросмотр, поэтому
-// позиции фрагментов в SVG совпадают с холстом.
+let labelMeasureContext = null
+
 function measureLabelRun(text, fontSize) {
-  const context = canvas.value?.getContext('2d')
-  if (!context) {
+  if (!labelMeasureContext && typeof document !== 'undefined') {
+    labelMeasureContext = document.createElement('canvas').getContext('2d')
+  }
+  if (!labelMeasureContext) {
     return text.length * fontSize * 0.55
   }
-  context.font = `${fontSize}px ${TEXT_FONT_FAMILY}`
-  return context.measureText(text).width
+  labelMeasureContext.font = `${fontSize}px ${TEXT_FONT_FAMILY}`
+  return labelMeasureContext.measureText(text).width
 }
 
-function drawText(context, element) {
-  context.fillStyle = element.color
-  // Якорь метки — левый край базовой линии в точке клика; те же координаты уходят в SVG.
-  context.textAlign = 'left'
-  context.textBaseline = 'alphabetic'
+function textRunsLayout(element) {
+  const runs = []
   let x = element.start.x
   for (const run of labelRuns(element.text)) {
     const fontSize = labelRunFontSize(run, element.fontSize)
-    context.font = `${fontSize}px ${TEXT_FONT_FAMILY}`
-    context.fillText(run.text, x, element.start.y + labelRunOffsetY(run, element.fontSize))
-    x += context.measureText(run.text).width
+    runs.push({
+      text: run.text,
+      x,
+      y: element.start.y + labelRunOffsetY(run, element.fontSize),
+      fontSize
+    })
+    x += measureLabelRun(run.text, fontSize)
   }
+  return runs
 }
 
-function drawShape(context, shape) {
-  context.strokeStyle = shape.color
-  context.fillStyle = shape.color
-  context.lineWidth = shape.width
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-
-  if (shape.shape === 'line') {
-    context.beginPath()
-    context.moveTo(shape.start.x, shape.start.y)
-    context.lineTo(shape.end.x, shape.end.y)
-    context.stroke()
-    return
-  }
-
-  if (shape.shape === 'rect') {
-    const box = normalizedBox(shape.start, shape.end)
-    context.beginPath()
-    context.rect(box.x, box.y, box.width, box.height)
-    context.stroke()
-    return
-  }
-
-  if (shape.shape === 'ellipse') {
-    const box = normalizedBox(shape.start, shape.end)
-    context.beginPath()
-    context.ellipse(
-      box.x + box.width / 2,
-      box.y + box.height / 2,
-      box.width / 2,
-      box.height / 2,
-      0,
-      0,
-      Math.PI * 2
-    )
-    context.stroke()
-    return
-  }
-
-  if (shape.shape === 'cuboid') {
-    const box = normalizedBox(shape.start, shape.end)
-    const depth = cuboidDepth(box)
-    const front = [
-      { x: box.x, y: box.y },
-      { x: box.x + box.width, y: box.y },
-      { x: box.x + box.width, y: box.y + box.height },
-      { x: box.x, y: box.y + box.height }
-    ]
-    context.beginPath()
-    context.rect(box.x, box.y, box.width, box.height)
-    // Видны только верхнее и правое ребра задней грани; скрытые не рисуем.
-    context.moveTo(front[0].x + depth, front[0].y - depth)
-    context.lineTo(front[1].x + depth, front[1].y - depth)
-    context.lineTo(front[2].x + depth, front[2].y - depth)
-    context.moveTo(front[0].x, front[0].y)
-    context.lineTo(front[0].x + depth, front[0].y - depth)
-    context.moveTo(front[1].x, front[1].y)
-    context.lineTo(front[1].x + depth, front[1].y - depth)
-    context.moveTo(front[2].x, front[2].y)
-    context.lineTo(front[2].x + depth, front[2].y - depth)
-    context.stroke()
-    return
-  }
-
-  if (POLYGON_SHAPES.includes(shape.shape)) {
-    const points = shapePolygonPoints(shape)
-    if (!points || points.length < 3) {
-      return
-    }
-    context.beginPath()
-    context.moveTo(points[0].x, points[0].y)
-    for (let index = 1; index < points.length; index += 1) {
-      context.lineTo(points[index].x, points[index].y)
-    }
-    context.closePath()
-    context.stroke()
-    if (RIGHT_ANGLE_MARKER_SHAPES.includes(shape.shape)) {
-      const marker = shapeRightAnglePoints(shape)
-      context.beginPath()
-      context.moveTo(marker[0].x, marker[0].y)
-      context.lineTo(marker[1].x, marker[1].y)
-      context.lineTo(marker[2].x, marker[2].y)
-      context.stroke()
-    }
-    return
-  }
-
-  if (shape.shape === 'arc') {
-    const arc = arcGeometry(shape.start, shape.end, shape.sagittaRatio ?? ARC_SAGITTA_FACTOR)
-    if (!arc) {
-      return
-    }
-    context.beginPath()
-    context.arc(arc.center.x, arc.center.y, arc.radius, arc.startAngle, arc.endAngle, arc.anticlockwise)
-    context.stroke()
-    return
-  }
-
-  if (shape.shape === RIGHT_ANGLE) {
-    const points = rightAngleGeometry(shape.start, shape.end)
-    if (!points) {
-      return
-    }
-    context.beginPath()
-    context.moveTo(points[0].x, points[0].y)
-    context.lineTo(points[1].x, points[1].y)
-    context.lineTo(points[2].x, points[2].y)
-    context.stroke()
-  }
+function formatNumber(value) {
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
 }
 
-function drawStroke(context, stroke) {
-  const points = stroke.points || []
-  if (points.length === 0) {
-    return
+function formatPrecise(value) {
+  if (!Number.isFinite(value)) {
+    return '0'
   }
-  const strokeColor = stroke.tool === 'eraser' ? '#ffffff' : stroke.color
-  const lineWidth = stroke.tool === 'eraser' ? stroke.width * ERASER_WIDTH_FACTOR : stroke.width
-  context.strokeStyle = strokeColor
-  context.fillStyle = strokeColor
-  context.lineWidth = lineWidth
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-
-  if (points.length === 1) {
-    context.beginPath()
-    context.arc(points[0].x, points[0].y, Math.max(lineWidth / 2, 0.5), 0, Math.PI * 2)
-    context.fill()
-    return
-  }
-
-  context.beginPath()
-  context.moveTo(points[0].x, points[0].y)
-  for (let index = 1; index < points.length - 1; index += 1) {
-    const current = points[index]
-    const next = points[index + 1]
-    context.quadraticCurveTo(current.x, current.y, (current.x + next.x) / 2, (current.y + next.y) / 2)
-  }
-  const last = points[points.length - 1]
-  context.lineTo(last.x, last.y)
-  context.stroke()
+  const rounded = Math.round(value * 10000) / 10000
+  return Object.is(rounded, -0) ? '0' : String(rounded)
 }
 
-function currentTextFontSize() {
-  return canvasSize.value.height * TEXT_FONT_SIZE_FACTOR
+function matrixString(transform) {
+  return `matrix(${transform.map(formatPrecise).join(' ')})`
 }
 
-// Поле открывается в точке клика. Набранное в предыдущем поле фиксируется,
-// поэтому метки можно ставить подряд, не переключая инструмент.
-function startTextField(event) {
-  event.preventDefault()
-  commitTextField()
-  const point = pointFromEvent(event)
-  textField.value = {
-    start: { x: point.x, y: point.y },
-    color: color.value,
-    fontSize: currentTextFontSize(),
-    value: '',
-    // Blur до автофокуса относится к смене фокуса при клике и не должен закрывать поле.
-    focused: false
-  }
-  nextTick(() => {
-    textFieldElement.value?.focus()
-  })
-  redraw()
-}
-
-function commitTextField() {
-  const field = textField.value
-  if (!field) {
-    return
-  }
-  textField.value = null
-  const text = field.value.trim()
-  if (text === '') {
-    redraw()
-    return
-  }
-  commit([
-    ...elements.value,
-    {
-      kind: 'text',
-      text,
-      color: field.color,
-      fontSize: field.fontSize,
-      start: { ...field.start }
-    }
-  ])
-}
-
-function cancelTextField() {
-  if (!textField.value) {
-    return
-  }
-  textField.value = null
-  redraw()
-  // Фокус возвращается на холст, чтобы горячие клавиши продолжали работать.
-  canvas.value?.focus()
-}
-
-// Подтверждение по Enter: в отличие от потери фокуса, набранное ставится с возвратом
-// фокуса на холст, иначе после закрытия поля клавиатура перестаёт управлять рисунком.
-function submitTextField() {
-  commitTextField()
-  canvas.value?.focus()
-}
-
-function onTextFieldFocus(field) {
-  if (textField.value === field) {
-    field.focused = true
-  }
-}
-
-function onTextFieldBlur(field) {
-  // Blur от смены фокуса при клике по холсту уже обработан обработчиком указателя:
-  // либо поле заменено новым, либо новое поле ещё не получило фокус.
-  if (textField.value !== field || !field.focused) {
-    return
-  }
-  commitTextField()
-}
-
-function pointFromEvent(event) {
-  const rect = canvas.value.getBoundingClientRect()
+function applyMatrix(matrix, point) {
   return {
-    x: ((event.clientX - rect.left) / rect.width) * canvasSize.value.width,
-    y: ((event.clientY - rect.top) / rect.height) * canvasSize.value.height
+    x: matrix[0] * point.x + matrix[2] * point.y + matrix[4],
+    y: matrix[1] * point.x + matrix[3] * point.y + matrix[5]
   }
-}
-
-function distance(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
 function normalizedBox(start, end) {
@@ -1028,6 +1020,7 @@ function arcGeometry(start, end, sagittaRatio) {
     endAngle,
     anticlockwise,
     largeArc: sagitta > chord / 2 + 1e-6 ? 1 : 0,
+    bulge,
     // В SVG sweep-flag=1 соответствует положительному направлению угла (y вниз).
     sweep: anticlockwise ? 0 : 1
   }
@@ -1117,7 +1110,7 @@ function constrainShapeEnd(shape, start, end, shiftKey) {
 
 function addPoint(event) {
   const element = activeElement.value
-  if (!element) {
+  if (!element || element.type !== 'stroke') {
     return
   }
   const point = pointFromEvent(event)
@@ -1130,7 +1123,7 @@ function addPoint(event) {
 
 function updateShapeEnd(event) {
   const element = activeElement.value
-  if (!element || element.kind !== 'shape') {
+  if (!element || element.type !== 'shape') {
     return
   }
   element.end = constrainShapeEnd(element.shape, element.start, pointFromEvent(event), event.shiftKey)
@@ -1139,8 +1132,312 @@ function updateShapeEnd(event) {
   }
 }
 
-function onPointerDown(event) {
-  if (saving.value) {
+function pointFromEvent(event) {
+  const rect = canvas.value.getBoundingClientRect()
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * canvasSize.value.width,
+    y: ((event.clientY - rect.top) / rect.height) * canvasSize.value.height
+  }
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y)
+}
+
+function currentTextFontSize() {
+  return canvasSize.value.height * TEXT_FONT_SIZE_FACTOR
+}
+
+// Поле открывается в точке клика. Набранное в предыдущем поле фиксируется,
+// поэтому метки можно ставить подряд, не переключая инструмент.
+function startTextField(event) {
+  event.preventDefault()
+  commitTextField()
+  const point = pointFromEvent(event)
+  textField.value = {
+    start: { x: point.x, y: point.y },
+    color: color.value,
+    fontSize: currentTextFontSize(),
+    value: '',
+    editingId: null,
+    // Blur до автофокуса относится к смене фокуса при клике и не должен закрывать поле.
+    focused: false
+  }
+  nextTick(() => {
+    textFieldElement.value?.focus()
+  })
+}
+
+function startTextFieldForEdit(item) {
+  if (!item || item.type !== 'text' || saving.value) {
+    return
+  }
+  selectedId.value = item.id
+  textField.value = {
+    start: { x: item.start.x, y: item.start.y },
+    color: item.color,
+    fontSize: item.fontSize,
+    value: item.text,
+    editingId: item.id,
+    focused: false
+  }
+  nextTick(() => {
+    textFieldElement.value?.focus()
+    textFieldElement.value?.select?.()
+  })
+}
+
+function commitTextField() {
+  const field = textField.value
+  if (!field) {
+    return
+  }
+  textField.value = null
+  const text = field.value.trim()
+  if (field.editingId) {
+    if (text === '') {
+      selectedId.value = null
+      commit(elements.value.filter((item) => item.id !== field.editingId))
+      return
+    }
+    const target = elements.value.find((item) => item.id === field.editingId)
+    if (!target || target.text === text) {
+      updateSelectionBoxSoon()
+      return
+    }
+    commit(elements.value.map((item) => {
+      if (item.id !== field.editingId) {
+        return item
+      }
+      return { ...cloneItem(item), text }
+    }))
+    return
+  }
+  if (text === '') {
+    return
+  }
+  const item = {
+    id: newId(),
+    type: 'text',
+    text,
+    color: field.color,
+    fontSize: field.fontSize,
+    start: { ...field.start }
+  }
+  commit([...elements.value, item])
+}
+
+function cancelTextField() {
+  if (!textField.value) {
+    return
+  }
+  textField.value = null
+  // Фокус возвращается на холст, чтобы горячие клавиши продолжали работать.
+  canvas.value?.focus()
+  updateSelectionBoxSoon()
+}
+
+// Подтверждение по Enter: в отличие от потери фокуса, набранное ставится с возвратом
+// фокуса на холст, иначе после закрытия поля клавиатура перестаёт управлять рисунком.
+function submitTextField() {
+  commitTextField()
+  canvas.value?.focus()
+}
+
+function onTextFieldFocus(field) {
+  if (textField.value === field) {
+    field.focused = true
+  }
+}
+
+function onTextFieldBlur(field) {
+  // Blur от смены фокуса при клике по холсту уже обработан обработчиком указателя:
+  // либо поле заменено новым, либо новое поле ещё не получило фокус.
+  if (textField.value !== field || !field.focused) {
+    return
+  }
+  commitTextField()
+}
+
+function selectItem(id) {
+  if (!id || saving.value || loading.value) {
+    return
+  }
+  if (selectedId.value === id) {
+    return
+  }
+  selectedId.value = id
+  updateSelectionBoxSoon()
+}
+
+function itemLabel(item) {
+  if (item.type === 'shape') {
+    return `Фигура: ${toolLabels[item.shape] || item.shape}`
+  }
+  if (item.type === 'stroke') {
+    return item.tool === 'eraser' ? 'Штрих ластика' : 'Штрих'
+  }
+  if (item.type === 'text') {
+    return `Подпись: ${item.text}`
+  }
+  return item.texts?.length && !item.paths?.length ? 'Группа подписи' : 'Векторный объект'
+}
+
+function onItemPointerDown(event, item) {
+  if (saving.value || loading.value) {
+    return
+  }
+  if (event.pointerType === 'touch' && penSeen.value) {
+    return
+  }
+  if (event.pointerType === 'pen') {
+    penSeen.value = true
+  }
+  if (event.pointerType === 'mouse' && event.button !== 0) {
+    return
+  }
+  if (!event.isPrimary) {
+    return
+  }
+  event.preventDefault()
+  if (textField.value) {
+    commitTextField()
+  }
+  if (!elements.value.some((current) => current.id === item.id)) {
+    return
+  }
+  selectItem(item.id)
+  const point = pointFromEvent(event)
+  gesture = {
+    kind: 'move',
+    pointerId: event.pointerId,
+    itemId: item.id,
+    originalItem: item,
+    startPoint: point,
+    changed: false
+  }
+  activePointerId.value = event.pointerId
+  canvas.value?.setPointerCapture?.(event.pointerId)
+}
+
+function onItemDoubleClick(event, item) {
+  if (item.type !== 'text' || saving.value) {
+    return
+  }
+  event.preventDefault()
+  startTextFieldForEdit(item)
+}
+
+function onItemFocus(item) {
+  selectItem(item.id)
+}
+
+function startResize(event, corner) {
+  if (saving.value || loading.value) {
+    return
+  }
+  if (event.pointerType === 'mouse' && event.button !== 0) {
+    return
+  }
+  if (!event.isPrimary) {
+    return
+  }
+  const item = selectedItem.value
+  const box = selectionBox.value
+  if (!item || !box) {
+    return
+  }
+  event.preventDefault()
+  const points = {
+    nw: { x: box.x, y: box.y },
+    ne: { x: box.x + box.width, y: box.y },
+    sw: { x: box.x, y: box.y + box.height },
+    se: { x: box.x + box.width, y: box.y + box.height }
+  }
+  const opposite = { nw: 'se', ne: 'sw', sw: 'ne', se: 'nw' }[corner]
+  gesture = {
+    kind: 'resize',
+    pointerId: event.pointerId,
+    itemId: item.id,
+    originalItem: item,
+    startPoint: points[corner],
+    anchor: points[opposite],
+    changed: false
+  }
+  activePointerId.value = event.pointerId
+  canvas.value?.setPointerCapture?.(event.pointerId)
+}
+
+function computeGestureItem(activeGesture, point) {
+  const original = activeGesture.originalItem
+  if (activeGesture.kind === 'move') {
+    const dx = point.x - activeGesture.startPoint.x
+    const dy = point.y - activeGesture.startPoint.y
+    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
+      return { item: original, changed: false }
+    }
+    return { item: shiftItem(original, dx, dy), changed: true }
+  }
+  const dx = activeGesture.startPoint.x - activeGesture.anchor.x
+  const dy = activeGesture.startPoint.y - activeGesture.anchor.y
+  let sx = dx === 0 ? 1 : (point.x - activeGesture.anchor.x) / dx
+  let sy = dy === 0 ? 1 : (point.y - activeGesture.anchor.y) / dy
+  if (!Number.isFinite(sx) || Math.abs(sx) < 0.02) {
+    sx = sx < 0 ? -0.02 : 0.02
+  }
+  if (!Number.isFinite(sy) || Math.abs(sy) < 0.02) {
+    sy = sy < 0 ? -0.02 : 0.02
+  }
+  if (Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) {
+    return { item: original, changed: false }
+  }
+  return {
+    item: scaleItem(original, activeGesture.anchor, sx, sy),
+    changed: true
+  }
+}
+
+function updateGesture(event) {
+  if (!gesture || event.pointerId !== gesture.pointerId) {
+    return
+  }
+  const point = pointFromEvent(event)
+  const { item, changed } = computeGestureItem(gesture, point)
+  gesture.changed = changed
+  setTransientElements(elements.value.map((current) => (current.id === gesture.itemId ? item : current)))
+}
+
+function finishGesture(event, canceled = false) {
+  if (!gesture || event.pointerId !== gesture.pointerId) {
+    return
+  }
+  const activeGesture = gesture
+  gesture = null
+  activePointerId.value = null
+  if (canvas.value?.hasPointerCapture?.(event.pointerId)) {
+    canvas.value.releasePointerCapture(event.pointerId)
+  }
+  if (canceled) {
+    setTransientElements(elements.value.map((current) =>
+      current.id === activeGesture.itemId ? activeGesture.originalItem : current
+    ))
+    return
+  }
+  const result = event.type === 'pointerup'
+    ? computeGestureItem(activeGesture, pointFromEvent(event))
+    : { item: activeGesture.originalItem, changed: false }
+  const nextElements = elements.value.map((current) =>
+    current.id === activeGesture.itemId ? result.item : current
+  )
+  if (!result.changed) {
+    setTransientElements(nextElements)
+    return
+  }
+  commit(nextElements)
+}
+
+function onCanvasPointerDown(event) {
+  if (saving.value || loading.value || loadError.value) {
     return
   }
   if (event.pointerType === 'touch' && penSeen.value) {
@@ -1156,19 +1453,35 @@ function onPointerDown(event) {
     return
   }
 
+  if (tool.value === SELECT_TOOL) {
+    event.preventDefault()
+    if (textField.value) {
+      commitTextField()
+    }
+    selectedId.value = null
+    selectionBox.value = null
+    return
+  }
+
   if (tool.value === 'text') {
     startTextField(event)
     return
   }
 
+  if (textField.value) {
+    commitTextField()
+  }
   event.preventDefault()
+  selectedId.value = null
+  selectionBox.value = null
   canvas.value?.setPointerCapture?.(event.pointerId)
   activePointerId.value = event.pointerId
   const point = pointFromEvent(event)
   if (tool.value === TRAPEZOID_FREE) {
     if (pendingBase.value) {
       activeElement.value = {
-        kind: 'shape',
+        id: newId(),
+        type: 'shape',
         shape: TRAPEZOID_FREE,
         color: color.value,
         width: width.value,
@@ -1178,7 +1491,7 @@ function onPointerDown(event) {
       }
     } else {
       activeElement.value = {
-        kind: 'trapezoid-base',
+        type: 'trapezoid-base',
         color: color.value,
         width: width.value,
         start: { ...point },
@@ -1187,7 +1500,8 @@ function onPointerDown(event) {
     }
   } else if (SHAPE_TOOLS.includes(tool.value)) {
     activeElement.value = {
-      kind: 'shape',
+      id: newId(),
+      type: 'shape',
       shape: tool.value,
       color: color.value,
       width: width.value,
@@ -1202,33 +1516,39 @@ function onPointerDown(event) {
     }
   } else {
     activeElement.value = {
-      kind: 'stroke',
+      id: newId(),
+      type: 'stroke',
       tool: tool.value,
       color: color.value,
       width: width.value,
       points: [point]
     }
   }
-  redraw()
 }
 
-function onPointerMove(event) {
+function onCanvasPointerMove(event) {
+  if (gesture) {
+    if (event.pointerId !== gesture.pointerId) {
+      return
+    }
+    event.preventDefault()
+    updateGesture(event)
+    return
+  }
   if (event.pointerId !== activePointerId.value || !activeElement.value) {
     return
   }
   event.preventDefault()
-  if (activeElement.value.kind === 'trapezoid-base') {
+  if (activeElement.value.type === 'trapezoid-base') {
     activeElement.value.end = pointFromEvent(event)
-    redraw()
     return
   }
-  if (activeElement.value.kind === 'shape') {
+  if (activeElement.value.type === 'shape') {
     updateShapeEnd(event)
     if (activeElement.value.shape === TRAPEZOID_FREE && pendingBase.value) {
       const second = normalizeBase(activeElement.value.start, activeElement.value.end)
       activeElement.value.points = freeTrapezoidPoints(pendingBase.value, second)
     }
-    redraw()
     return
   }
   const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : []
@@ -1239,7 +1559,6 @@ function onPointerMove(event) {
   } else {
     addPoint(event)
   }
-  redraw()
 }
 
 function finishElement(event) {
@@ -1255,17 +1574,16 @@ function finishElement(event) {
   if (canvas.value?.hasPointerCapture?.(event.pointerId)) {
     canvas.value.releasePointerCapture(event.pointerId)
   }
-  if (element && element.kind === 'trapezoid-base') {
+  if (element && element.type === 'trapezoid-base') {
     if (event.type === 'pointerup') {
       const base = normalizeBase(element.start, element.end)
       if (base.x2 - base.x1 >= MIN_SHAPE_SIZE) {
         pendingBase.value = base
       }
     }
-    redraw()
     return
   }
-  if (element && element.kind === 'shape' && element.shape === TRAPEZOID_FREE && pendingBase.value) {
+  if (element && element.type === 'shape' && element.shape === TRAPEZOID_FREE && pendingBase.value) {
     if (event.type === 'pointerup') {
       const second = normalizeBase(element.start, element.end)
       if (
@@ -1278,31 +1596,100 @@ function finishElement(event) {
         return
       }
     }
-    redraw()
     return
   }
-  if (element && element.kind === 'shape') {
+  if (element && element.type === 'shape') {
     if (distance(element.start, element.end) >= MIN_SHAPE_SIZE) {
       commit([...elements.value, element])
-      return
     }
-    redraw()
     return
   }
-  if (element && element.kind === 'stroke' && element.points.length > 0) {
+  if (element && element.type === 'stroke' && element.points.length > 0) {
     commit([...elements.value, element])
-    return
   }
-  redraw()
 }
 
-function onPointerCancel(event) {
+function onCanvasPointerUp(event) {
+  if (gesture) {
+    finishGesture(event)
+    return
+  }
   finishElement(event)
 }
 
-function formatNumber(value) {
-  const rounded = Math.round(value * 10) / 10
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+function onCanvasPointerCancel(event) {
+  if (gesture) {
+    finishGesture(event, true)
+    return
+  }
+  finishElement(event)
+}
+
+function onCanvasLostCapture(event) {
+  if (gesture) {
+    finishGesture(event, true)
+    return
+  }
+  if (activeElement.value) {
+    finishElement(event)
+  }
+}
+
+function onCanvasKeyDown(event) {
+  const target = event.target
+  if (target instanceof Element && target.closest('input, textarea, select')) {
+    return
+  }
+  if (saving.value || loading.value) {
+    return
+  }
+  const item = selectedItem.value
+  if (event.key.startsWith('Arrow') && item) {
+    const moves = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1]
+    }
+    const delta = moves[event.key]
+    if (!delta) {
+      return
+    }
+    event.preventDefault()
+    const step = event.shiftKey ? 10 : 1
+    commit(elements.value.map((current) =>
+      current.id === item.id ? shiftItem(item, delta[0] * step, delta[1] * step) : current
+    ))
+    return
+  }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && item) {
+    event.preventDefault()
+    deleteSelected()
+    return
+  }
+  if (event.key === 'Enter' && item && item.type === 'text') {
+    event.preventDefault()
+    startTextFieldForEdit(item)
+    return
+  }
+  if (event.key === 'Escape' && selectedId.value) {
+    event.preventDefault()
+    selectedId.value = null
+    selectionBox.value = null
+  }
+}
+
+function deleteSelected() {
+  const item = selectedItem.value
+  if (!item || saving.value) {
+    return
+  }
+  if (textField.value?.editingId === item.id) {
+    textField.value = null
+  }
+  selectedId.value = null
+  selectionBox.value = null
+  commit(elements.value.filter((current) => current.id !== item.id))
 }
 
 function simplifyPoints(points) {
@@ -1319,7 +1706,10 @@ function simplifyPoints(points) {
 }
 
 function pathData(points) {
-  const simplified = simplifyPoints(points)
+  const simplified = simplifyPoints(points || [])
+  if (simplified.length === 0) {
+    return ''
+  }
   if (simplified.length === 1) {
     const point = simplified[0]
     return `M ${formatNumber(point.x)} ${formatNumber(point.y)} L ${formatNumber(point.x + 0.1)} ${formatNumber(point.y)}`
@@ -1337,50 +1727,93 @@ function pathData(points) {
   return data
 }
 
-function shapeSVG(element) {
-  const stroke = `fill="none" stroke="${element.color}" stroke-width="${formatNumber(element.width)}"`
-
-  if (element.shape === 'line') {
-    return `<line x1="${formatNumber(element.start.x)}" y1="${formatNumber(element.start.y)}" x2="${formatNumber(element.end.x)}" y2="${formatNumber(element.end.y)}" ${stroke} stroke-linecap="round"/>`
+function shapePrimitives(shape) {
+  const strokeAttrs = {
+    fill: 'none',
+    stroke: shape.color,
+    'stroke-width': formatNumber(shape.width)
   }
 
-  if (POLYGON_SHAPES.includes(element.shape)) {
-    const points = shapePolygonPoints(element)
+  if (shape.shape === 'line') {
+    return [{
+      tag: 'line',
+      attrs: {
+        x1: formatNumber(shape.start.x),
+        y1: formatNumber(shape.start.y),
+        x2: formatNumber(shape.end.x),
+        y2: formatNumber(shape.end.y),
+        ...strokeAttrs,
+        'stroke-linecap': 'round'
+      }
+    }]
+  }
+
+  if (POLYGON_SHAPES.includes(shape.shape)) {
+    const points = shapePolygonPoints(shape)
+    if (!points || points.length < 3) {
+      return []
+    }
     const list = points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ')
-    if (RIGHT_ANGLE_MARKER_SHAPES.includes(element.shape)) {
-      const marker = shapeRightAnglePoints(element)
+    const primitives = [{
+      tag: 'polygon',
+      attrs: { points: list, ...strokeAttrs, 'stroke-linejoin': 'round' }
+    }]
+    if (RIGHT_ANGLE_MARKER_SHAPES.includes(shape.shape)) {
+      const marker = shapeRightAnglePoints(shape)
       const markerList = marker.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ')
-      return `<polygon points="${list}" ${stroke} stroke-linejoin="round"/><polyline points="${markerList}" ${stroke} stroke-linecap="round" stroke-linejoin="round"/>`
+      primitives.push({
+        tag: 'polyline',
+        attrs: { points: markerList, ...strokeAttrs, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
+      })
     }
-    return `<polygon points="${list}" ${stroke} stroke-linejoin="round"/>`
+    return primitives
   }
 
-  if (element.shape === 'arc') {
-    const arc = arcGeometry(element.start, element.end, element.sagittaRatio ?? ARC_SAGITTA_FACTOR)
+  if (shape.shape === 'arc') {
+    const arc = arcGeometry(shape.start, shape.end, shape.sagittaRatio ?? ARC_SAGITTA_FACTOR)
     if (!arc) {
-      return ''
+      return []
     }
-    const largeArcFlag = arc.largeArc
-    const d = `M ${formatNumber(element.start.x)} ${formatNumber(element.start.y)} A ${formatNumber(arc.radius)} ${formatNumber(arc.radius)} 0 ${largeArcFlag} ${arc.sweep} ${formatNumber(element.end.x)} ${formatNumber(element.end.y)}`
-    return `<path d="${d}" ${stroke} stroke-linecap="round"/>`
+    const d = `M ${formatNumber(shape.start.x)} ${formatNumber(shape.start.y)} A ${formatNumber(arc.radius)} ${formatNumber(arc.radius)} 0 ${arc.largeArc} ${arc.sweep} ${formatNumber(shape.end.x)} ${formatNumber(shape.end.y)}`
+    return [{ tag: 'path', attrs: { d, ...strokeAttrs, 'stroke-linecap': 'round' } }]
   }
 
-  if (element.shape === RIGHT_ANGLE) {
-    const points = rightAngleGeometry(element.start, element.end)
+  if (shape.shape === RIGHT_ANGLE) {
+    const points = rightAngleGeometry(shape.start, shape.end)
     if (!points) {
-      return ''
+      return []
     }
     const list = points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ')
-    return `<polyline points="${list}" ${stroke} stroke-linecap="round" stroke-linejoin="round"/>`
+    return [{ tag: 'polyline', attrs: { points: list, ...strokeAttrs, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } }]
   }
 
-  const box = normalizedBox(element.start, element.end)
-  if (element.shape === 'rect') {
-    return `<rect x="${formatNumber(box.x)}" y="${formatNumber(box.y)}" width="${formatNumber(box.width)}" height="${formatNumber(box.height)}" ${stroke} stroke-linejoin="round"/>`
+  const box = normalizedBox(shape.start, shape.end)
+  if (shape.shape === 'rect') {
+    return [{
+      tag: 'rect',
+      attrs: {
+        x: formatNumber(box.x),
+        y: formatNumber(box.y),
+        width: formatNumber(box.width),
+        height: formatNumber(box.height),
+        ...strokeAttrs,
+        'stroke-linejoin': 'round'
+      }
+    }]
   }
 
-  if (element.shape === 'ellipse') {
-    return `<ellipse cx="${formatNumber(box.x + box.width / 2)}" cy="${formatNumber(box.y + box.height / 2)}" rx="${formatNumber(box.width / 2)}" ry="${formatNumber(box.height / 2)}" ${stroke}/>`
+  if (shape.shape === 'ellipse') {
+    return [{
+      tag: 'ellipse',
+      attrs: {
+        cx: formatNumber(box.x + box.width / 2),
+        cy: formatNumber(box.y + box.height / 2),
+        rx: formatNumber(box.width / 2),
+        ry: formatNumber(box.height / 2),
+        ...strokeAttrs,
+        'stroke-linejoin': 'round'
+      }
+    }]
   }
 
   const depth = cuboidDepth(box)
@@ -1393,53 +1826,170 @@ function shapeSVG(element) {
     [box.x + box.width, box.y, backX + box.width, backY],
     [box.x + box.width, box.y + box.height, backX + box.width, backY + box.height]
   ]
-  return [
-    `<g ${stroke} stroke-linecap="round" stroke-linejoin="round">`,
-    `<rect x="${formatNumber(box.x)}" y="${formatNumber(box.y)}" width="${formatNumber(box.width)}" height="${formatNumber(box.height)}"/>`,
-    ...edges.map(
-      ([x1, y1, x2, y2]) => `<line x1="${formatNumber(x1)}" y1="${formatNumber(y1)}" x2="${formatNumber(x2)}" y2="${formatNumber(y2)}"/>`
-    ),
-    '</g>'
-  ].join('')
+  const primitives = [{
+    tag: 'rect',
+    attrs: {
+      x: formatNumber(box.x),
+      y: formatNumber(box.y),
+      width: formatNumber(box.width),
+      height: formatNumber(box.height),
+      ...strokeAttrs,
+      'stroke-linejoin': 'round'
+    }
+  }]
+  for (const [x1, y1, x2, y2] of edges) {
+    primitives.push({
+      tag: 'line',
+      attrs: {
+        x1: formatNumber(x1),
+        y1: formatNumber(y1),
+        x2: formatNumber(x2),
+        y2: formatNumber(y2),
+        ...strokeAttrs,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      }
+    })
+  }
+  return primitives
 }
 
-// SVG разбирается сервером в строгом режиме, поэтому недопустимые в XML символы
-// экранируются уже при сборке рисунка.
+function strokePrimitives(stroke) {
+  const d = pathData(stroke.points)
+  if (!d) {
+    return []
+  }
+  const strokeColor = stroke.tool === 'eraser' ? '#ffffff' : stroke.color
+  const lineWidth = stroke.tool === 'eraser' ? stroke.width * ERASER_WIDTH_FACTOR : stroke.width
+  return [{
+    tag: 'path',
+    attrs: {
+      d,
+      fill: 'none',
+      stroke: strokeColor,
+      'stroke-width': formatNumber(lineWidth),
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round'
+    }
+  }]
+}
+
+function textPrimitives(element) {
+  return textRunsLayout(element).map((run) => ({
+    tag: 'text',
+    attrs: {
+      x: formatNumber(run.x),
+      y: formatNumber(run.y),
+      'font-family': TEXT_FONT_FAMILY,
+      'font-size': formatNumber(run.fontSize),
+      fill: element.color
+    },
+    text: run.text
+  }))
+}
+
+function vectorPrimitives(item) {
+  const primitives = []
+  for (const path of item.paths || []) {
+    const stroke = path.stroke || 'none'
+    const attrs = {
+      d: path.d,
+      fill: path.fill || 'none',
+      stroke
+    }
+    if (stroke !== 'none') {
+      attrs['stroke-width'] = formatPrecise(path.strokeWidth || 1)
+      if (path.strokeLinecap) {
+        attrs['stroke-linecap'] = path.strokeLinecap
+      }
+      if (path.strokeLinejoin) {
+        attrs['stroke-linejoin'] = path.strokeLinejoin
+      }
+      if (path.strokeMiterLimit !== undefined) {
+        attrs['stroke-miterlimit'] = formatPrecise(path.strokeMiterLimit)
+      }
+    }
+    if (path.fillRule) {
+      attrs['fill-rule'] = path.fillRule
+    }
+    primitives.push({ tag: 'path', attrs })
+  }
+  for (const text of item.texts || []) {
+    const attrs = {
+      x: formatPrecise(text.x),
+      y: formatPrecise(text.y),
+      fill: text.fill || '#000000',
+      'font-family': text.fontFamily || 'serif',
+      'font-size': formatPrecise(text.fontSize)
+    }
+    if (text.fontStyle && text.fontStyle !== 'normal') {
+      attrs['font-style'] = text.fontStyle
+    }
+    if (text.fontWeight && text.fontWeight !== 'normal') {
+      attrs['font-weight'] = text.fontWeight
+    }
+    if (text.stroke && text.stroke !== 'none') {
+      attrs.stroke = text.stroke
+      attrs['stroke-width'] = formatPrecise(text.strokeWidth || 1)
+    }
+    primitives.push({ tag: 'text', attrs, text: text.text })
+  }
+  return primitives
+}
+
+function itemPrimitives(item) {
+  if (!item) {
+    return []
+  }
+  if (item.type === 'shape') {
+    return shapePrimitives(item)
+  }
+  if (item.type === 'stroke') {
+    return strokePrimitives(item)
+  }
+  if (item.type === 'text') {
+    return textPrimitives(item)
+  }
+  if (item.type === 'vector') {
+    return vectorPrimitives(item)
+  }
+  return []
+}
+
 function escapeText(value) {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-function textSVG(element) {
-  // Индекс выгружается отдельным <text>: tspan, dy и baseline-shift серверный
-  // allowlist не разрешает, а явные x, y и font-size сохраняются.
-  let x = element.start.x
-  let markup = ''
-  for (const run of labelRuns(element.text)) {
-    const fontSize = labelRunFontSize(run, element.fontSize)
-    const y = element.start.y + labelRunOffsetY(run, element.fontSize)
-    markup += `<text x="${formatNumber(x)}" y="${formatNumber(y)}" font-family="${TEXT_FONT_FAMILY}" font-size="${formatNumber(fontSize)}" fill="${element.color}">${escapeText(run.text)}</text>`
-    x += measureLabelRun(run.text, fontSize)
-  }
-
-  return markup
+function escapeAttribute(value) {
+  return escapeText(value).replace(/"/g, '&quot;')
 }
 
-function elementSVG(element) {
-  if (element.kind === 'shape') {
-    return shapeSVG(element)
+function primitiveToSVG(primitive) {
+  const attributes = Object.entries(primitive.attrs || {})
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([name, value]) => ` ${name}="${escapeAttribute(value)}"`)
+    .join('')
+  if (primitive.tag === 'text') {
+    return `<text${attributes}>${escapeText(primitive.text ?? '')}</text>`
   }
-  if (element.kind === 'text') {
-    return textSVG(element)
+  return `<${primitive.tag}${attributes}/>`
+}
+
+function itemSVG(item) {
+  const content = itemPrimitives(item).map(primitiveToSVG).join('')
+  if (!content) {
+    return ''
   }
-  const strokeColor = element.tool === 'eraser' ? '#ffffff' : element.color
-  const lineWidth = element.tool === 'eraser' ? element.width * ERASER_WIDTH_FACTOR : element.width
-  return `<path d="${pathData(element.points)}" fill="none" stroke="${strokeColor}" stroke-width="${formatNumber(lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`
+  if (item.type === 'vector') {
+    return `<g transform="${matrixString(item.transform)}">${content}</g>`
+  }
+  return content
 }
 
 function buildSVG() {
-  const logicalWidth = canvasSize.value.width
-  const logicalHeight = canvasSize.value.height
-  const content = elements.value.map(elementSVG)
+  const logicalWidth = formatPrecise(canvasSize.value.width)
+  const logicalHeight = formatPrecise(canvasSize.value.height)
+  const content = elements.value.map(itemSVG)
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${logicalWidth} ${logicalHeight}" width="${logicalWidth}" height="${logicalHeight}">`,
@@ -1450,38 +2000,52 @@ function buildSVG() {
 }
 
 async function save() {
-  if (!canInsert.value) {
+  if (!canSave.value) {
     return
   }
   error.value = ''
   saving.value = true
   try {
+    const scene = serializeScene(canvasSize.value, elements.value)
     const result = await api('/admin/tools/drawings/manual', {
       method: 'POST',
-      body: jsonBody({ svg: buildSVG(), caption: caption.value })
+      body: jsonBody({
+        svg: buildSVG(),
+        caption: caption.value,
+        scene,
+        kind: isEditing.value ? originalKind.value : DEFAULT_KIND
+      })
     })
-    const payload = { url: result.url, caption: result.caption || caption.value }
+    const payload = {
+      url: result.url,
+      caption: result.caption ?? caption.value,
+      kind: result.kind || originalKind.value
+    }
+    if (isEditing.value) {
+      closeDialog()
+      emit('update', {
+        ...payload,
+        previousUrl: props.drawing?.url || '',
+        previousCaption: props.drawing?.caption ?? props.drawing?.alt ?? ''
+      })
+      return
+    }
     closeDialog()
     emit('insert', payload)
   } catch (err) {
-    error.value = err.fields?.svg || err.fields?.caption || err.message || 'Не удалось сохранить рисунок'
+    error.value = err.fields?.scene || err.fields?.svg || err.fields?.kind || err.fields?.caption || err.message || 'Не удалось сохранить рисунок'
   } finally {
     saving.value = false
   }
 }
 
 onMounted(() => {
-  resizeObserver = new ResizeObserver(resizeCanvas)
-  if (canvas.value) {
-    resizeObserver.observe(canvas.value)
-  }
   if (props.open) {
     openDialog()
   }
 })
 
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
   document.removeEventListener('keydown', onKeyDown)
 })
 </script>
@@ -1498,7 +2062,7 @@ onBeforeUnmount(() => {
     >
       <article>
         <header>
-          <strong id="drawing-dialog-title">Рисунок от руки</strong>
+          <strong id="drawing-dialog-title">{{ dialogTitle }}</strong>
           <div class="drawing-dialog__header-actions">
             <button
               type="button"
@@ -1548,207 +2112,363 @@ onBeforeUnmount(() => {
           </section>
 
           <section class="drawing-dialog__help-section">
+            <h3>Выделение и редактирование объектов</h3>
+            <ul>
+              <li>Клик по объекту или <kbd>Tab</kbd> выделяет его и показывает рамку с угловыми ручками масштабирования.</li>
+              <li>Перетаскивание выделенного объекта перемещает его; перетаскивание ручки масштабирует относительно противоположного угла.</li>
+              <li>Стрелки сдвигают объект на 1 единицу, со <kbd>Shift</kbd> — на 10; <kbd>Delete</kbd> или <kbd>Backspace</kbd> удаляет.</li>
+              <li>Цвет и толщина выбранного нативного объекта меняются кнопками панели; <kbd>Enter</kbd> или двойной клик по подписи открывает её текст.</li>
+              <li>Импортированный векторный объект и группа глифов формулы перемещаются, масштабируются и удаляются целиком; их внутренние узлы и символы не редактируются.</li>
+            </ul>
+          </section>
+
+          <section class="drawing-dialog__help-section">
             <h3>Клавиши и общие правила</h3>
             <ul>
-              <li><kbd>Shift</kbd> — линия и прямой угол по шагу 45°, прямоугольник — квадрат, эллипс — круг, дуга — полуокружность.</li>
-              <li><kbd>Esc</kbd> — отменяет незавершённое основание трапеции или поле ввода метки, диалог не закрывает.</li>
-              <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>Ctrl</kbd>+<kbd>я</kbd>) — отмена; повтор и очистка тоже отменяются, история — до 50 шагов.</li>
+              <li><strong>Shift</strong> — линия и прямой угол по шагу 45°, прямоугольник — квадрат, эллипс — круг, дуга — полуокружность.</li>
+              <li><kbd>Esc</kbd> — отменяет незавершённое основание трапеции или поле ввода метки, а при выделенном объекте снимает выделение и не закрывает диалог.</li>
+              <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> (<kbd>Ctrl</kbd>+<kbd>я</kbd>) — отмена; <kbd>Ctrl</kbd>+<kbd>Y</kbd> или <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> — повтор; история — до 50 шагов.</li>
               <li>Холст 654×458, 640×400, 480×320 или 320×200; при смене размера всё пересчитывается.</li>
-              <li>Цвет и толщина инструмент не переключают; ручек редактирования нет — исправление отменой шага.</li>
+              <li>В режиме редактирования загруженная сцена — начальный шаг истории: отмена не убирает её до пустого холста.</li>
             </ul>
           </section>
         </div>
 
-        <div class="drawing-dialog__tools">
-          <div class="drawing-dialog__group" role="group" aria-label="Инструмент и история">
-            <button
-              type="button"
-              class="secondary drawing-dialog__tool drawing-dialog__icon"
-              aria-label="Перо"
-              title="Перо"
-              :aria-pressed="tool === 'pen'"
-              :disabled="saving"
-              @click="selectTool('pen')"
-            >
-              <ToolIcon name="pen" />
-            </button>
-            <button
-              type="button"
-              class="secondary drawing-dialog__tool drawing-dialog__icon"
-              aria-label="Ластик"
-              title="Ластик"
-              :aria-pressed="tool === 'eraser'"
-              :disabled="saving"
-              @click="selectTool('eraser')"
-            >
-              <ToolIcon name="eraser" />
-            </button>
-            <button
-              type="button"
-              class="secondary drawing-dialog__icon"
-              aria-label="Отмена"
-              title="Отмена"
-              :disabled="!canUndo || saving"
-              @click="undo"
-            >
-              <ToolIcon name="undo" />
-            </button>
-            <button
-              type="button"
-              class="secondary drawing-dialog__icon"
-              aria-label="Повтор"
-              title="Повтор"
-              :disabled="!canRedo || saving"
-              @click="redo"
-            >
-              <ToolIcon name="redo" />
-            </button>
-            <button
-              type="button"
-              class="secondary drawing-dialog__icon"
-              aria-label="Очистить"
-              title="Очистить"
-              :disabled="!hasElements || saving"
-              @click="clear"
-            >
-              <ToolIcon name="clear" />
-            </button>
-          </div>
-
-          <div class="drawing-dialog__group" role="group" aria-label="Фигуры и трапеции">
-            <button
-              v-for="item in figureTools"
-              :key="item.value"
-              type="button"
-              class="secondary drawing-dialog__tool drawing-dialog__icon"
-              :aria-label="item.label"
-              :title="item.label"
-              :aria-pressed="tool === item.value"
-              :disabled="saving"
-              @click="selectTool(item.value)"
-            >
-              <ToolIcon :name="item.value" />
-            </button>
-            <button
-              v-for="item in trapezoidTools"
-              :key="item.value"
-              type="button"
-              class="secondary drawing-dialog__tool drawing-dialog__icon"
-              :aria-label="toolLabels[item.value]"
-              :title="toolLabels[item.value]"
-              :aria-pressed="tool === item.value"
-              :disabled="saving"
-              @click="selectTool(item.value)"
-            >
-              <ToolIcon :name="item.value" />
-            </button>
-          </div>
-
-          <div class="drawing-dialog__group" role="group" aria-label="Дуга, прямой угол и текст">
-            <button
-              v-for="name in secondRowTools"
-              :key="name"
-              type="button"
-              class="secondary drawing-dialog__tool drawing-dialog__icon"
-              :aria-label="toolLabels[name]"
-              :title="toolLabels[name]"
-              :aria-pressed="tool === name"
-              :disabled="saving"
-              @click="selectTool(name)"
-            >
-              <ToolIcon :name="name" />
-            </button>
-          </div>
-
-          <div class="drawing-dialog__group" role="group" aria-label="Толщина и цвет">
-            <button
-              v-for="item in widths"
-              :key="item.value"
-              type="button"
-              class="secondary drawing-dialog__width drawing-dialog__icon"
-              :aria-label="item.label"
-              :title="item.label"
-              :aria-pressed="width === item.value"
-              :disabled="saving"
-              @click="selectWidth(item.value)"
-            >
-              <ToolIcon :name="`width-${item.value}`" />
-            </button>
-            <button
-              v-for="item in colors"
-              :key="item.value"
-              type="button"
-              class="drawing-dialog__color"
-              :class="{ 'is-selected': color === item.value }"
-              :aria-label="item.label"
-              :title="item.label"
-              :aria-pressed="color === item.value"
-              :disabled="saving"
-              @click="selectColor(item.value)"
-            >
-              <span class="drawing-dialog__color-dot" :style="{ '--drawing-color': item.value }"></span>
-            </button>
+        <p v-if="loading" class="admin-hint" role="status" aria-live="polite">Загрузка рисунка…</p>
+        <div v-if="loadError" class="admin-error drawing-dialog__load-error" role="alert">
+          <p>{{ loadError }}</p>
+          <div class="drawing-dialog__group">
+            <button type="button" class="secondary" @click="loadEditingDrawing()">Повторить</button>
+            <button type="button" class="secondary" @click="loadEditingDrawing({ forceImport: true })">Импортировать SVG</button>
           </div>
         </div>
 
-        <div class="drawing-dialog__group" role="group" aria-label="Размер холста">
-          <button
-            v-for="item in sizes"
-            :key="`${item.width}x${item.height}`"
-            type="button"
-            class="secondary drawing-dialog__size"
-            :aria-pressed="canvasSize.width === item.width && canvasSize.height === item.height"
-            :disabled="saving"
-            @click="selectSize(item)"
+        <template v-if="!loading && !loadError">
+          <div class="drawing-dialog__tools">
+            <div class="drawing-dialog__group" role="group" aria-label="Инструмент и история">
+              <button
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__icon"
+                :aria-label="toolLabels.select"
+                :title="toolLabels.select"
+                :aria-pressed="tool === SELECT_TOOL"
+                :disabled="saving"
+                @click="selectTool(SELECT_TOOL)"
+              >
+                <ToolIcon name="select" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__icon"
+                aria-label="Перо"
+                title="Перо"
+                :aria-pressed="tool === 'pen'"
+                :disabled="saving"
+                @click="selectTool('pen')"
+              >
+                <ToolIcon name="pen" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__icon"
+                aria-label="Ластик"
+                title="Ластик"
+                :aria-pressed="tool === 'eraser'"
+                :disabled="saving"
+                @click="selectTool('eraser')"
+              >
+                <ToolIcon name="eraser" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__icon"
+                aria-label="Отмена"
+                title="Отмена"
+                :disabled="!canUndo || saving"
+                @click="undo"
+              >
+                <ToolIcon name="undo" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__icon"
+                aria-label="Повтор"
+                title="Повтор"
+                :disabled="!canRedo || saving"
+                @click="redo"
+              >
+                <ToolIcon name="redo" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__icon"
+                aria-label="Очистить"
+                title="Очистить"
+                :disabled="!hasElements || saving"
+                @click="clear"
+              >
+                <ToolIcon name="clear" />
+              </button>
+            </div>
+
+            <div class="drawing-dialog__group" role="group" aria-label="Фигуры и трапеции">
+              <button
+                v-for="item in figureTools"
+                :key="item.value"
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__icon"
+                :aria-label="item.label"
+                :title="item.label"
+                :aria-pressed="tool === item.value"
+                :disabled="saving"
+                @click="selectTool(item.value)"
+              >
+                <ToolIcon :name="item.value" />
+              </button>
+              <button
+                v-for="item in trapezoidTools"
+                :key="item.value"
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__icon"
+                :aria-label="toolLabels[item.value]"
+                :title="toolLabels[item.value]"
+                :aria-pressed="tool === item.value"
+                :disabled="saving"
+                @click="selectTool(item.value)"
+              >
+                <ToolIcon :name="item.value" />
+              </button>
+            </div>
+
+            <div class="drawing-dialog__group" role="group" aria-label="Дуга, прямой угол и текст">
+              <button
+                v-for="name in secondRowTools"
+                :key="name"
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__icon"
+                :aria-label="toolLabels[name]"
+                :title="toolLabels[name]"
+                :aria-pressed="tool === name"
+                :disabled="saving"
+                @click="selectTool(name)"
+              >
+                <ToolIcon :name="name" />
+              </button>
+            </div>
+
+            <div class="drawing-dialog__group" role="group" aria-label="Толщина и цвет">
+              <button
+                v-for="item in widths"
+                :key="item.value"
+                type="button"
+                class="secondary drawing-dialog__width drawing-dialog__icon"
+                :aria-label="item.label"
+                :title="item.label"
+                :aria-pressed="width === item.value"
+                :disabled="saving"
+                @click="selectWidth(item.value)"
+              >
+                <ToolIcon :name="`width-${item.value}`" />
+              </button>
+              <button
+                v-for="item in colors"
+                :key="item.value"
+                type="button"
+                class="drawing-dialog__color"
+                :class="{ 'is-selected': color === item.value }"
+                :aria-label="item.label"
+                :title="item.label"
+                :aria-pressed="color === item.value"
+                :disabled="saving"
+                @click="selectColor(item.value)"
+              >
+                <span class="drawing-dialog__color-dot" :style="{ '--drawing-color': item.value }"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="drawing-dialog__group" role="group" aria-label="Размер холста">
+            <button
+              v-for="item in sizes"
+              :key="`${item.width}x${item.height}`"
+              type="button"
+              class="secondary drawing-dialog__size"
+              :aria-pressed="canvasSize.width === item.width && canvasSize.height === item.height"
+              :disabled="saving"
+              @click="selectSize(item)"
+            >
+              {{ item.width }}×{{ item.height }}
+            </button>
+          </div>
+
+          <div v-if="selectedItem" class="drawing-dialog__selection-bar" role="group" aria-label="Выбранный объект">
+            <span class="admin-hint">
+              Выбран: {{ itemLabel(selectedItem) }}
+              <template v-if="selectedItem.type === 'vector'"> — перемещение и масштаб целиком</template>
+            </span>
+            <button
+              v-if="selectedItem.type === 'text'"
+              type="button"
+              class="secondary"
+              :disabled="saving"
+              @click="startTextFieldForEdit(selectedItem)"
+            >
+              Изменить текст
+            </button>
+            <button type="button" class="secondary" :disabled="saving" @click="deleteSelected">Удалить</button>
+          </div>
+
+          <div
+            class="drawing-dialog__canvas-wrap"
+            :style="{
+              '--drawing-aspect': `${canvasSize.width} / ${canvasSize.height}`,
+              '--drawing-max-width': `calc(58vh * ${canvasSize.width} / ${canvasSize.height})`
+            }"
           >
-            {{ item.width }}×{{ item.height }}
-          </button>
-        </div>
+            <svg
+              ref="canvas"
+              class="drawing-dialog__canvas"
+              :class="{ 'drawing-dialog__canvas--select': tool === SELECT_TOOL }"
+              :viewBox="`0 0 ${canvasSize.width} ${canvasSize.height}`"
+              preserveAspectRatio="xMidYMid meet"
+              tabindex="0"
+              aria-label="Холст для рисования"
+              :aria-busy="saving || loading"
+              @pointerdown="onCanvasPointerDown"
+              @pointermove="onCanvasPointerMove"
+              @pointerup="onCanvasPointerUp"
+              @pointercancel="onCanvasPointerCancel"
+              @lostpointercapture="onCanvasLostCapture"
+              @keydown="onCanvasKeyDown"
+            >
+              <rect
+                x="0"
+                y="0"
+                :width="canvasSize.width"
+                :height="canvasSize.height"
+                fill="#ffffff"
+              />
 
-        <div
-          class="drawing-dialog__canvas-wrap"
-          :style="{
-            '--drawing-aspect': `${canvasSize.width} / ${canvasSize.height}`,
-            '--drawing-max-width': `calc(58vh * ${canvasSize.width} / ${canvasSize.height})`
-          }"
-        >
-          <canvas
-            ref="canvas"
-            class="drawing-dialog__canvas"
-            tabindex="0"
-            aria-label="Холст для рисования"
-            :aria-busy="saving"
-            @pointerdown="onPointerDown"
-            @pointermove="onPointerMove"
-            @pointerup="finishElement"
-            @pointercancel="onPointerCancel"
-            @lostpointercapture="finishElement"
-          ></canvas>
-          <form
-            v-if="textField"
-            class="drawing-dialog__text"
-            :style="textFieldStyle"
-            @submit.prevent="submitTextField"
-          >
-            <input
-              ref="textFieldElement"
-              v-model="textField.value"
-              type="text"
-              class="drawing-dialog__text-field"
-              aria-label="Текст метки"
-              autocomplete="off"
-              :disabled="saving"
-              @focus="onTextFieldFocus(textField)"
-              @blur="onTextFieldBlur(textField)"
-              @keydown.esc.prevent.stop="cancelTextField"
-            />
-          </form>
-        </div>
+              <g
+                v-for="item in elements"
+                :key="item.id"
+                class="drawing-dialog__item"
+                :class="{ 'is-selected': item.id === selectedId }"
+                :data-item-id="item.id"
+                :transform="item.type === 'vector' ? matrixString(item.transform) : undefined"
+                tabindex="0"
+                role="button"
+                :aria-label="itemLabel(item)"
+                :aria-pressed="item.id === selectedId"
+                @pointerdown.stop="onItemPointerDown($event, item)"
+                @dblclick.stop="onItemDoubleClick($event, item)"
+                @focus="onItemFocus(item)"
+              >
+                <template v-for="(primitive, index) in itemPrimitives(item)" :key="index">
+                  <path v-if="primitive.tag === 'path'" v-bind="primitive.attrs" />
+                  <line v-else-if="primitive.tag === 'line'" v-bind="primitive.attrs" />
+                  <rect v-else-if="primitive.tag === 'rect'" v-bind="primitive.attrs" />
+                  <ellipse v-else-if="primitive.tag === 'ellipse'" v-bind="primitive.attrs" />
+                  <polygon v-else-if="primitive.tag === 'polygon'" v-bind="primitive.attrs" />
+                  <polyline v-else-if="primitive.tag === 'polyline'" v-bind="primitive.attrs" />
+                  <text v-else-if="primitive.tag === 'text'" v-bind="primitive.attrs">{{ primitive.text }}</text>
+                </template>
+              </g>
 
-        <label class="drawing-dialog__caption">
-          Подпись
-          <input v-model="caption" type="text" :disabled="saving" />
-        </label>
+              <g
+                v-if="activeElement"
+                class="drawing-dialog__item drawing-dialog__item--preview"
+                aria-hidden="true"
+              >
+                <template v-if="activeElement.type === 'trapezoid-base'">
+                  <line
+                    :x1="activeElement.start.x"
+                    :y1="activeElement.start.y"
+                    :x2="activeElement.end.x"
+                    :y2="activeElement.start.y"
+                    :stroke="activeElement.color"
+                    :stroke-width="activeElement.width"
+                    stroke-linecap="round"
+                  />
+                </template>
+                <template v-else>
+                  <template v-for="(primitive, index) in itemPrimitives(activeElement)" :key="index">
+                    <path v-if="primitive.tag === 'path'" v-bind="primitive.attrs" />
+                    <line v-else-if="primitive.tag === 'line'" v-bind="primitive.attrs" />
+                    <rect v-else-if="primitive.tag === 'rect'" v-bind="primitive.attrs" />
+                    <ellipse v-else-if="primitive.tag === 'ellipse'" v-bind="primitive.attrs" />
+                    <polygon v-else-if="primitive.tag === 'polygon'" v-bind="primitive.attrs" />
+                    <polyline v-else-if="primitive.tag === 'polyline'" v-bind="primitive.attrs" />
+                    <text v-else-if="primitive.tag === 'text'" v-bind="primitive.attrs">{{ primitive.text }}</text>
+                  </template>
+                </template>
+              </g>
+
+              <line
+                v-if="pendingBase"
+                class="drawing-dialog__pending-base"
+                :x1="pendingBase.x1"
+                :y1="pendingBase.y"
+                :x2="pendingBase.x2"
+                :y2="pendingBase.y"
+                :stroke="color"
+                :stroke-width="width"
+                stroke-linecap="round"
+              />
+
+              <g v-if="selectionBox" class="drawing-dialog__selection" aria-hidden="true">
+                <rect
+                  :x="selectionBox.x"
+                  :y="selectionBox.y"
+                  :width="selectionBox.width"
+                  :height="selectionBox.height"
+                  fill="none"
+                  stroke="#1565c0"
+                  stroke-width="1.5"
+                  vector-effect="non-scaling-stroke"
+                />
+                <rect
+                  v-for="handle in selectionHandles"
+                  :key="handle.name"
+                  class="drawing-dialog__handle"
+                  :x="handle.x - handleRadius"
+                  :y="handle.y - handleRadius"
+                  :width="handleRadius * 2"
+                  :height="handleRadius * 2"
+                  fill="#ffffff"
+                  stroke="#1565c0"
+                  stroke-width="1.5"
+                  vector-effect="non-scaling-stroke"
+                  @pointerdown.stop="startResize($event, handle.name)"
+                />
+              </g>
+            </svg>
+            <form
+              v-if="textField"
+              class="drawing-dialog__text"
+              :style="textFieldStyle"
+              @submit.prevent="submitTextField"
+            >
+              <input
+                ref="textFieldElement"
+                v-model="textField.value"
+                type="text"
+                class="drawing-dialog__text-field"
+                aria-label="Текст метки"
+                autocomplete="off"
+                :disabled="saving"
+                @focus="onTextFieldFocus(textField)"
+                @blur="onTextFieldBlur(textField)"
+                @keydown.esc.prevent.stop="cancelTextField"
+              />
+            </form>
+          </div>
+
+          <label class="drawing-dialog__caption">
+            Подпись
+            <input v-model="caption" type="text" :disabled="saving" />
+          </label>
+        </template>
 
         <p v-if="error" class="admin-error" role="alert">
           {{ error }}
@@ -1758,8 +2478,8 @@ onBeforeUnmount(() => {
 
         <footer class="drawing-dialog__footer">
           <button type="button" class="secondary" :disabled="saving" @click="closeDialog">Отмена</button>
-          <button type="button" :disabled="!canInsert" @click="save">
-            {{ saving ? 'Сохранение…' : 'Вставить' }}
+          <button type="button" :disabled="!canSave" @click="save">
+            {{ saving ? 'Сохранение…' : (isEditing ? 'Сохранить' : 'Вставить') }}
           </button>
         </footer>
       </article>

@@ -182,6 +182,103 @@ func TestHandlerCreateManual(t *testing.T) {
 		}
 	})
 
+	t.Run("сцена и вид", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		data, err := json.Marshal(map[string]any{
+			"svg":     manualDrawingSVG,
+			"caption": "Диаграмма",
+			"scene":   json.RawMessage(validSceneJSON),
+			"kind":    KindChart,
+		})
+		if err != nil {
+			t.Fatalf("собрать тело запроса: %v", err)
+		}
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", string(data))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var response drawingResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("разобрать ответ: %v", err)
+		}
+		if response.Kind != KindChart || response.Source != SourceManual {
+			t.Fatalf("ответ = %+v", response)
+		}
+		if len(repo.drawings) != 1 {
+			t.Fatalf("записей = %d", len(repo.drawings))
+		}
+		for _, saved := range repo.drawings {
+			if saved.Scene == nil || saved.Scene.Version != SceneVersion || saved.Kind != KindChart {
+				t.Fatalf("сохранённый рисунок = %+v", saved)
+			}
+		}
+	})
+
+	t.Run("старый клиент без сцены", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", body(t, manualDrawingSVG, "подпись"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		for _, saved := range repo.drawings {
+			if saved.Scene != nil || saved.Kind != KindGeometry {
+				t.Fatalf("сохранённый рисунок = %+v", saved)
+			}
+		}
+	})
+
+	t.Run("недопустимая сцена", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		data, err := json.Marshal(map[string]any{
+			"svg":     manualDrawingSVG,
+			"caption": "подпись",
+			"scene":   map[string]any{"version": 2, "canvas": map[string]any{"width": 320, "height": 200}, "items": []any{}},
+		})
+		if err != nil {
+			t.Fatalf("собрать тело запроса: %v", err)
+		}
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", string(data))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"scene"`) || !strings.Contains(rec.Body.String(), "версия") {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+		if len(store.objects) != 0 || len(repo.drawings) != 0 {
+			t.Fatal("рисунок сохранён при недопустимой сцене")
+		}
+	})
+
+	t.Run("недопустимый вид", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodPost, "/api/admin/tools/drawings/manual", `{"svg":`+mustJSONString(t, manualDrawingSVG)+`,"caption":"подпись","kind":"poster"}`)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"kind"`) {
+			t.Fatalf("тело = %s", rec.Body.String())
+		}
+		if len(store.objects) != 0 || len(repo.drawings) != 0 {
+			t.Fatal("рисунок сохранён при недопустимом виде")
+		}
+	})
+
 	t.Run("пустой SVG", func(t *testing.T) {
 		store := newFakeStore()
 		repo := newFakeRepository()
@@ -256,6 +353,26 @@ func TestHandlerCreateManual(t *testing.T) {
 	})
 }
 
+func mustScene(t *testing.T) *Scene {
+	t.Helper()
+	scene, err := ParseScene(json.RawMessage(validSceneJSON))
+	if err != nil {
+		t.Fatalf("разобрать сцену: %v", err)
+	}
+
+	return scene
+}
+
+func mustJSONString(t *testing.T, value string) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("сериализовать строку: %v", err)
+	}
+
+	return string(data)
+}
+
 func TestHandlerList(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 
@@ -270,6 +387,7 @@ func TestHandlerList(t *testing.T) {
 			Caption:    "Высота [CH]",
 			Source:     SourceTheory,
 			CreatedAt:  time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
+			Scene:      mustScene(t),
 		}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 		router := newTestRouter(t, service, methodist)
@@ -298,6 +416,9 @@ func TestHandlerList(t *testing.T) {
 		}
 		if item.Kind != KindGeometry || item.Caption != "Высота [CH]" || item.Source != SourceTheory {
 			t.Fatalf("поля рисунка = %+v", item)
+		}
+		if strings.Contains(rec.Body.String(), `"scene"`) {
+			t.Fatalf("список содержит сцену: %s", rec.Body.String())
 		}
 	})
 
@@ -379,6 +500,7 @@ func TestHandlerGet(t *testing.T) {
 		repo.drawings[id] = &Drawing{
 			ID: id, StorageKey: DrawingKey(id), TaskText: "Дан треугольник ABC",
 			Kind: KindGeometry, Caption: "Высота [CH]", Source: SourceTheory,
+			Scene: mustScene(t),
 		}
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
 		router := newTestRouter(t, service, methodist)
@@ -394,6 +516,27 @@ func TestHandlerGet(t *testing.T) {
 		if response.ID != id.String() || response.URL != DrawingURL(id) || response.TaskText != "Дан треугольник ABC" ||
 			response.Kind != KindGeometry || response.Caption != "Высота [CH]" || response.Source != SourceTheory {
 			t.Fatalf("ответ = %+v", response)
+		}
+		if response.Scene == nil || response.Scene.Version != SceneVersion || len(response.Scene.Items) != 2 {
+			t.Fatalf("сцена ответа = %+v", response.Scene)
+		}
+	})
+
+	t.Run("рисунок без сцены", func(t *testing.T) {
+		repo := newFakeRepository()
+		id := uuid.Must(uuid.NewV7())
+		repo.drawings[id] = &Drawing{
+			ID: id, StorageKey: DrawingKey(id), Kind: KindGeometry, Caption: "Старый", Source: SourceTheory,
+		}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings/"+id.String(), "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), `"scene"`) {
+			t.Fatalf("ответ содержит сцену: %s", rec.Body.String())
 		}
 	})
 

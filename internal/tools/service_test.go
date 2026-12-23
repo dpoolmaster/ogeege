@@ -584,7 +584,7 @@ func TestCreateManualDrawing(t *testing.T) {
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
 		author := uuid.Must(uuid.NewV7())
 
-		result, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "  Высота [CH]\nк гипотенузе  ", author)
+		result, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{SVG: []byte(manualDrawingSVG), Caption: "  Высота [CH]\nк гипотенузе  "}, author)
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -633,7 +633,7 @@ func TestCreateManualDrawing(t *testing.T) {
 		repo := newFakeRepository()
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
 
-		result, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "   ", uuid.Must(uuid.NewV7()))
+		result, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{SVG: []byte(manualDrawingSVG), Caption: "   "}, uuid.Must(uuid.NewV7()))
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -664,7 +664,7 @@ func TestCreateManualDrawing(t *testing.T) {
 				repo := newFakeRepository()
 				service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
 
-				_, err := service.CreateManualDrawing(context.Background(), tt.svg, "подпись", uuid.Must(uuid.NewV7()))
+				_, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{SVG: tt.svg, Caption: "подпись"}, uuid.Must(uuid.NewV7()))
 				if !errors.Is(err, ErrInvalid) {
 					t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
 				}
@@ -675,13 +675,121 @@ func TestCreateManualDrawing(t *testing.T) {
 		}
 	})
 
+	t.Run("сцена и вид сохраняются", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+		result, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{
+			SVG:     []byte(manualDrawingSVG),
+			Caption: "Диаграмма",
+			Scene:   []byte(validSceneJSON),
+			Kind:    KindChart,
+		}, uuid.Must(uuid.NewV7()))
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if result.Kind != KindChart || result.Source != SourceManual {
+			t.Fatalf("результат = %+v", result)
+		}
+		stored := repo.drawings[result.ID]
+		if stored == nil || stored.Kind != KindChart || stored.Scene == nil {
+			t.Fatalf("сохранённый рисунок = %+v", stored)
+		}
+		if stored.Scene.Version != SceneVersion || len(stored.Scene.Items) != 2 || stored.Scene.Canvas.Width != 320 {
+			t.Fatalf("сцена = %+v", stored.Scene)
+		}
+	})
+
+	t.Run("старый клиент без сцены и вида", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+		result, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{
+			SVG:     []byte(manualDrawingSVG),
+			Caption: "Старый",
+		}, uuid.Must(uuid.NewV7()))
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if result.Kind != KindGeometry {
+			t.Fatalf("вид = %q", result.Kind)
+		}
+		stored := repo.drawings[result.ID]
+		if stored == nil || stored.Scene != nil || stored.Kind != KindGeometry {
+			t.Fatalf("сохранённый рисунок = %+v", stored)
+		}
+	})
+
+	t.Run("некорректная сцена не сохраняет рисунок", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			scene string
+			want  string
+		}{
+			{name: "неизвестная версия", scene: `{"version":2,"canvas":{"width":320,"height":200},"items":[]}`, want: "версия"},
+			{name: "нет холста", scene: `{"version":1,"items":[]}`, want: "холст"},
+			{name: "неизвестный тип", scene: `{"version":1,"canvas":{"width":320,"height":200},"items":[{"id":"018f0000-0000-7000-8000-000000000001","type":"image"}]}`, want: "тип"},
+			{name: "не JSON", scene: `{`, want: "некорректная"},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				store := newFakeStore()
+				repo := newFakeRepository()
+				service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+				_, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{
+					SVG:     []byte(manualDrawingSVG),
+					Caption: "подпись",
+					Scene:   []byte(tt.scene),
+				}, uuid.Must(uuid.NewV7()))
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
+				}
+				var fieldErr *FieldError
+				if !errors.As(err, &fieldErr) || fieldErr.Field != "scene" {
+					t.Fatalf("ожидалась ошибка поля scene, получено %v", err)
+				}
+				if !strings.Contains(fieldErr.Message, tt.want) {
+					t.Fatalf("сообщение %q не содержит %q", fieldErr.Message, tt.want)
+				}
+				if len(store.objects) != 0 || len(repo.drawings) != 0 {
+					t.Fatal("рисунок сохранён при некорректной сцене")
+				}
+			})
+		}
+	})
+
+	t.Run("недопустимый вид", func(t *testing.T) {
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
+
+		_, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{
+			SVG:  []byte(manualDrawingSVG),
+			Kind: "poster",
+		}, uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
+		}
+		var fieldErr *FieldError
+		if !errors.As(err, &fieldErr) || fieldErr.Field != "kind" {
+			t.Fatalf("ожидалась ошибка поля kind, получено %v", err)
+		}
+		if len(store.objects) != 0 || len(repo.drawings) != 0 {
+			t.Fatal("рисунок сохранён при недопустимом виде")
+		}
+	})
+
 	t.Run("ошибка хранилища", func(t *testing.T) {
 		store := newFakeStore()
 		store.putErr = errors.New("S3 недоступен")
 		repo := newFakeRepository()
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
 
-		_, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "подпись", uuid.Must(uuid.NewV7()))
+		_, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{SVG: []byte(manualDrawingSVG), Caption: "подпись"}, uuid.Must(uuid.NewV7()))
 		if !errors.Is(err, ErrStorage) {
 			t.Fatalf("ошибка = %v, ожидалась ErrStorage", err)
 		}
@@ -696,7 +804,7 @@ func TestCreateManualDrawing(t *testing.T) {
 		repo.createErr = errors.New("база недоступна")
 		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, store, repo, defaultLoader(t))
 
-		_, err := service.CreateManualDrawing(context.Background(), []byte(manualDrawingSVG), "подпись", uuid.Must(uuid.NewV7()))
+		_, err := service.CreateManualDrawing(context.Background(), ManualDrawingInput{SVG: []byte(manualDrawingSVG), Caption: "подпись"}, uuid.Must(uuid.NewV7()))
 		if err == nil {
 			t.Fatal("ожидалась ошибка")
 		}
