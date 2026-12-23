@@ -2601,6 +2601,18 @@ body {
   cursor: not-allowed;
 }
 
+.drawing-dialog button.drawing-dialog__pi {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 0.25rem;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
 .drawing-dialog__icon .tool-icon,
 .drawing-dialog__icon svg {
   display: block;
@@ -2753,6 +2765,12 @@ body {
     min-width: 44px;
     min-height: 44px;
     padding: 0;
+  }
+
+  .drawing-dialog button.drawing-dialog__pi {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 1.1rem;
   }
 
   .drawing-dialog button.drawing-dialog__color {

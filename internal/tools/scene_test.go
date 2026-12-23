@@ -108,6 +108,51 @@ func TestParseScene(t *testing.T) {
 	}
 }
 
+func TestParseScenePiShape(t *testing.T) {
+	const itemPrefix = `{"version":1,"canvas":{"width":320,"height":200},"items":[{"id":"018f0000-0000-7000-8000-000000000001","type":"shape","shape":`
+	tests := []struct {
+		name    string
+		item    string
+		wantErr string
+	}{
+		{
+			name: "знак π сохраняется",
+			item: `"pi","start":{"x":10,"y":20},"end":{"x":34,"y":44},"color":"#111111","width":1}`,
+		},
+		{name: "неизвестное имя фигуры", item: `"π","start":{"x":10,"y":20},"end":{"x":34,"y":44},"color":"#111111","width":1}`, wantErr: "фигура"},
+		{name: "нет конца знака", item: `"pi","start":{"x":10,"y":20},"color":"#111111","width":1}`, wantErr: "конец"},
+		{name: "некорректные координаты", item: `"pi","start":{"x":10,"y":20},"end":{"x":1e999,"y":44},"color":"#111111","width":1}`, wantErr: "некорректная"},
+		{name: "не задан цвет", item: `"pi","start":{"x":10,"y":20},"end":{"x":34,"y":44},"width":1}`, wantErr: "цвет"},
+		{name: "некорректный цвет", item: `"pi","start":{"x":10,"y":20},"end":{"x":34,"y":44},"color":"url(#evil)","width":1}`, wantErr: "цвет"},
+		{name: "нулевая толщина", item: `"pi","start":{"x":10,"y":20},"end":{"x":34,"y":44},"color":"#111111","width":0}`, wantErr: "толщина"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := itemPrefix + tt.item + `]}`
+			scene, err := ParseScene(json.RawMessage(raw))
+			if tt.wantErr != "" {
+				if err == nil {
+					t.Fatalf("ожидалась ошибка, получена сцена %+v", scene)
+				}
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
+				}
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("сообщение %q не содержит %q", err.Error(), tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if scene == nil || len(scene.Items) != 1 || scene.Items[0].Shape != "pi" {
+				t.Fatalf("сцена = %+v", scene)
+			}
+		})
+	}
+}
+
 func TestParseSceneLimits(t *testing.T) {
 	t.Run("слишком большой JSON", func(t *testing.T) {
 		raw := `{"version":1,"canvas":{"width":320,"height":200},"items":[],"pad":"` + strings.Repeat("x", maxSceneBytes) + `"}`

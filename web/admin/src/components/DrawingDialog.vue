@@ -48,6 +48,18 @@ const TRAPEZOID_RIGHT_SHAPES = ['trapezoid-right-left', 'trapezoid-right-right']
 const RIGHT_ANGLE_MARKER_SHAPES = ['triangle-right', 'triangle-right-right', ...TRAPEZOID_RIGHT_SHAPES]
 const TRAPEZOID_FREE = 'trapezoid-free'
 const RIGHT_ANGLE = 'right-angle'
+const PI_SHAPE = 'pi'
+// Размер знака π — доли высоты холста, чтобы на всех размерах он выглядел одинаково.
+const PI_HEIGHT_FACTOR = 0.12
+const PI_WIDTH_FACTOR = 0.1
+// Шаг смещения повторных копий π — доля размера знака.
+const PI_OFFSET_FACTOR = 0.25
+// Толщина штрихов π задаётся выбранной толщиной линии: базовая доля высоты
+// плюс вклад толщины, с ограничением, чтобы ножки не сливались.
+const PI_WEIGHT_BASE = 0.04
+const PI_WEIGHT_STEP = 0.02
+const PI_WEIGHT_MAX_HEIGHT = 0.24
+const PI_WEIGHT_MAX_WIDTH = 0.2
 const POLYGON_SHAPES = [
   'parallelogram',
   'rhombus',
@@ -125,7 +137,8 @@ const toolLabels = {
   'trapezoid-right-left': 'Прямоугольная трапеция слева',
   'trapezoid-right-right': 'Прямоугольная трапеция справа',
   [TRAPEZOID_FREE]: 'Произвольная трапеция',
-  [RIGHT_ANGLE]: 'Прямой угол'
+  [RIGHT_ANGLE]: 'Прямой угол',
+  [PI_SHAPE]: 'Знак π'
 }
 
 const colors = [
@@ -174,6 +187,7 @@ const textFieldElement = ref(null)
 
 const history = ref([[]])
 const historyIndex = ref(0)
+const piInsertIndex = ref(0)
 
 let gesture = null
 
@@ -203,7 +217,7 @@ const canSave = computed(() => {
   }
   return isEditing.value ? isDirty.value : hasDrawable.value
 })
-const handleRadius = computed(() => Math.max(4, Math.max(canvasSize.value.width, canvasSize.value.height) * 0.015))
+const handleRadius = computed(() => Math.max(2.5, Math.max(canvasSize.value.width, canvasSize.value.height) * 0.007))
 const selectionHandles = computed(() => {
   const box = selectionBox.value
   if (!box) {
@@ -245,6 +259,7 @@ function resetState() {
   gesture = null
   history.value = [[]]
   historyIndex.value = 0
+  piInsertIndex.value = 0
   tool.value = SELECT_TOOL
   color.value = colors[0].value
   width.value = DEFAULT_WIDTH
@@ -548,6 +563,38 @@ function selectTool(value) {
   tool.value = value
 }
 
+// Кнопка π — действие, а не инструмент: вставляет нативный объект в центр
+// холста и сразу выделяет его. Повторные нажатия сдвигают копию по диагонали.
+function insertPi() {
+  if (saving.value || loading.value) {
+    return
+  }
+  resetPendingTrapezoid()
+  if (textField.value) {
+    commitTextField()
+  }
+  const size = canvasSize.value
+  const signHeight = Math.max(MIN_SHAPE_SIZE, size.height * PI_HEIGHT_FACTOR)
+  const signWidth = Math.max(MIN_SHAPE_SIZE, size.height * PI_WIDTH_FACTOR)
+  const offset = piInsertIndex.value * Math.min(signWidth, signHeight) * PI_OFFSET_FACTOR
+  piInsertIndex.value += 1
+  const baseLeft = (size.width - signWidth) / 2
+  const baseTop = (size.height - signHeight) / 2
+  const left = Math.min(Math.max(baseLeft + offset, 0), Math.max(0, size.width - signWidth))
+  const top = Math.min(Math.max(baseTop + offset, 0), Math.max(0, size.height - signHeight))
+  const item = {
+    id: newId(),
+    type: 'shape',
+    shape: PI_SHAPE,
+    start: { x: left, y: top },
+    end: { x: left + signWidth, y: top + signHeight },
+    color: color.value,
+    width: width.value
+  }
+  selectedId.value = item.id
+  commit([...elements.value, item])
+}
+
 function canChangeColor(item) {
   return item && (item.type === 'shape' || item.type === 'stroke' || item.type === 'text')
 }
@@ -807,6 +854,63 @@ function normalizedBox(start, end) {
     width: Math.abs(end.x - start.x),
     height: Math.abs(end.y - start.y)
   }
+}
+
+// Контур π строится по рамке и толщине выбранной линии: перекладина и две
+// ножки с закруглёнными наружу окончаниями заливаются без обводки, поэтому
+// начертание не зависит от шрифтов, а вес знака меняется кнопками толщины.
+function piPathData(box, lineWidth) {
+  const width = box.width
+  const height = box.height
+  if (width <= 0 || height <= 0) {
+    return ''
+  }
+  const weight = Math.min(
+    Math.max(height * (PI_WEIGHT_BASE + lineWidth * PI_WEIGHT_STEP), Math.min(width, height) * 0.02),
+    height * PI_WEIGHT_MAX_HEIGHT,
+    width * PI_WEIGHT_MAX_WIDTH
+  )
+  const x = box.x
+  const y = box.y
+  const bottom = y + height
+  const f = formatPrecise
+
+  const leftStemLeft = x + width * 0.28 - weight / 2
+  const leftStemRight = leftStemLeft + weight
+  const rightStemRight = x + width * 0.72 + weight / 2
+  const rightStemLeft = rightStemRight - weight
+  const leftFoot = Math.min(weight * 0.8, Math.max(0, leftStemLeft - x))
+  const rightFoot = Math.min(weight * 0.8, Math.max(0, x + width - rightStemRight))
+
+  const topBar = [
+    `M ${f(x)} ${f(y)}`,
+    `L ${f(x + width)} ${f(y)}`,
+    `L ${f(x + width)} ${f(y + weight)}`,
+    `L ${f(x)} ${f(y + weight)}`,
+    'Z'
+  ].join(' ')
+
+  const leftLeg = [
+    `M ${f(leftStemLeft)} ${f(y)}`,
+    `L ${f(leftStemRight)} ${f(y)}`,
+    `L ${f(leftStemRight)} ${f(bottom - weight)}`,
+    `C ${f(leftStemRight)} ${f(bottom - weight * 0.3)}, ${f(leftStemRight - weight * 0.35)} ${f(bottom)}, ${f(leftStemRight - weight * 0.9)} ${f(bottom)}`,
+    `L ${f(leftStemLeft - leftFoot)} ${f(bottom)}`,
+    `C ${f(leftStemLeft - leftFoot + weight * 0.15)} ${f(bottom)}, ${f(leftStemLeft)} ${f(bottom - weight * 0.3)}, ${f(leftStemLeft)} ${f(bottom - weight * 1.2)}`,
+    'Z'
+  ].join(' ')
+
+  const rightLeg = [
+    `M ${f(rightStemLeft)} ${f(y)}`,
+    `L ${f(rightStemRight)} ${f(y)}`,
+    `L ${f(rightStemRight)} ${f(bottom - weight * 1.2)}`,
+    `C ${f(rightStemRight)} ${f(bottom - weight * 0.3)}, ${f(rightStemRight + rightFoot - weight * 0.15)} ${f(bottom)}, ${f(rightStemRight + rightFoot)} ${f(bottom)}`,
+    `L ${f(rightStemLeft + weight * 0.9)} ${f(bottom)}`,
+    `C ${f(rightStemLeft + weight * 0.35)} ${f(bottom)}, ${f(rightStemLeft)} ${f(bottom - weight * 0.3)}, ${f(rightStemLeft)} ${f(bottom - weight)}`,
+    'Z'
+  ].join(' ')
+
+  return `${topBar} ${leftLeg} ${rightLeg}`
 }
 
 function cuboidDepth(box) {
@@ -1734,6 +1838,22 @@ function shapePrimitives(shape) {
     'stroke-width': formatNumber(shape.width)
   }
 
+  if (shape.shape === PI_SHAPE) {
+    const box = normalizedBox(shape.start, shape.end)
+    const d = piPathData(box, shape.width)
+    if (!d) {
+      return []
+    }
+    return [{
+      tag: 'path',
+      attrs: {
+        d,
+        fill: shape.color,
+        stroke: 'none'
+      }
+    }]
+  }
+
   if (shape.shape === 'line') {
     return [{
       tag: 'line',
@@ -2102,12 +2222,13 @@ onBeforeUnmount(() => {
           </section>
 
           <section class="drawing-dialog__help-section">
-            <h3>Дуга, прямой угол и текст</h3>
+            <h3>Дуга, прямой угол, текст и знак π</h3>
             <ul>
               <li><strong>Дуга</strong> — по хорде со стрелкой изгиба; сторона изгиба зависит от направления.</li>
               <li><strong>Прямой угол</strong> — от вершины внутрь угла; маркер — квадратная скобка.</li>
               <li><strong>Текст</strong> — клик открывает поле ввода, <kbd>Enter</kbd> или клик мимо поля ставит метку, <kbd>Esc</kbd> отменяет ввод, пустая строка метку не добавляет.</li>
               <li>Индексы: <code>A_1</code> — нижний, <code>x^2</code> — верхний, <code>B_{12}</code> — группой; <code>A_{}</code> индексом не становится.</li>
+              <li><strong>π</strong> — вставляет математический знак числа π в центр холста текущим цветом; знак сразу выделяется, поддерживает перемещение, масштабирование, перекрашивание, изменение толщины и удаление. Толщина штрихов знака задаётся выбранной толщиной линии. Повторные нажатия добавляют копии со смещением.</li>
             </ul>
           </section>
 
@@ -2117,7 +2238,7 @@ onBeforeUnmount(() => {
               <li>Клик по объекту или <kbd>Tab</kbd> выделяет его и показывает рамку с угловыми ручками масштабирования.</li>
               <li>Перетаскивание выделенного объекта перемещает его; перетаскивание ручки масштабирует относительно противоположного угла.</li>
               <li>Стрелки сдвигают объект на 1 единицу, со <kbd>Shift</kbd> — на 10; <kbd>Delete</kbd> или <kbd>Backspace</kbd> удаляет.</li>
-              <li>Цвет и толщина выбранного нативного объекта меняются кнопками панели; <kbd>Enter</kbd> или двойной клик по подписи открывает её текст.</li>
+              <li>Цвет и толщина выбранного нативного объекта меняются кнопками панели; у знака π меняются цвет заливки и толщина штрихов; <kbd>Enter</kbd> или двойной клик по подписи открывает её текст.</li>
               <li>Импортированный векторный объект и группа глифов формулы перемещаются, масштабируются и удаляются целиком; их внутренние узлы и символы не редактируются.</li>
             </ul>
           </section>
@@ -2240,7 +2361,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div class="drawing-dialog__group" role="group" aria-label="Дуга, прямой угол и текст">
+            <div class="drawing-dialog__group" role="group" aria-label="Дуга, прямой угол, текст и знак π">
               <button
                 v-for="name in secondRowTools"
                 :key="name"
@@ -2253,6 +2374,16 @@ onBeforeUnmount(() => {
                 @click="selectTool(name)"
               >
                 <ToolIcon :name="name" />
+              </button>
+              <button
+                type="button"
+                class="secondary drawing-dialog__tool drawing-dialog__pi"
+                aria-label="Вставить знак π"
+                title="Вставить знак π"
+                :disabled="saving"
+                @click="insertPi"
+              >
+                π
               </button>
             </div>
 
@@ -2305,6 +2436,7 @@ onBeforeUnmount(() => {
             <span class="admin-hint">
               Выбран: {{ itemLabel(selectedItem) }}
               <template v-if="selectedItem.type === 'vector'"> — перемещение и масштаб целиком</template>
+              <template v-else-if="selectedItem.type === 'shape' && selectedItem.shape === PI_SHAPE"> — заливка текущим цветом, толщина берётся из выбранной толщины линии</template>
             </span>
             <button
               v-if="selectedItem.type === 'text'"

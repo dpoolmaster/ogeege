@@ -374,7 +374,7 @@ func validShapeName(shape string) bool {
 	case "line", "rect", "ellipse", "cuboid", "arc", "right-angle", "trapezoid-free",
 		"parallelogram", "rhombus", "triangle-acute", "triangle-right", "triangle-right-right",
 		"triangle-obtuse", "triangle-obtuse-base", "triangle-obtuse-base-right",
-		"trapezoid-isosceles", "trapezoid-right-left", "trapezoid-right-right":
+		"trapezoid-isosceles", "trapezoid-right-left", "trapezoid-right-right", "pi":
 		return true
 	default:
 		return false

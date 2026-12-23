@@ -24,7 +24,8 @@ const SHAPE_NAMES = new Set([
   'triangle-obtuse-base-right',
   'trapezoid-isosceles',
   'trapezoid-right-left',
-  'trapezoid-right-right'
+  'trapezoid-right-right',
+  'pi'
 ])
 
 export function newId() {
