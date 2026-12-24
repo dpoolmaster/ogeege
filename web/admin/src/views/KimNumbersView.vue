@@ -386,6 +386,24 @@ onMounted(() => {
                     >
                       <span v-if="node.depth > 1" aria-hidden="true">└ </span>
                       <span>{{ fopNodeLabel(node) }}</span>
+                      <div v-if="node.is_leaf" class="kim-fop-node-topics">
+                        <div v-if="node.topic_links?.length" class="kim-topic-links">
+                          <router-link
+                            v-for="link in node.topic_links"
+                            :key="link.topic_id"
+                            class="kim-topic-link"
+                            :class="topicLinkClass(link)"
+                            :to="{ path: '/theory', query: { topic_id: link.topic_id } }"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            :title="topicLinkTitle(link)"
+                            @click.stop
+                          >
+                            {{ link.code }}
+                          </router-link>
+                        </div>
+                        <span v-else class="admin-hint">Нет связанных тем</span>
+                      </div>
                     </li>
                   </ol>
                   <p v-else class="admin-hint">

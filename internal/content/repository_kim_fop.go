@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -112,6 +113,7 @@ chain AS (
         l.content_code,
         n.id,
         n.parent_id,
+        n.document_id,
         n.node_type,
         n.code,
         n.heading,
@@ -128,6 +130,7 @@ chain AS (
         c.content_code,
         p.id,
         p.parent_id,
+        p.document_id,
         p.node_type,
         p.code,
         p.heading,
@@ -148,7 +151,13 @@ SELECT
     c.heading,
     c.title,
     c.text,
-    c.caption
+    c.caption,
+    NOT EXISTS (
+        SELECT 1
+        FROM content.fop_nodes AS child
+        WHERE child.parent_id = c.id
+          AND child.document_id = c.document_id
+    ) AS is_leaf
 FROM chain AS c
 JOIN content.kim_numbers AS kn
     ON kn.exam_year_id = c.exam_year_id
@@ -180,6 +189,7 @@ subtree AS (
         l.kim_number,
         l.content_code,
         n.id,
+        n.document_id,
         n.node_type,
         n.code,
         n.heading,
@@ -196,6 +206,7 @@ subtree AS (
         s.kim_number,
         s.content_code,
         c.id,
+        c.document_id,
         c.node_type,
         c.code,
         c.heading,
@@ -217,7 +228,13 @@ SELECT
     s.heading,
     s.title,
     s.text,
-    s.caption
+    s.caption,
+    NOT EXISTS (
+        SELECT 1
+        FROM content.fop_nodes AS child
+        WHERE child.parent_id = s.id
+          AND child.document_id = s.document_id
+    ) AS is_leaf
 FROM subtree AS s
 JOIN content.kim_numbers AS kn
     ON kn.exam_year_id = s.exam_year_id
@@ -226,9 +243,81 @@ WHERE ($1::uuid IS NULL OR s.exam_year_id = $1)
 ORDER BY kn.id, s.content_code, s.path, s.id
 `
 
+const listKimFopNodeTopicLinksQuery = `
+SELECT
+    fnt.fop_node_id,
+    fnt.topic_id,
+    fnt.topic_code,
+    CASE
+        WHEN active.id IS NOT NULL THEN
+            CASE WHEN active.content_md ~ '[^[:space:]]' THEN 'published' ELSE 'empty' END
+        WHEN EXISTS (
+            SELECT 1
+            FROM content.theory AS any_theory
+            WHERE any_theory.topic_id = fnt.topic_id
+        ) THEN 'unpublished'
+        ELSE 'missing'
+    END AS theory_state
+FROM content.fop_node_topics AS fnt
+JOIN content.fop_nodes AS n
+    ON n.id = fnt.fop_node_id
+   AND n.document_id = fnt.fop_document_id
+LEFT JOIN LATERAL (
+    SELECT th.id, th.content_md
+    FROM content.theory AS th
+    WHERE th.topic_id = fnt.topic_id AND th.status = 'published'
+    ORDER BY th.version DESC
+    LIMIT 1
+) AS active ON TRUE
+WHERE fnt.fop_node_id = ANY($1::uuid[])
+ORDER BY fnt.fop_node_id, fnt.topic_code, fnt.topic_id
+`
+
 type kimFopHierarchyKey struct {
 	kimNumberID uuid.UUID
 	code        string
+}
+
+type kimFopNodeTopicRow struct {
+	nodeID      uuid.UUID
+	topicID     uuid.UUID
+	code        string
+	theoryState TheoryState
+}
+
+// groupKimFopTopicLinks группирует связи тем по узлам без дублей,
+// упорядочивая темы каждого узла по коду.
+func groupKimFopTopicLinks(rows []kimFopNodeTopicRow) map[uuid.UUID][]KimTopicLink {
+	result := make(map[uuid.UUID][]KimTopicLink)
+	seen := make(map[uuid.UUID]map[uuid.UUID]struct{})
+	for _, row := range rows {
+		nodeTopics, ok := seen[row.nodeID]
+		if !ok {
+			nodeTopics = make(map[uuid.UUID]struct{})
+			seen[row.nodeID] = nodeTopics
+		}
+		if _, exists := nodeTopics[row.topicID]; exists {
+			continue
+		}
+		nodeTopics[row.topicID] = struct{}{}
+		result[row.nodeID] = append(result[row.nodeID], KimTopicLink{
+			TopicID:     row.topicID,
+			Code:        row.code,
+			TheoryState: row.theoryState,
+		})
+	}
+	for nodeID := range result {
+		links := result[nodeID]
+		sort.SliceStable(links, func(i, j int) bool {
+			if links[i].Code != links[j].Code {
+				return links[i].Code < links[j].Code
+			}
+			return links[i].TopicID.String() < links[j].TopicID.String()
+		})
+		result[nodeID] = links
+	}
+
+	return result
 }
 
 const listKimContentLinkRefsQuery = `
@@ -364,12 +453,84 @@ func (r *PgRepository) ListKimFopCodes(ctx context.Context, q db.Querier, examYe
 	if err != nil {
 		return nil, err
 	}
+	if err := r.attachKimFopTopicLinks(ctx, q, hierarchies); err != nil {
+		return nil, err
+	}
 	for i := range codes {
 		key := kimFopHierarchyKey{kimNumberID: codes[i].KimNumberID, code: codes[i].Code}
 		codes[i].Hierarchy = hierarchies[key]
 	}
 
 	return codes, nil
+}
+
+// attachKimFopTopicLinks одним запросом загружает связи тем для листовых узлов
+// всех иерархий; нелистовые узлы и листья без связей получают пустой список.
+func (r *PgRepository) attachKimFopTopicLinks(ctx context.Context, q db.Querier, hierarchies map[kimFopHierarchyKey][]KimFopHierarchyNode) error {
+	nodeIDs := make([]uuid.UUID, 0)
+	seen := make(map[uuid.UUID]struct{})
+	for _, nodes := range hierarchies {
+		for i := range nodes {
+			if !nodes[i].IsLeaf {
+				continue
+			}
+			if _, ok := seen[nodes[i].ID]; ok {
+				continue
+			}
+			seen[nodes[i].ID] = struct{}{}
+			nodeIDs = append(nodeIDs, nodes[i].ID)
+		}
+	}
+
+	grouped := make(map[uuid.UUID][]KimTopicLink)
+	if len(nodeIDs) > 0 {
+		rows, err := q.Query(ctx, listKimFopNodeTopicLinksQuery, nodeIDs)
+		if err != nil {
+			return fmt.Errorf("выбрать связи тем листовых узлов ФОП: %w", err)
+		}
+		var topicRows []kimFopNodeTopicRow
+		for rows.Next() {
+			var (
+				row   kimFopNodeTopicRow
+				state string
+			)
+			if err := rows.Scan(&row.nodeID, &row.topicID, &row.code, &state); err != nil {
+				rows.Close()
+				return fmt.Errorf("прочитать связь темы листового узла ФОП: %w", err)
+			}
+			row.theoryState = TheoryState(state)
+			topicRows = append(topicRows, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("прочитать связи тем листовых узлов ФОП: %w", err)
+		}
+		rows.Close()
+		grouped = groupKimFopTopicLinks(topicRows)
+	}
+
+	applyKimFopTopicLinks(hierarchies, grouped)
+
+	return nil
+}
+
+// applyKimFopTopicLinks раскладывает сгруппированные связи по листовым узлам;
+// нелистовые узлы и листья без связей получают пустой список.
+func applyKimFopTopicLinks(hierarchies map[kimFopHierarchyKey][]KimFopHierarchyNode, grouped map[uuid.UUID][]KimTopicLink) {
+	for key, nodes := range hierarchies {
+		for i := range nodes {
+			if !nodes[i].IsLeaf {
+				nodes[i].TopicLinks = []KimTopicLink{}
+				continue
+			}
+			links := grouped[nodes[i].ID]
+			if links == nil {
+				links = []KimTopicLink{}
+			}
+			nodes[i].TopicLinks = links
+		}
+		hierarchies[key] = nodes
+	}
 }
 
 func (r *PgRepository) listKimFopHierarchies(ctx context.Context, q db.Querier, examYearID *uuid.UUID) (map[kimFopHierarchyKey][]KimFopHierarchyNode, error) {
@@ -389,7 +550,7 @@ func (r *PgRepository) listKimFopHierarchies(ctx context.Context, q db.Querier, 
 		)
 		if err := rows.Scan(
 			&kimNumberID, &contentCode, &targetDepth, &node.ID, &nodeType,
-			&node.Code, &node.Heading, &node.Title, &node.Text, &node.Caption,
+			&node.Code, &node.Heading, &node.Title, &node.Text, &node.Caption, &node.IsLeaf,
 		); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("прочитать узел иерархии ФОП: %w", err)
@@ -446,7 +607,7 @@ func (r *PgRepository) listKimFopDescendants(ctx context.Context, q db.Querier, 
 		)
 		if err := rows.Scan(
 			&kimNumberID, &contentCode, &level, &node.ID, &nodeType,
-			&node.Code, &node.Heading, &node.Title, &node.Text, &node.Caption,
+			&node.Code, &node.Heading, &node.Title, &node.Text, &node.Caption, &node.IsLeaf,
 		); err != nil {
 			return nil, fmt.Errorf("прочитать подпункт иерархии ФОП: %w", err)
 		}

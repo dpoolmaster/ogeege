@@ -2958,3 +2958,12 @@ body {
 .kim-fop-tree__node--target {
   font-weight: 600;
 }
+
+.kim-fop-node-topics {
+  margin-top: 0.25rem;
+  padding-left: 1rem;
+}
+
+.kim-fop-node-topics .kim-topic-links {
+  margin-top: 0;
+}

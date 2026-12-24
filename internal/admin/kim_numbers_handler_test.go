@@ -61,7 +61,14 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 				Hierarchy: []content.KimFopHierarchyNode{
 					{ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeChapter, Code: "146", Title: "Глава 146", Depth: 0},
 					{ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeSection, Code: "146.4.2.1", Title: "Натуральные числа", Depth: 1, IsTarget: true},
-					{ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeParagraph, Text: "Определение", Depth: 2},
+					{
+						ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeParagraph, Text: "Определение",
+						Depth: 2, IsLeaf: true,
+						TopicLinks: []content.KimTopicLink{{
+							TopicID: topicID, Code: "146.4.2.1", TheoryState: content.TheoryStatePublished,
+						}},
+					},
+					{ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeParagraph, Text: "Без связей", Depth: 2, IsLeaf: true},
 				},
 			},
 			{KimNumberID: kimID, Code: "146.4.2.2", Title: "Дроби"},
@@ -93,10 +100,15 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 		t.Fatalf("коды ФОП = %+v", body.Items[0].FopCodes)
 	}
 	hierarchy := body.Items[0].FopCodes[0].Hierarchy
-	if len(hierarchy) != 3 || hierarchy[0].NodeType != "chapter" || hierarchy[0].Code != "146" ||
+	if len(hierarchy) != 4 || hierarchy[0].NodeType != "chapter" || hierarchy[0].Code != "146" ||
+		hierarchy[0].IsLeaf || hierarchy[0].TopicLinks == nil || len(hierarchy[0].TopicLinks) != 0 ||
 		hierarchy[1].Code != "146.4.2.1" || hierarchy[1].Title != "Натуральные числа" ||
-		!hierarchy[1].IsTarget || hierarchy[1].Depth != 1 ||
-		hierarchy[2].NodeType != "paragraph" || hierarchy[2].Text != "Определение" || hierarchy[2].Depth != 2 {
+		!hierarchy[1].IsTarget || hierarchy[1].Depth != 1 || hierarchy[1].IsLeaf ||
+		hierarchy[2].NodeType != "paragraph" || hierarchy[2].Text != "Определение" || hierarchy[2].Depth != 2 ||
+		!hierarchy[2].IsLeaf || len(hierarchy[2].TopicLinks) != 1 ||
+		hierarchy[2].TopicLinks[0] != (kimTopicLinkResponse{TopicID: topicID, Code: "146.4.2.1", TheoryState: "published"}) ||
+		hierarchy[3].Text != "Без связей" || !hierarchy[3].IsLeaf ||
+		hierarchy[3].TopicLinks == nil || len(hierarchy[3].TopicLinks) != 0 {
 		t.Fatalf("иерархия кода ФОП = %+v", hierarchy)
 	}
 	if fake.filterYear == nil || *fake.filterYear != examYearID {

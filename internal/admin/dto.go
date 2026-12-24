@@ -373,15 +373,17 @@ type kimFopCodeResponse struct {
 }
 
 type kimFopHierarchyNodeResponse struct {
-	ID       uuid.UUID `json:"id"`
-	NodeType string    `json:"node_type"`
-	Code     string    `json:"code"`
-	Heading  string    `json:"heading"`
-	Title    string    `json:"title"`
-	Text     string    `json:"text"`
-	Caption  string    `json:"caption"`
-	Depth    int       `json:"depth"`
-	IsTarget bool      `json:"is_target"`
+	ID         uuid.UUID              `json:"id"`
+	NodeType   string                 `json:"node_type"`
+	Code       string                 `json:"code"`
+	Heading    string                 `json:"heading"`
+	Title      string                 `json:"title"`
+	Text       string                 `json:"text"`
+	Caption    string                 `json:"caption"`
+	Depth      int                    `json:"depth"`
+	IsTarget   bool                   `json:"is_target"`
+	IsLeaf     bool                   `json:"is_leaf"`
+	TopicLinks []kimTopicLinkResponse `json:"topic_links"`
 }
 
 type kimTopicResponse struct {
@@ -659,10 +661,19 @@ func attachKimFopCodes(responses []kimNumberResponse, codes []content.KimFopCode
 		}
 		hierarchy := make([]kimFopHierarchyNodeResponse, 0, len(code.Hierarchy))
 		for _, node := range code.Hierarchy {
+			topicLinks := make([]kimTopicLinkResponse, 0, len(node.TopicLinks))
+			for _, link := range node.TopicLinks {
+				topicLinks = append(topicLinks, kimTopicLinkResponse{
+					TopicID:     link.TopicID,
+					Code:        link.Code,
+					TheoryState: string(link.TheoryState),
+				})
+			}
 			hierarchy = append(hierarchy, kimFopHierarchyNodeResponse{
 				ID: node.ID, NodeType: string(node.NodeType), Code: node.Code,
 				Heading: node.Heading, Title: node.Title, Text: node.Text, Caption: node.Caption,
-				Depth: node.Depth, IsTarget: node.IsTarget,
+				Depth: node.Depth, IsTarget: node.IsTarget, IsLeaf: node.IsLeaf,
+				TopicLinks: topicLinks,
 			})
 		}
 		responses[position].FopCodes = append(responses[position].FopCodes, kimFopCodeResponse{

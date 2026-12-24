@@ -241,18 +241,29 @@ type KimFopCode struct {
 	Hierarchy   []KimFopHierarchyNode
 }
 
+// KimTopicLink — связь листового узла ФОП с темой трека и состоянием её теории.
+type KimTopicLink struct {
+	TopicID     uuid.UUID
+	Code        string
+	TheoryState TheoryState
+}
+
 // KimFopHierarchyNode — узел иерархии ФОП для связанного кода.
 // Depth отсчитывается от корня документа (0 — корень), IsTarget отмечает сам код.
+// IsLeaf отмечает узел без дочерних узлов в той же редакции ФОП, TopicLinks
+// содержит связи разметки только для листовых узлов.
 type KimFopHierarchyNode struct {
-	ID       uuid.UUID
-	NodeType FopNodeType
-	Code     string
-	Heading  string
-	Title    string
-	Text     string
-	Caption  string
-	Depth    int
-	IsTarget bool
+	ID         uuid.UUID
+	NodeType   FopNodeType
+	Code       string
+	Heading    string
+	Title      string
+	Text       string
+	Caption    string
+	Depth      int
+	IsTarget   bool
+	IsLeaf     bool
+	TopicLinks []KimTopicLink
 }
 
 // Theory — версия теоретического материала темы.

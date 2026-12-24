@@ -68,6 +68,9 @@ func TestAttachKimFopCodes(t *testing.T) {
 	unknown := uuid.Must(uuid.NewV7())
 	rootID := uuid.Must(uuid.NewV7())
 	nodeID := uuid.Must(uuid.NewV7())
+	leafID := uuid.Must(uuid.NewV7())
+	emptyLeafID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
 
 	responses := []kimNumberResponse{{ID: first}, {ID: second}}
 	codes := []content.KimFopCode{
@@ -76,7 +79,13 @@ func TestAttachKimFopCodes(t *testing.T) {
 			Hierarchy: []content.KimFopHierarchyNode{
 				{ID: rootID, NodeType: content.FopNodeChapter, Code: "146", Title: "Глава 146", Depth: 0},
 				{ID: nodeID, NodeType: content.FopNodeSection, Code: "146.4.2.1", Title: "Натуральные числа", Depth: 1, IsTarget: true},
-				{ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeParagraph, Text: "Определение", Depth: 2},
+				{
+					ID: leafID, NodeType: content.FopNodeParagraph, Text: "Определение", Depth: 2, IsLeaf: true,
+					TopicLinks: []content.KimTopicLink{{
+						TopicID: topicID, Code: "1.2.3", TheoryState: content.TheoryStatePublished,
+					}},
+				},
+				{ID: emptyLeafID, NodeType: content.FopNodeParagraph, Text: "Без связей", Depth: 2, IsLeaf: true},
 			},
 		},
 		{KimNumberID: unknown, Code: "9.9", Title: "Чужой код"},
@@ -91,10 +100,17 @@ func TestAttachKimFopCodes(t *testing.T) {
 		t.Fatalf("коды ФОП первого номера = %+v", responses[0].FopCodes)
 	}
 	hierarchy := responses[0].FopCodes[0].Hierarchy
-	if len(hierarchy) != 3 || hierarchy[0].ID != rootID || hierarchy[0].NodeType != string(content.FopNodeChapter) ||
+	if len(hierarchy) != 4 || hierarchy[0].ID != rootID || hierarchy[0].NodeType != string(content.FopNodeChapter) ||
+		hierarchy[0].IsLeaf || hierarchy[0].TopicLinks == nil || len(hierarchy[0].TopicLinks) != 0 ||
 		hierarchy[1].ID != nodeID || hierarchy[1].Code != "146.4.2.1" || hierarchy[1].Title != "Натуральные числа" ||
-		hierarchy[1].Depth != 1 || !hierarchy[1].IsTarget ||
-		hierarchy[2].NodeType != string(content.FopNodeParagraph) || hierarchy[2].Text != "Определение" || hierarchy[2].Depth != 2 {
+		hierarchy[1].Depth != 1 || !hierarchy[1].IsTarget || hierarchy[1].IsLeaf ||
+		hierarchy[2].NodeType != string(content.FopNodeParagraph) || hierarchy[2].Text != "Определение" ||
+		hierarchy[2].Depth != 2 || !hierarchy[2].IsLeaf ||
+		len(hierarchy[2].TopicLinks) != 1 || hierarchy[2].TopicLinks[0] != (kimTopicLinkResponse{
+		TopicID: topicID, Code: "1.2.3", TheoryState: "published",
+	}) ||
+		hierarchy[3].Text != "Без связей" || !hierarchy[3].IsLeaf ||
+		hierarchy[3].TopicLinks == nil || len(hierarchy[3].TopicLinks) != 0 {
 		t.Fatalf("иерархия кода ФОП = %+v", hierarchy)
 	}
 	if len(responses[1].FopCodes) != 1 || responses[1].FopCodes[0].Code != "146.5.2.1" || responses[1].FopCodes[0].Title != "Числа и вычисления" {
