@@ -349,6 +349,177 @@ func ValidateFormulas(source string) error {
 	return nil
 }
 
+// ValidateTheoryFormulas проверяет разметку формул LaTeX в тексте теории:
+// формулы допускаются только в делимитерах $...$ и $$...$$.
+//
+// Дополнительно отклоняются неподдерживаемые делимитеры \(...\) и \[...\],
+// сырые окружения \begin{...} вне формул и математические выражения в
+// квадратных скобках [...]. Fenced-блоки кода, inline-код, Markdown-ссылки и
+// изображения пропускаются.
+func ValidateTheoryFormulas(source string) error {
+	return validateTheoryMarkup(source)
+}
+
+func validateTheoryMarkup(source string) error {
+	for i := 0; i < len(source); {
+		line, next, _ := nextLine(source, i)
+		if fenceChar, fenceLen, ok := openingFence(line); ok {
+			i = next
+			for i < len(source) {
+				inner, innerNext, innerNewline := nextLine(source, i)
+				i = innerNext
+				if closingFence(inner, fenceChar, fenceLen) {
+					break
+				}
+				if !innerNewline {
+					break
+				}
+			}
+			continue
+		}
+
+		// Склеиваем подряд идущие строки вне ограждений, чтобы inline-код и
+		// формулы могли переноситься между строками.
+		start := i
+		for i < len(source) {
+			line, next, hasNewline := nextLine(source, i)
+			if i != start {
+				if _, _, ok := openingFence(line); ok {
+					break
+				}
+			}
+			i = next
+			if !hasNewline {
+				break
+			}
+		}
+		if err := validateTheoryChunk(source[start:i]); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateTheoryChunk(text string) error {
+	for i := 0; i < len(text); {
+		switch text[i] {
+		case '\\':
+			if i+1 < len(text) {
+				switch text[i+1] {
+				case '(', ')', '[', ']':
+					return errors.New("неподдерживаемый делимитер LaTeX: используйте только $...$ или $$...$$")
+				}
+				if strings.HasPrefix(text[i:], `\begin{`) || strings.HasPrefix(text[i:], `\end{`) {
+					return errors.New("сырое окружение LaTeX вне формулы: поместите окружение внутрь $...$ или $$...$$")
+				}
+				i += 2
+			} else {
+				i++
+			}
+		case '`':
+			runLength := backtickRun(text, i)
+			if closeAt := findBacktickClose(text, i+runLength, runLength); closeAt >= 0 {
+				i = closeAt + runLength
+			} else {
+				i += runLength
+			}
+		case '$':
+			delimiter := "$"
+			start := i + 1
+			if i+1 < len(text) && text[i+1] == '$' {
+				delimiter = "$$"
+				start = i + 2
+			}
+			end := findMathDelimiter(text, start, delimiter)
+			if end < 0 {
+				if delimiter == "$$" {
+					if err := validateFormula(text[start:]); err != nil {
+						return err
+					}
+				}
+				i = start
+				continue
+			}
+			if err := validateFormula(text[start:end]); err != nil {
+				return err
+			}
+			i = end + len(delimiter)
+		case '[':
+			closing := findClosingBracket(text, i+1)
+			if closing < 0 {
+				i++
+				continue
+			}
+			if closing+1 < len(text) && text[closing+1] == '(' {
+				if end := findClosingParen(text, closing+2); end >= 0 {
+					i = end + 1
+				} else {
+					i = closing + 1
+				}
+				continue
+			}
+			if hasMathIndicators(text[i+1 : closing]) {
+				return errors.New("математическое выражение в квадратных скобках вне формулы: используйте $...$ или $$...$$")
+			}
+			i = closing + 1
+		default:
+			i++
+		}
+	}
+
+	return nil
+}
+
+func findClosingBracket(text string, start int) int {
+	depth := 1
+	for i := start; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+
+	return -1
+}
+
+func findClosingParen(text string, start int) int {
+	depth := 1
+	for i := start; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+
+	return -1
+}
+
+func hasMathIndicators(text string) bool {
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '\\', '^', '_', '{', '}', '+', '-', '*', '/', '=', '<', '>', ';':
+			return true
+		}
+	}
+
+	return false
+}
+
 func newPolicy() *bluemonday.Policy {
 	p := bluemonday.NewPolicy()
 

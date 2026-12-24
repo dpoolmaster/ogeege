@@ -1159,6 +1159,153 @@ func TestSubtopicsTheoryGenerationNormalizesLaTeX(t *testing.T) {
 	}
 }
 
+func TestSubtopicsTheoryGenerationRetriesInvalidFormulas(t *testing.T) {
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	contentAdmin, _, topicID := batchFixture("prompts/theory-generator.md")
+	subtopicID := contentAdmin.addSubtopic(topicID, "fractions.common", "Обыкновенные дроби", 1, false)
+	repo := &fakeAuditRepo{}
+	generator := &batchGenerator{handler: func(_ int, prompt string) (*ai.GenerateTextResult, error) {
+		if strings.Contains(prompt, "Исправление разметки формул") {
+			return &ai.GenerateTextResult{Content: `$\frac{1}{2}$`, Model: "test-model"}, nil
+		}
+
+		return &ai.GenerateTextResult{Content: `[\frac{1}{2}]`, Model: "test-model"}, nil
+	}}
+	service := newAdminService(contentAdmin, newFakeUsers(), repo)
+	service.SetTextGenerator(generator)
+
+	if _, err := service.StartSubtopicsTheoryGeneration(context.Background(), actor, topicID, false); err != nil {
+		t.Fatalf("запуск: %v", err)
+	}
+	final := waitForBatchFinished(t, service, actor, topicID)
+	if final.Status != TheoryBatchCompleted || final.Counts.Total != 1 || final.Counts.Done != 1 || final.Counts.Errors != 0 {
+		t.Fatalf("итоговый статус = %+v", final)
+	}
+	prompts, _ := generator.snapshot()
+	if len(prompts) != 2 {
+		t.Fatalf("вызовов модели = %d, ожидалось 2", len(prompts))
+	}
+	if !strings.Contains(prompts[1], "квадратных скобках") || !strings.Contains(prompts[1], "$...$") {
+		t.Fatalf("повторный промпт = %q", prompts[1])
+	}
+	createCalls := contentAdmin.snapshotCreateCalls()
+	if len(createCalls) != 1 || createCalls[0].TopicID != subtopicID || createCalls[0].ContentMD != `$\frac{1}{2}$` {
+		t.Fatalf("создания версий = %+v", createCalls)
+	}
+	saved := contentAdmin.theoriesFor(subtopicID)
+	if len(saved) != 1 || saved[0].Status != content.StatusDraft || saved[0].ContentMD != `$\frac{1}{2}$` {
+		t.Fatalf("сохранённая теория = %+v", saved)
+	}
+	if len(repo.entries) != 3 {
+		t.Fatalf("записей аудита = %d, ожидалось 3: %+v", len(repo.entries), repo.entries)
+	}
+	for index := 0; index < 2; index++ {
+		entry := repo.entries[index]
+		if entry.Action != "generate_theory" || entry.EntityID == nil || *entry.EntityID != subtopicID || entry.ActorID != actor.ID {
+			t.Fatalf("аудит попытки %d = %+v", index, entry)
+		}
+	}
+	if repo.entries[2].Action != "create" || repo.entries[2].Entity != "theory" {
+		t.Fatalf("аудит сохранения = %+v", repo.entries[2])
+	}
+}
+
+func TestSubtopicsTheoryDoubleFormulaErrorDoesNotSaveDraft(t *testing.T) {
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	t.Run("обычная генерация", func(t *testing.T) {
+		contentAdmin, _, topicID := batchFixture("prompts/theory-generator.md")
+		badID := contentAdmin.addSubtopic(topicID, "fractions.bad", "Ошибочная", 1, false)
+		goodID := contentAdmin.addSubtopic(topicID, "fractions.good", "Успешная", 2, false)
+		generator := &batchGenerator{handler: func(_ int, prompt string) (*ai.GenerateTextResult, error) {
+			if strings.Contains(prompt, "Ошибочная") {
+				return &ai.GenerateTextResult{Content: `Найдите [x^2]`, Model: "test-model"}, nil
+			}
+
+			return &ai.GenerateTextResult{Content: `Найдите $x^2$`, Model: "test-model"}, nil
+		}}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		service.SetTextGenerator(generator)
+
+		if _, err := service.StartSubtopicsTheoryGeneration(context.Background(), actor, topicID, false); err != nil {
+			t.Fatalf("запуск: %v", err)
+		}
+		final := waitForBatchFinished(t, service, actor, topicID)
+		if final.Status != TheoryBatchCompletedWithErrors ||
+			final.Counts.Total != 2 || final.Counts.Done != 1 || final.Counts.Errors != 1 {
+			t.Fatalf("итоговый статус = %+v", final)
+		}
+		items := make(map[uuid.UUID]TheoryBatchItem, len(final.Items))
+		for _, item := range final.Items {
+			items[item.TopicID] = item
+		}
+		badItem := items[badID]
+		if badItem.Status != TheoryBatchItemError || badItem.VersionID != nil ||
+			!strings.Contains(badItem.Error, "квадратных скобках") {
+			t.Fatalf("ошибочная подтема = %+v", badItem)
+		}
+		if items[goodID].Status != TheoryBatchItemDone || items[goodID].VersionID == nil {
+			t.Fatalf("успешная подтема = %+v", items[goodID])
+		}
+		prompts, _ := generator.snapshot()
+		if len(prompts) != 3 {
+			t.Fatalf("вызовов модели = %d, ожидалось 3", len(prompts))
+		}
+		if len(contentAdmin.theoriesFor(badID)) != 0 {
+			t.Fatal("при двойной ошибке черновик не должен создаваться")
+		}
+		createCalls := contentAdmin.snapshotCreateCalls()
+		if len(createCalls) != 1 || createCalls[0].TopicID != goodID || createCalls[0].ContentMD != `Найдите $x^2$` {
+			t.Fatalf("создания версий = %+v", createCalls)
+		}
+	})
+
+	t.Run("перегенерация не меняет черновик", func(t *testing.T) {
+		contentAdmin, _, topicID := batchFixture("prompts/theory-generator.md")
+		badID := contentAdmin.addSubtopic(topicID, "fractions.bad", "Ошибочная", 1, false)
+		badSeed := contentAdmin.addTheory(badID, content.StatusDraft, "старый черновик")
+		goodID := contentAdmin.addSubtopic(topicID, "fractions.good", "Успешная", 2, false)
+		generator := &batchGenerator{handler: func(_ int, prompt string) (*ai.GenerateTextResult, error) {
+			if strings.Contains(prompt, "Ошибочная") {
+				return &ai.GenerateTextResult{Content: `Найдите [x^2]`, Model: "test-model"}, nil
+			}
+
+			return &ai.GenerateTextResult{Content: `Найдите $x^2$`, Model: "test-model"}, nil
+		}}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		service.SetTextGenerator(generator)
+
+		if _, err := service.StartSubtopicsTheoryGeneration(context.Background(), actor, topicID, true); err != nil {
+			t.Fatalf("запуск перегенерации: %v", err)
+		}
+		final := waitForBatchFinished(t, service, actor, topicID)
+		if final.Status != TheoryBatchCompletedWithErrors ||
+			final.Counts.Total != 2 || final.Counts.Done != 1 || final.Counts.Errors != 1 {
+			t.Fatalf("итоговый статус = %+v", final)
+		}
+		items := make(map[uuid.UUID]TheoryBatchItem, len(final.Items))
+		for _, item := range final.Items {
+			items[item.TopicID] = item
+		}
+		if items[badID].Status != TheoryBatchItemError || items[badID].VersionID != nil {
+			t.Fatalf("ошибочная подтема = %+v", items[badID])
+		}
+		badSaved := contentAdmin.theoriesFor(badID)
+		if len(badSaved) != 1 || badSaved[0].ID != badSeed.ID ||
+			badSaved[0].Version != badSeed.Version || badSaved[0].ContentMD != badSeed.ContentMD ||
+			badSaved[0].Status != content.StatusDraft {
+			t.Fatalf("черновик ошибочной подтемы изменился: было %+v, стало %+v", badSeed, badSaved)
+		}
+		goodSaved := contentAdmin.theoriesFor(goodID)
+		if len(goodSaved) != 1 || goodSaved[0].ContentMD != `Найдите $x^2$` {
+			t.Fatalf("черновик успешной подтемы = %+v", goodSaved)
+		}
+		if updateCalls := contentAdmin.snapshotUpdateCalls(); len(updateCalls) != 0 {
+			t.Fatalf("при двойной ошибке черновик не должен обновляться: %+v", updateCalls)
+		}
+	})
+}
+
 func TestSubtopicsTheoryItemErrorsDoNotStopBatch(t *testing.T) {
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
 	contentAdmin, _, topicID := batchFixture("prompts/theory-generator.md")

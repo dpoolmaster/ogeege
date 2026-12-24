@@ -11,7 +11,6 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
-	"oge-ege/internal/shared/markdown"
 )
 
 // theoryBatchRunState — изменяемое состояние пакетного запуска под мьютексом сервиса.
@@ -212,22 +211,17 @@ func (s *Service) processTheoryBatchItem(ctx context.Context, actor Actor, item 
 		return nil, errors.New("промпт генерации теории пуст")
 	}
 
-	result, err := s.text.GenerateText(ctx, prompt.Text, actor.ID)
+	result, err := s.generateTheoryText(ctx, actor, item.topicID, prompt)
 	if err != nil {
 		return nil, err
 	}
-	if result == nil || strings.TrimSpace(result.Content) == "" {
+	if strings.TrimSpace(result.Content) == "" {
 		return nil, errors.New("модель вернула пустой ответ")
 	}
 
-	topicID := item.topicID
-	s.recordAudit(ctx, actor, "generate_theory", "topic", &topicID, nil, promptAudit{
-		PromptFile: prompt.PromptFile, Model: result.Model,
-	})
-
 	updatedBy := actor.ID
 	input := content.TheoryInput{
-		TopicID: item.topicID, ContentMD: markdown.NormalizeLaTeX(result.Content), UpdatedBy: &updatedBy,
+		TopicID: item.topicID, ContentMD: result.Content, UpdatedBy: &updatedBy,
 	}
 	var theory *content.Theory
 	if regenerate {

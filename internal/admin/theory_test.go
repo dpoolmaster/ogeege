@@ -189,6 +189,145 @@ func TestTheoryGenerationNormalizesLaTeX(t *testing.T) {
 	}
 }
 
+type sequenceTheoryGenerator struct {
+	responses []ai.GenerateTextResult
+	errs      []error
+	prompts   []string
+	userIDs   []uuid.UUID
+}
+
+func (g *sequenceTheoryGenerator) GenerateText(_ context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
+	index := len(g.prompts)
+	g.prompts = append(g.prompts, prompt)
+	g.userIDs = append(g.userIDs, userID)
+	if index < len(g.errs) && g.errs[index] != nil {
+		return nil, g.errs[index]
+	}
+	if index >= len(g.responses) {
+		return nil, errors.New("неожиданный вызов модели")
+	}
+	result := g.responses[index]
+
+	return &result, nil
+}
+
+func TestTheoryGenerationRetriesInvalidFormulas(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	contentAdmin := &theoryContent{
+		topic:  &content.Topic{ID: topicID, NodeType: content.NodeSubtopic},
+		prompt: &content.TheoryPrompt{PromptFile: "prompts/theory-generator.md", Text: "готовый промпт"},
+	}
+	repo := &fakeAuditRepo{}
+	generator := &sequenceTheoryGenerator{responses: []ai.GenerateTextResult{
+		{Content: "Найдите [x^2]", Model: "test-model"},
+		{Content: "Найдите $x^2$", Model: "test-model"},
+	}}
+	service := newAdminService(contentAdmin, newFakeUsers(), repo)
+	service.SetTextGenerator(generator)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	result, err := service.GenerateTheory(context.Background(), actor, topicID)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if result.Content != "Найдите $x^2$" {
+		t.Fatalf("текст = %q", result.Content)
+	}
+	if len(generator.prompts) != 2 {
+		t.Fatalf("вызовов модели = %d, ожидалось 2", len(generator.prompts))
+	}
+	if generator.prompts[0] != "готовый промпт" {
+		t.Fatalf("первый промпт = %q", generator.prompts[0])
+	}
+	for _, want := range []string{"готовый промпт", "квадратных скобках", "$...$"} {
+		if !strings.Contains(generator.prompts[1], want) {
+			t.Fatalf("в повторном промпте нет %q: %s", want, generator.prompts[1])
+		}
+	}
+	for _, userID := range generator.userIDs {
+		if userID != actor.ID {
+			t.Fatalf("userID = %s, ожидался %s", userID, actor.ID)
+		}
+	}
+	if len(repo.entries) != 2 {
+		t.Fatalf("записей аудита = %d, ожидалось 2", len(repo.entries))
+	}
+	for index, entry := range repo.entries {
+		if entry.Action != "generate_theory" || entry.Entity != "topic" ||
+			entry.EntityID == nil || *entry.EntityID != topicID || entry.ActorID != actor.ID {
+			t.Fatalf("запись аудита %d = %+v", index, entry)
+		}
+	}
+}
+
+func TestTheoryGenerationRejectsAfterSecondInvalidResponse(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	contentAdmin := &theoryContent{
+		topic:  &content.Topic{ID: topicID, NodeType: content.NodeSubtopic},
+		prompt: &content.TheoryPrompt{PromptFile: "prompts/theory-generator.md", Text: "промпт"},
+	}
+	repo := &fakeAuditRepo{}
+	generator := &sequenceTheoryGenerator{responses: []ai.GenerateTextResult{
+		{Content: `Найдите [x^2]`, Model: "test-model"},
+		{Content: `Найдите [\frac{1}{2}]`, Model: "test-model"},
+	}}
+	service := newAdminService(contentAdmin, newFakeUsers(), repo)
+	service.SetTextGenerator(generator)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	result, err := service.GenerateTheory(context.Background(), actor, topicID)
+	if result != nil {
+		t.Fatalf("при ошибке возвращён результат: %+v", result)
+	}
+	var validationErr *content.ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Field != "statement_md" {
+		t.Fatalf("ошибка = %v, ожидалась ошибка валидации statement_md", err)
+	}
+	if !strings.Contains(validationErr.Message, "квадратных скобках") {
+		t.Fatalf("сообщение ошибки = %q", validationErr.Message)
+	}
+	if len(generator.prompts) != 2 {
+		t.Fatalf("вызовов модели = %d, ожидалось 2", len(generator.prompts))
+	}
+	if len(repo.entries) != 2 {
+		t.Fatalf("записей аудита = %d, ожидалось 2", len(repo.entries))
+	}
+}
+
+func TestTheoryGenerationDoesNotRetrySystemErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "таймаут", err: ai.ErrTimeout},
+		{name: "AI отключён", err: ai.ErrDisabled},
+		{name: "бюджет исчерпан", err: ai.ErrBudgetExhausted},
+		{name: "ошибка провайдера", err: errors.New("провайдер недоступен")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			topicID := uuid.Must(uuid.NewV7())
+			contentAdmin := &theoryContent{
+				topic:  &content.Topic{ID: topicID, NodeType: content.NodeSubtopic},
+				prompt: &content.TheoryPrompt{PromptFile: "prompts/theory-generator.md", Text: "промпт"},
+			}
+			generator := &sequenceTheoryGenerator{errs: []error{tt.err}}
+			service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+			service.SetTextGenerator(generator)
+			actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+			_, err := service.GenerateTheory(context.Background(), actor, topicID)
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("ошибка = %v, ожидалась %v", err, tt.err)
+			}
+			if len(generator.prompts) != 1 {
+				t.Fatalf("вызовов модели = %d, автоповтор не должен выполняться", len(generator.prompts))
+			}
+		})
+	}
+}
+
 func TestTheoryHandlerSuccess(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "m@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 	topicID := uuid.Must(uuid.NewV7())

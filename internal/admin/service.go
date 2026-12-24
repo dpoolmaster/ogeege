@@ -20,7 +20,6 @@ import (
 	"oge-ege/internal/shared/clock"
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
-	"oge-ege/internal/shared/markdown"
 	"oge-ege/internal/shared/storage"
 )
 
@@ -920,17 +919,10 @@ func (s *Service) GenerateTheory(ctx context.Context, actor Actor, topicID uuid.
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.text.GenerateText(ctx, prompt.Text, actor.ID)
-	if err != nil {
-		return nil, err
-	}
+
 	// Копия сохраняет исходный ответ модели нетронутым: в журнале AI уже
 	// записан сырой ответ провайдера, а в интерфейс уходит нормализованный.
-	normalized := *result
-	normalized.Content = content.NormalizeIllustrations(markdown.NormalizeLaTeX(result.Content))
-	s.recordAudit(ctx, actor, "generate_theory", "topic", &topicID, nil, promptAudit{PromptFile: prompt.PromptFile, Model: result.Model})
-
-	return &normalized, nil
+	return s.generateTheoryText(ctx, actor, topicID, prompt)
 }
 
 // CreateTheoryVersion создаёт версию теории и пишет аудит.

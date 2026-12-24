@@ -161,6 +161,27 @@ func TestEmbeddedTheoryPromptHasSubstitutions(t *testing.T) {
 	}
 }
 
+func TestEmbeddedTheoryPromptRejectsBracketFormulas(t *testing.T) {
+	content, err := Resolve("prompts/theory-generator.md")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(content)
+	for _, want := range []string{
+		"`[...]`", "`\\(...\\)`", "`\\[...\\]`", "`\\begin{...}...\\end{...}`",
+		"вне `$...$`/`$$...$$`",
+		"Квадратные скобки только внутри `$...$`/`$$...$$`",
+		"Неправильно", "Правильно",
+		"каждая ли формула обёрнута только в `$...$` или `$$...$$`",
+		"не используются ли квадратные скобки вместо делимитеров",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("в промпте нет правила разметки формул %q", want)
+		}
+	}
+}
+
 func TestEmbeddedIllustrationPromptsHaveDescriptionPlaceholder(t *testing.T) {
 	for _, path := range []string{
 		"prompts/illustration-chart.md",

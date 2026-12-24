@@ -223,6 +223,46 @@ func TestValidateFormulas(t *testing.T) {
 	}
 }
 
+func TestValidateTheoryFormulas(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr bool
+	}{
+		{name: "строчная формула", source: `Найдите $x^2$`},
+		{name: "выносная формула", source: `$$\frac{1}{2}$$`},
+		{name: "квадратные скобки в формуле", source: `Отрезок $[0; 1]$`},
+		{name: "markdown-ссылка", source: `Смотрите [учебник](https://example.ru/x^2)`},
+		{name: "markdown-изображение", source: `![График](/drawings/a-b.svg)`},
+		{name: "сноска", source: `Определение [1].`},
+		{name: "обычные скобки", source: `Смотрите [см. рисунок] и [1]`},
+		{name: "fenced code block", source: "```\n[x^2], \\(x\\) и $x^{2$\n```"},
+		{name: "inline-код с плохой формулой", source: "Запись `$x^{2$`"},
+		{name: "fenced illustration", source: "```illustration\nkind: scheme\ncaption: [x^2]\n```"},
+		{name: "inline-код", source: "Запись `[x^2]` и `\\(x\\)`"},
+		{name: "формула в скобках", source: `Найдите [x^2 + 1]`, wantErr: true},
+		{name: "дробь в скобках", source: `Вычислите [\frac{1}{2}]`, wantErr: true},
+		{name: "операторы в скобках", source: `Ответ [2x + 3]`, wantErr: true},
+		{name: "интервал в скобках", source: `Ответ [0; 1]`, wantErr: true},
+		{name: "круглые делимитеры", source: `Формула \(x^2\)`, wantErr: true},
+		{name: "квадратные делимитеры", source: `Формула \[x^2\]`, wantErr: true},
+		{name: "сырое окружение", source: "\\begin{matrix}1\\end{matrix}", wantErr: true},
+		{name: "несбалансированная скобка в формуле", source: `$x^{2$`, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateTheoryFormulas(tt.source)
+			if tt.wantErr && err == nil {
+				t.Fatal("ожидалась ошибка")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+		})
+	}
+}
+
 func TestRenderDocumentBuildsTOCWithStableIDs(t *testing.T) {
 	source := "# Введение\n\n## Формула корня\n\nТекст.\n\n## Формула корня\n\nЕщё текст."
 

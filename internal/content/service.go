@@ -954,6 +954,16 @@ func validateLaTeX(source string) error {
 	return nil
 }
 
+// ValidateTheoryContent проверяет разметку формул LaTeX в тексте теории
+// по строгим правилам: формулы допускаются только в $...$ и $$...$$.
+func ValidateTheoryContent(source string) error {
+	if err := markdown.ValidateTheoryFormulas(source); err != nil {
+		return invalid("statement_md", err.Error())
+	}
+
+	return nil
+}
+
 func validateReferenceSolution(source string) error {
 	if strings.TrimSpace(source) == "" {
 		return nil
