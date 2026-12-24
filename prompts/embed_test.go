@@ -149,6 +149,16 @@ func TestEmbeddedTheoryPromptHasSubstitutions(t *testing.T) {
 			t.Fatalf("в промпте нет требования %q", want)
 		}
 	}
+	for _, want := range []string{
+		"kind: geometry", "kind: chart", "kind: scheme", "kind: graph",
+		"выбирай вид по смыслу материала",
+		"для долей, процентов", "для числовой прямой", "для координатной плоскости", "для геометрических чертежей",
+		"диапазон шкалы", "отмечено или закрашено",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("в промпте нет примера или правила иллюстраций %q", want)
+		}
+	}
 }
 
 func TestEmbeddedIllustrationPromptsHaveDescriptionPlaceholder(t *testing.T) {
