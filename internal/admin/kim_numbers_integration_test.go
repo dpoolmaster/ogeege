@@ -236,9 +236,13 @@ func TestKimNumbersListIntegration(t *testing.T) {
 		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".published", Title: "С теорией",
 		OrderIndex: 1, NodeType: content.NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
+	publishedWithDraftTopic := &content.Topic{
+		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".published-draft", Title: "С черновиком",
+		OrderIndex: 2, NodeType: content.NodeTopic, CreatedAt: now, UpdatedAt: now,
+	}
 	missingTopic := &content.Topic{
 		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".missing", Title: "Без теории",
-		OrderIndex: 2, NodeType: content.NodeTopic, CreatedAt: now, UpdatedAt: now,
+		OrderIndex: 3, NodeType: content.NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM content.exams WHERE id = $1`, exam.ID)
@@ -253,7 +257,7 @@ func TestKimNumbersListIntegration(t *testing.T) {
 	if err := contentRepo.CreateKimNumber(ctx, pool, kim); err != nil {
 		t.Fatalf("создать номер КИМ: %v", err)
 	}
-	for _, topic := range []*content.Topic{publishedTopic, missingTopic} {
+	for _, topic := range []*content.Topic{publishedTopic, publishedWithDraftTopic, missingTopic} {
 		if err := contentRepo.CreateTopic(ctx, pool, topic); err != nil {
 			t.Fatalf("создать тему: %v", err)
 		}
@@ -266,6 +270,18 @@ func TestKimNumbersListIntegration(t *testing.T) {
 		Version: 1, Status: content.StatusPublished, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatalf("создать теорию: %v", err)
+	}
+	if err := contentRepo.CreateTheory(ctx, pool, &content.Theory{
+		ID: uuid.Must(uuid.NewV7()), TopicID: publishedWithDraftTopic.ID, ContentMD: "Текст теории",
+		Version: 1, Status: content.StatusPublished, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("создать опубликованную теорию: %v", err)
+	}
+	if err := contentRepo.CreateTheory(ctx, pool, &content.Theory{
+		ID: uuid.Must(uuid.NewV7()), TopicID: publishedWithDraftTopic.ID, ContentMD: "Новый черновик",
+		Version: 2, Status: content.StatusDraft, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("создать черновик теории: %v", err)
 	}
 
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
@@ -296,7 +312,7 @@ func TestKimNumbersListIntegration(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("ответ не JSON: %v", err)
 	}
-	if len(body.Items) != 1 || body.Items[0].ID != kim.ID || len(body.Items[0].TopicLinks) != 2 {
+	if len(body.Items) != 1 || body.Items[0].ID != kim.ID || len(body.Items[0].TopicLinks) != 3 {
 		t.Fatalf("ответ списка = %+v", body)
 	}
 	links := make(map[uuid.UUID]kimTopicLinkResponse, len(body.Items[0].TopicLinks))
@@ -305,6 +321,9 @@ func TestKimNumbersListIntegration(t *testing.T) {
 	}
 	if links[publishedTopic.ID] != (kimTopicLinkResponse{TopicID: publishedTopic.ID, Code: publishedTopic.Code, TheoryState: "published"}) {
 		t.Fatalf("ссылка опубликованной темы = %+v", links[publishedTopic.ID])
+	}
+	if links[publishedWithDraftTopic.ID] != (kimTopicLinkResponse{TopicID: publishedWithDraftTopic.ID, Code: publishedWithDraftTopic.Code, TheoryState: "published_with_draft"}) {
+		t.Fatalf("ссылка темы с черновиком = %+v", links[publishedWithDraftTopic.ID])
 	}
 	if links[missingTopic.ID] != (kimTopicLinkResponse{TopicID: missingTopic.ID, Code: missingTopic.Code, TheoryState: "missing"}) {
 		t.Fatalf("ссылка темы без теории = %+v", links[missingTopic.ID])

@@ -250,7 +250,20 @@ SELECT
     fnt.topic_code,
     CASE
         WHEN active.id IS NOT NULL THEN
-            CASE WHEN active.content_md ~ '[^[:space:]]' THEN 'published' ELSE 'empty' END
+            CASE
+                WHEN active.content_md ~ '[^[:space:]]' THEN
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM content.theory AS draft
+                            WHERE draft.topic_id = fnt.topic_id
+                              AND draft.status = 'draft'
+                              AND draft.version > active.version
+                        ) THEN 'published_with_draft'
+                        ELSE 'published'
+                    END
+                ELSE 'empty'
+            END
         WHEN EXISTS (
             SELECT 1
             FROM content.theory AS any_theory
@@ -263,7 +276,7 @@ JOIN content.fop_nodes AS n
     ON n.id = fnt.fop_node_id
    AND n.document_id = fnt.fop_document_id
 LEFT JOIN LATERAL (
-    SELECT th.id, th.content_md
+    SELECT th.id, th.content_md, th.version
     FROM content.theory AS th
     WHERE th.topic_id = fnt.topic_id AND th.status = 'published'
     ORDER BY th.version DESC

@@ -284,7 +284,20 @@ SELECT
     t.code,
     CASE
         WHEN active.id IS NOT NULL THEN
-            CASE WHEN active.content_md ~ '[^[:space:]]' THEN 'published' ELSE 'empty' END
+            CASE
+                WHEN active.content_md ~ '[^[:space:]]' THEN
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM content.theory AS draft
+                            WHERE draft.topic_id = t.id
+                              AND draft.status = 'draft'
+                              AND draft.version > active.version
+                        ) THEN 'published_with_draft'
+                        ELSE 'published'
+                    END
+                ELSE 'empty'
+            END
         WHEN EXISTS (
             SELECT 1
             FROM content.theory AS any_theory
@@ -296,7 +309,7 @@ FROM content.kim_topics kt
 JOIN content.kim_numbers kn ON kn.id = kt.kim_number_id
 JOIN content.topics t ON t.id = kt.topic_id
 LEFT JOIN LATERAL (
-    SELECT th.id, th.content_md
+    SELECT th.id, th.content_md, th.version
     FROM content.theory AS th
     WHERE th.topic_id = t.id AND th.status = 'published'
     ORDER BY th.version DESC

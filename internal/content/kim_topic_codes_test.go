@@ -36,6 +36,7 @@ func TestScanKimTopicCode(t *testing.T) {
 		want  TheoryState
 	}{
 		{name: "опубликована", state: "published", want: TheoryStatePublished},
+		{name: "опубликована с черновиком", state: "published_with_draft", want: TheoryStatePublishedWithDraft},
 		{name: "пустая", state: "empty", want: TheoryStateEmpty},
 		{name: "не опубликована", state: "unpublished", want: TheoryStateUnpublished},
 		{name: "теории нет", state: "missing", want: TheoryStateMissing},

@@ -29,12 +29,14 @@ func TestAttachKimTopicLinks(t *testing.T) {
 	unknown := uuid.Must(uuid.NewV7())
 	firstTopic := uuid.Must(uuid.NewV7())
 	secondTopic := uuid.Must(uuid.NewV7())
+	draftTopic := uuid.Must(uuid.NewV7())
 
 	responses := []kimNumberResponse{{ID: first}, {ID: second}}
 	codes := []content.KimTopicCode{
 		{KimNumberID: first, TopicID: firstTopic, Code: "1.2", TheoryState: content.TheoryStatePublished},
 		{KimNumberID: unknown, TopicID: uuid.Must(uuid.NewV7()), Code: "9.9", TheoryState: content.TheoryStateMissing},
 		{KimNumberID: first, TopicID: secondTopic, Code: "1.1", TheoryState: content.TheoryStateEmpty},
+		{KimNumberID: first, TopicID: draftTopic, Code: "1.3", TheoryState: content.TheoryStatePublishedWithDraft},
 		{KimNumberID: second, TopicID: secondTopic, Code: "2.3", TheoryState: content.TheoryStateUnpublished},
 	}
 
@@ -43,6 +45,7 @@ func TestAttachKimTopicLinks(t *testing.T) {
 	wantFirst := []kimTopicLinkResponse{
 		{TopicID: firstTopic, Code: "1.2", TheoryState: "published"},
 		{TopicID: secondTopic, Code: "1.1", TheoryState: "empty"},
+		{TopicID: draftTopic, Code: "1.3", TheoryState: "published_with_draft"},
 	}
 	if len(responses[0].TopicLinks) != len(wantFirst) {
 		t.Fatalf("ссылки первого номера = %+v", responses[0].TopicLinks)
@@ -71,6 +74,7 @@ func TestAttachKimFopCodes(t *testing.T) {
 	leafID := uuid.Must(uuid.NewV7())
 	emptyLeafID := uuid.Must(uuid.NewV7())
 	topicID := uuid.Must(uuid.NewV7())
+	draftTopicID := uuid.Must(uuid.NewV7())
 
 	responses := []kimNumberResponse{{ID: first}, {ID: second}}
 	codes := []content.KimFopCode{
@@ -81,9 +85,10 @@ func TestAttachKimFopCodes(t *testing.T) {
 				{ID: nodeID, NodeType: content.FopNodeSection, Code: "146.4.2.1", Title: "Натуральные числа", Depth: 1, IsTarget: true},
 				{
 					ID: leafID, NodeType: content.FopNodeParagraph, Text: "Определение", Depth: 2, IsLeaf: true,
-					TopicLinks: []content.KimTopicLink{{
-						TopicID: topicID, Code: "1.2.3", TheoryState: content.TheoryStatePublished,
-					}},
+					TopicLinks: []content.KimTopicLink{
+						{TopicID: topicID, Code: "1.2.3", TheoryState: content.TheoryStatePublished},
+						{TopicID: draftTopicID, Code: "1.2.4", TheoryState: content.TheoryStatePublishedWithDraft},
+					},
 				},
 				{ID: emptyLeafID, NodeType: content.FopNodeParagraph, Text: "Без связей", Depth: 2, IsLeaf: true},
 			},
@@ -106,8 +111,10 @@ func TestAttachKimFopCodes(t *testing.T) {
 		hierarchy[1].Depth != 1 || !hierarchy[1].IsTarget || hierarchy[1].IsLeaf ||
 		hierarchy[2].NodeType != string(content.FopNodeParagraph) || hierarchy[2].Text != "Определение" ||
 		hierarchy[2].Depth != 2 || !hierarchy[2].IsLeaf ||
-		len(hierarchy[2].TopicLinks) != 1 || hierarchy[2].TopicLinks[0] != (kimTopicLinkResponse{
+		len(hierarchy[2].TopicLinks) != 2 || hierarchy[2].TopicLinks[0] != (kimTopicLinkResponse{
 		TopicID: topicID, Code: "1.2.3", TheoryState: "published",
+	}) || hierarchy[2].TopicLinks[1] != (kimTopicLinkResponse{
+		TopicID: draftTopicID, Code: "1.2.4", TheoryState: "published_with_draft",
 	}) ||
 		hierarchy[3].Text != "Без связей" || !hierarchy[3].IsLeaf ||
 		hierarchy[3].TopicLinks == nil || len(hierarchy[3].TopicLinks) != 0 {

@@ -41,12 +41,16 @@ func TestKimTopicTheoryStatesIntegration(t *testing.T) {
 	kim := createKim(t, ctx, service, year.ID, 1, 1, AnswerTypeShort, 1)
 
 	publishedTopic := createNestedTopic(t, ctx, service, exam.ID, "published", "Опубликованная")
+	publishedWithDraftTopic := createNestedTopic(t, ctx, service, exam.ID, "published-draft", "Опубликованная с черновиком")
+	olderDraftTopic := createNestedTopic(t, ctx, service, exam.ID, "older-draft", "Черновик старше опубликованной")
 	emptyTopic := createNestedTopic(t, ctx, service, exam.ID, "empty", "Пустая")
 	unpublishedTopic := createNestedTopic(t, ctx, service, exam.ID, "unpublished", "Черновик")
 	missingTopic := createNestedTopic(t, ctx, service, exam.ID, "missing", "Без теории")
 
 	links := []KimTopicInput{
 		{TopicID: publishedTopic.ID, Weight: 0},
+		{TopicID: publishedWithDraftTopic.ID, Weight: 0},
+		{TopicID: olderDraftTopic.ID, Weight: 0},
 		{TopicID: emptyTopic.ID, Weight: 0},
 		{TopicID: unpublishedTopic.ID, Weight: 0},
 		{TopicID: missingTopic.ID, Weight: 0},
@@ -56,8 +60,20 @@ func TestKimTopicTheoryStatesIntegration(t *testing.T) {
 	}
 
 	createTheory(t, ctx, service, publishedTopic.ID)
-	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: publishedTopic.ID, ContentMD: "Новый черновик"}); err != nil {
+	createTheory(t, ctx, service, publishedWithDraftTopic.ID)
+	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: publishedWithDraftTopic.ID, ContentMD: "Новый черновик"}); err != nil {
 		t.Fatalf("создать более новый черновик: %v", err)
+	}
+
+	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: olderDraftTopic.ID, ContentMD: "Старый черновик"}); err != nil {
+		t.Fatalf("создать старый черновик: %v", err)
+	}
+	olderPublished, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: olderDraftTopic.ID, ContentMD: "Опубликованная версия"})
+	if err != nil {
+		t.Fatalf("создать опубликованную версию: %v", err)
+	}
+	if _, err := service.PublishTheory(ctx, olderPublished.ID); err != nil {
+		t.Fatalf("опубликовать версию: %v", err)
 	}
 
 	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: unpublishedTopic.ID, ContentMD: "Только черновик"}); err != nil {
@@ -77,6 +93,9 @@ func TestKimTopicTheoryStatesIntegration(t *testing.T) {
 	if err := repo.CreateTheory(ctx, tx, emptyTheory); err != nil {
 		t.Fatalf("создать пустую опубликованную теорию: %v", err)
 	}
+	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: emptyTopic.ID, ContentMD: "Новый черновик"}); err != nil {
+		t.Fatalf("создать более новый черновик пустой теории: %v", err)
+	}
 
 	codes, err := service.ListKimTopicCodes(ctx, &year.ID)
 	if err != nil {
@@ -94,6 +113,8 @@ func TestKimTopicTheoryStatesIntegration(t *testing.T) {
 		want    TheoryState
 	}{
 		{topicID: publishedTopic.ID, code: publishedTopic.Code, want: TheoryStatePublished},
+		{topicID: publishedWithDraftTopic.ID, code: publishedWithDraftTopic.Code, want: TheoryStatePublishedWithDraft},
+		{topicID: olderDraftTopic.ID, code: olderDraftTopic.Code, want: TheoryStatePublished},
 		{topicID: emptyTopic.ID, code: emptyTopic.Code, want: TheoryStateEmpty},
 		{topicID: unpublishedTopic.ID, code: unpublishedTopic.Code, want: TheoryStateUnpublished},
 		{topicID: missingTopic.ID, code: missingTopic.Code, want: TheoryStateMissing},

@@ -25,6 +25,7 @@ func TestApplyKimFopTopicLinks(t *testing.T) {
 	topicA := uuid.Must(uuid.NewV7())
 	topicB := uuid.Must(uuid.NewV7())
 	topicC := uuid.Must(uuid.NewV7())
+	topicD := uuid.Must(uuid.NewV7())
 
 	key := kimFopHierarchyKey{kimNumberID: uuid.Must(uuid.NewV7()), code: "1.1"}
 	hierarchies := map[kimFopHierarchyKey][]KimFopHierarchyNode{
@@ -39,6 +40,7 @@ func TestApplyKimFopTopicLinks(t *testing.T) {
 		{nodeID: leafOne, topicID: topicA, code: "1.1", theoryState: TheoryStatePublished},
 		{nodeID: leafOne, topicID: topicB, code: "2.2", theoryState: TheoryStateEmpty},
 		{nodeID: leafOne, topicID: topicC, code: "1.2", theoryState: TheoryStateMissing},
+		{nodeID: leafOne, topicID: topicD, code: "1.3", theoryState: TheoryStatePublishedWithDraft},
 		{nodeID: nonLeaf, topicID: topicA, code: "1.1", theoryState: TheoryStatePublished},
 	}
 
@@ -51,6 +53,7 @@ func TestApplyKimFopTopicLinks(t *testing.T) {
 	wantLeaf := []KimTopicLink{
 		{TopicID: topicA, Code: "1.1", TheoryState: TheoryStatePublished},
 		{TopicID: topicC, Code: "1.2", TheoryState: TheoryStateMissing},
+		{TopicID: topicD, Code: "1.3", TheoryState: TheoryStatePublishedWithDraft},
 		{TopicID: topicB, Code: "2.2", TheoryState: TheoryStateEmpty},
 	}
 	if len(nodes[1].TopicLinks) != len(wantLeaf) {

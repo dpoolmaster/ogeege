@@ -65,19 +65,27 @@ func TestKimFopLeafTopicLinksIntegration(t *testing.T) {
 		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".1", Title: "Опубликованная",
 		OrderIndex: 1, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
-	emptyTopic := &Topic{
-		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".2", Title: "Пустая",
+	publishedWithDraftTopic := &Topic{
+		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".2", Title: "Опубликованная с черновиком",
 		OrderIndex: 2, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
-	unpublishedTopic := &Topic{
-		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".3", Title: "Черновик",
+	olderDraftTopic := &Topic{
+		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".3", Title: "Черновик старше опубликованной",
 		OrderIndex: 3, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
-	missingTopic := &Topic{
-		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".4", Title: "Без теории",
+	emptyTopic := &Topic{
+		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".4", Title: "Пустая",
 		OrderIndex: 4, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
 	}
-	for _, topic := range []*Topic{publishedTopic, emptyTopic, unpublishedTopic, missingTopic} {
+	unpublishedTopic := &Topic{
+		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".5", Title: "Черновик",
+		OrderIndex: 5, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
+	}
+	missingTopic := &Topic{
+		ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Code: prefix + ".6", Title: "Без теории",
+		OrderIndex: 6, NodeType: NodeTopic, CreatedAt: now, UpdatedAt: now,
+	}
+	for _, topic := range []*Topic{publishedTopic, publishedWithDraftTopic, olderDraftTopic, emptyTopic, unpublishedTopic, missingTopic} {
 		if err := repo.CreateTopic(ctx, pool, topic); err != nil {
 			t.Fatalf("создать тему: %v", err)
 		}
@@ -93,8 +101,12 @@ func TestKimFopLeafTopicLinksIntegration(t *testing.T) {
 		}
 	}
 	createTheory(publishedTopic.ID, "Опубликованный текст", 1, StatusPublished)
-	createTheory(publishedTopic.ID, "Более новый черновик", 2, StatusDraft)
+	createTheory(publishedWithDraftTopic.ID, "Опубликованный текст", 1, StatusPublished)
+	createTheory(publishedWithDraftTopic.ID, "Более новый черновик", 2, StatusDraft)
+	createTheory(olderDraftTopic.ID, "Старый черновик", 1, StatusDraft)
+	createTheory(olderDraftTopic.ID, "Опубликованный текст", 2, StatusPublished)
 	createTheory(emptyTopic.ID, " \n\t ", 1, StatusPublished)
+	createTheory(emptyTopic.ID, "Более новый черновик", 2, StatusDraft)
 	createTheory(unpublishedTopic.ID, "Только черновик", 1, StatusDraft)
 
 	if err := repo.CreateFopDocument(ctx, pool, doc); err != nil {
@@ -136,6 +148,8 @@ INSERT INTO content.fop_node_topics (
 	insertLink(leafLinked, missingTopic)
 	insertLink(leafLinked, unpublishedTopic)
 	insertLink(leafLinked, publishedTopic)
+	insertLink(leafLinked, publishedWithDraftTopic)
+	insertLink(leafLinked, olderDraftTopic)
 	insertLink(leafLinked, emptyTopic)
 	// У нелистового узла связь есть, но в список она попадать не должна.
 	insertLink(nodes[1], publishedTopic)
@@ -164,6 +178,8 @@ INSERT INTO content.fop_node_topics (
 	}
 	wantLinks := []KimTopicLink{
 		{TopicID: publishedTopic.ID, Code: publishedTopic.Code, TheoryState: TheoryStatePublished},
+		{TopicID: publishedWithDraftTopic.ID, Code: publishedWithDraftTopic.Code, TheoryState: TheoryStatePublishedWithDraft},
+		{TopicID: olderDraftTopic.ID, Code: olderDraftTopic.Code, TheoryState: TheoryStatePublished},
 		{TopicID: emptyTopic.ID, Code: emptyTopic.Code, TheoryState: TheoryStateEmpty},
 		{TopicID: unpublishedTopic.ID, Code: unpublishedTopic.Code, TheoryState: TheoryStateUnpublished},
 		{TopicID: missingTopic.ID, Code: missingTopic.Code, TheoryState: TheoryStateMissing},

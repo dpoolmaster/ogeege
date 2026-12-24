@@ -212,10 +212,11 @@ type KimTopic struct {
 type TheoryState string
 
 const (
-	TheoryStatePublished   TheoryState = "published"
-	TheoryStateEmpty       TheoryState = "empty"
-	TheoryStateUnpublished TheoryState = "unpublished"
-	TheoryStateMissing     TheoryState = "missing"
+	TheoryStatePublished          TheoryState = "published"
+	TheoryStatePublishedWithDraft TheoryState = "published_with_draft"
+	TheoryStateEmpty              TheoryState = "empty"
+	TheoryStateUnpublished        TheoryState = "unpublished"
+	TheoryStateMissing            TheoryState = "missing"
 )
 
 // KimTopicCode — код темы, связанной с номером КИМ.

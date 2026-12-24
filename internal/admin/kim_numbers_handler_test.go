@@ -46,15 +46,22 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 	examYearID := uuid.Must(uuid.NewV7())
 	kimID := uuid.Must(uuid.NewV7())
 	topicID := uuid.Must(uuid.NewV7())
+	draftTopicID := uuid.Must(uuid.NewV7())
 	fake := &kimNumbersContent{
 		numbers: []content.KimNumber{{
 			ID: kimID, ExamYearID: examYearID, Number: 1, Part: 1,
 			AnswerType: content.AnswerTypeShort, MaxPrimaryScore: 1,
 		}},
-		topicCodes: []content.KimTopicCode{{
-			KimNumberID: kimID, TopicID: topicID, Code: "146.4.2.1",
-			TheoryState: content.TheoryStatePublished,
-		}},
+		topicCodes: []content.KimTopicCode{
+			{
+				KimNumberID: kimID, TopicID: topicID, Code: "146.4.2.1",
+				TheoryState: content.TheoryStatePublished,
+			},
+			{
+				KimNumberID: kimID, TopicID: draftTopicID, Code: "146.4.2.2",
+				TheoryState: content.TheoryStatePublishedWithDraft,
+			},
+		},
 		fopCodes: []content.KimFopCode{
 			{
 				KimNumberID: kimID, Code: "146.4.2.1", Title: "Натуральные числа",
@@ -64,9 +71,10 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 					{
 						ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeParagraph, Text: "Определение",
 						Depth: 2, IsLeaf: true,
-						TopicLinks: []content.KimTopicLink{{
-							TopicID: topicID, Code: "146.4.2.1", TheoryState: content.TheoryStatePublished,
-						}},
+						TopicLinks: []content.KimTopicLink{
+							{TopicID: topicID, Code: "146.4.2.1", TheoryState: content.TheoryStatePublished},
+							{TopicID: draftTopicID, Code: "146.4.2.2", TheoryState: content.TheoryStatePublishedWithDraft},
+						},
 					},
 					{ID: uuid.Must(uuid.NewV7()), NodeType: content.FopNodeParagraph, Text: "Без связей", Depth: 2, IsLeaf: true},
 				},
@@ -90,8 +98,10 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 	if len(body.Items) != 1 || len(body.Items[0].FopCodes) != 2 {
 		t.Fatalf("номера КИМ = %+v", body.Items)
 	}
-	if len(body.Items[0].TopicLinks) != 1 || body.Items[0].TopicLinks[0] != (kimTopicLinkResponse{
+	if len(body.Items[0].TopicLinks) != 2 || body.Items[0].TopicLinks[0] != (kimTopicLinkResponse{
 		TopicID: topicID, Code: "146.4.2.1", TheoryState: "published",
+	}) || body.Items[0].TopicLinks[1] != (kimTopicLinkResponse{
+		TopicID: draftTopicID, Code: "146.4.2.2", TheoryState: "published_with_draft",
 	}) {
 		t.Fatalf("ссылки тем = %+v", body.Items[0].TopicLinks)
 	}
@@ -105,8 +115,9 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 		hierarchy[1].Code != "146.4.2.1" || hierarchy[1].Title != "Натуральные числа" ||
 		!hierarchy[1].IsTarget || hierarchy[1].Depth != 1 || hierarchy[1].IsLeaf ||
 		hierarchy[2].NodeType != "paragraph" || hierarchy[2].Text != "Определение" || hierarchy[2].Depth != 2 ||
-		!hierarchy[2].IsLeaf || len(hierarchy[2].TopicLinks) != 1 ||
+		!hierarchy[2].IsLeaf || len(hierarchy[2].TopicLinks) != 2 ||
 		hierarchy[2].TopicLinks[0] != (kimTopicLinkResponse{TopicID: topicID, Code: "146.4.2.1", TheoryState: "published"}) ||
+		hierarchy[2].TopicLinks[1] != (kimTopicLinkResponse{TopicID: draftTopicID, Code: "146.4.2.2", TheoryState: "published_with_draft"}) ||
 		hierarchy[3].Text != "Без связей" || !hierarchy[3].IsLeaf ||
 		hierarchy[3].TopicLinks == nil || len(hierarchy[3].TopicLinks) != 0 {
 		t.Fatalf("иерархия кода ФОП = %+v", hierarchy)

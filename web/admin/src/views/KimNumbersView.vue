@@ -94,6 +94,7 @@ function topicLabel(topic) {
 
 const theoryStateTitles = {
   published: 'Теория опубликована',
+  published_with_draft: 'Теория опубликована, есть более новый черновик',
   empty: 'Теория пустая',
   unpublished: 'Теория не опубликована',
   missing: 'Теории нет'
@@ -104,6 +105,9 @@ function topicLinkTitle(link) {
 }
 
 function topicLinkClass(link) {
+  if (link.theory_state === 'published_with_draft') {
+    return 'kim-topic-link--published-draft'
+  }
   return link.theory_state === 'published' ? 'kim-topic-link--published' : 'kim-topic-link--unavailable'
 }
 

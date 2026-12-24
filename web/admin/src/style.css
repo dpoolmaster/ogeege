@@ -18,6 +18,9 @@
   --admin-theory-ready-bg: #e7f5e9;
   --admin-theory-ready-border: #9bc7a2;
   --admin-theory-ready-color: #1f5f2c;
+  --admin-theory-draft-bg: #e6f0fb;
+  --admin-theory-draft-border: #8fb4de;
+  --admin-theory-draft-color: #174a7e;
 }
 
 .admin-actions button.admin-theory-button--empty {
@@ -1973,6 +1976,12 @@ body {
   background-color: var(--admin-theory-ready-bg);
   border-color: var(--admin-theory-ready-border);
   color: var(--admin-theory-ready-color);
+}
+
+.kim-topic-link--published-draft {
+  background-color: var(--admin-theory-draft-bg);
+  border-color: var(--admin-theory-draft-border);
+  color: var(--admin-theory-draft-color);
 }
 
 .kim-topic-link--unavailable {
