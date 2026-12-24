@@ -383,6 +383,12 @@ type kimTopicResponse struct {
 	Weight  float64   `json:"weight"`
 }
 
+type kimTopicsFromFopResponse struct {
+	Items    []kimTopicResponse `json:"items"`
+	Added    int                `json:"added"`
+	Existing int                `json:"existing"`
+}
+
 type topicResponse struct {
 	ID                            uuid.UUID       `json:"id"`
 	ExamID                        uuid.UUID       `json:"exam_id"`

@@ -214,6 +214,12 @@ type KimTopicCode struct {
 	Code        string
 }
 
+// KimFopTopicsResult — результат привязки тем номера КИМ по разметке ФОП.
+type KimFopTopicsResult struct {
+	Added    int
+	Existing int
+}
+
 // KimFopCode — код элемента содержания ФОП, связанный с номером КИМ.
 // Hierarchy содержит путь от корня документа до связанного кода и его подпункты.
 type KimFopCode struct {

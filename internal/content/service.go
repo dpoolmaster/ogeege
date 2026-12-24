@@ -810,6 +810,16 @@ func (s *Service) EnsureKimTopic(ctx context.Context, kimNumberID, topicID uuid.
 	return s.repo.EnsureKimTopic(ctx, s.db, kimNumberID, topicID, weight)
 }
 
+// AttachKimTopicsFromFop добавляет номеру КИМ отсутствующие темы, выведенные
+// из связей с ФОП и разметки абзацев. Существующие связи и веса не меняются.
+func (s *Service) AttachKimTopicsFromFop(ctx context.Context, kimNumberID uuid.UUID) (KimFopTopicsResult, error) {
+	if _, err := s.repo.GetKimNumber(ctx, s.db, kimNumberID); err != nil {
+		return KimFopTopicsResult{}, err
+	}
+
+	return s.repo.AttachKimTopicsFromFop(ctx, s.db, kimNumberID)
+}
+
 // ListKimTopics возвращает связи номера КИМ с темами.
 func (s *Service) ListKimTopics(ctx context.Context, kimNumberID uuid.UUID) ([]KimTopic, error) {
 	return s.repo.ListKimTopics(ctx, s.db, kimNumberID)

@@ -1943,7 +1943,23 @@ body {
 
 .kim-topic-codes {
   margin: 0.35rem 0 0;
+  max-height: 4.5rem;
+  overflow-y: auto;
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.kim-topics-attach-button {
+  opacity: 0.65;
+}
+
+.kim-topics-attach-button:hover,
+.kim-topics-attach-button:focus-visible {
+  opacity: 1;
+}
+
+.kim-topics-attach-button:disabled {
+  opacity: 0.4;
 }
 
 .admin-success {

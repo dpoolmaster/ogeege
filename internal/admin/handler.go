@@ -60,6 +60,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.DELETE("/kim-numbers/:id", h.deleteKimNumber)
 	group.GET("/kim-numbers/:id/topics", h.listKimTopics)
 	group.PUT("/kim-numbers/:id/topics", h.setKimTopics)
+	group.POST("/kim-numbers/:id/topics/from-fop", h.attachKimTopicsFromFop)
 	group.POST("/kim-numbers/:id/topics/transfer", h.transferKimTopics)
 
 	group.GET("/topics", h.listTopics)
@@ -591,6 +592,27 @@ func (h *Handler) setKimTopics(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": toKimTopicResponses(links)})
+}
+
+func (h *Handler) attachKimTopicsFromFop(c *gin.Context) {
+	kimNumberID, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, links, err := h.service.AttachKimTopicsFromFop(c.Request.Context(), actor, kimNumberID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, kimTopicsFromFopResponse{
+		Items:    toKimTopicResponses(links),
+		Added:    result.Added,
+		Existing: result.Existing,
+	})
 }
 
 func (h *Handler) transferKimTopics(c *gin.Context) {

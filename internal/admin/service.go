@@ -54,6 +54,7 @@ type ContentAdmin interface {
 	ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimTopicCode, error)
 	ListKimFopCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimFopCode, error)
 	SetKimTopics(ctx context.Context, kimNumberID uuid.UUID, topics []content.KimTopicInput) ([]content.KimTopic, error)
+	AttachKimTopicsFromFop(ctx context.Context, kimNumberID uuid.UUID) (content.KimFopTopicsResult, error)
 	TransferKimTopicsToSubtopics(ctx context.Context, in content.KimTopicTransferInput) ([]content.KimTopic, error)
 
 	ListTopics(ctx context.Context, filter content.TopicFilter) ([]content.Topic, error)
@@ -728,6 +729,33 @@ func (s *Service) SetKimTopics(ctx context.Context, actor Actor, kimNumberID uui
 	s.recordAudit(ctx, actor, "set_topics", "kim_number", &kimNumberID, before, links)
 
 	return links, nil
+}
+
+// AttachKimTopicsFromFop добавляет связи тем по разметке ФОП и пишет аудит.
+func (s *Service) AttachKimTopicsFromFop(ctx context.Context, actor Actor, kimNumberID uuid.UUID) (content.KimFopTopicsResult, []content.KimTopic, error) {
+	if err := requireContent(actor); err != nil {
+		return content.KimFopTopicsResult{}, nil, err
+	}
+
+	result, err := s.content.AttachKimTopicsFromFop(ctx, kimNumberID)
+	if err != nil {
+		return content.KimFopTopicsResult{}, nil, err
+	}
+	s.recordAudit(ctx, actor, "attach_kim_topics", "kim_number", &kimNumberID, nil,
+		kimTopicsFromFopAudit{Added: result.Added, Existing: result.Existing})
+
+	links, err := s.content.ListKimTopics(ctx, kimNumberID)
+	if err != nil {
+		return content.KimFopTopicsResult{}, nil, err
+	}
+
+	return result, links, nil
+}
+
+// kimTopicsFromFopAudit — результат привязки тем по ФОП для журнала аудита.
+type kimTopicsFromFopAudit struct {
+	Added    int `json:"added"`
+	Existing int `json:"existing"`
 }
 
 // TransferKimTopicsToSubtopics переносит связи номера КИМ на подтемы и пишет аудит.

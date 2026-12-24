@@ -65,6 +65,7 @@ type Repository interface {
 	ListDrawingReferences(ctx context.Context, q db.Querier, url string) ([]ImageReference, error)
 	ReplaceKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID, topics []KimTopic) error
 	EnsureKimTopic(ctx context.Context, q db.Querier, kimNumberID, topicID uuid.UUID, weight float64) error
+	AttachKimTopicsFromFop(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (KimFopTopicsResult, error)
 	ListKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) ([]KimTopic, error)
 	ListKimTopicsByExamYear(ctx context.Context, q db.Querier, examYearID uuid.UUID) ([]KimTopic, error)
 	ListKimTopicCodes(ctx context.Context, q db.Querier, examYearID *uuid.UUID) ([]KimTopicCode, error)

@@ -11,6 +11,8 @@ const expandedRows = ref(new Set())
 const error = ref('')
 const actionError = ref('')
 const actionDetails = ref([])
+const actionMessage = ref('')
+const attachingRows = ref(new Set())
 const filter = reactive({ exam_year_id: '' })
 const topicsDialog = ref(null)
 const topicsKim = ref(null)
@@ -179,10 +181,51 @@ async function saveTopics() {
   }
 }
 
+function isAttaching(id) {
+  return attachingRows.value.has(id)
+}
+
+function setAttaching(id, busy) {
+  const next = new Set(attachingRows.value)
+  if (busy) {
+    next.add(id)
+  } else {
+    next.delete(id)
+  }
+  attachingRows.value = next
+}
+
+async function attachTopicsFromFop(item) {
+  if (isAttaching(item.id)) return
+  error.value = ''
+  actionError.value = ''
+  actionDetails.value = []
+  actionMessage.value = `Привязка тем по ФОП для номера КИМ №${item.number}...`
+  setAttaching(item.id, true)
+  try {
+    const data = await api(`/admin/kim-numbers/${item.id}/topics/from-fop`, { method: 'POST' })
+    if (data.added > 0) {
+      actionMessage.value = `Номер КИМ №${item.number}: добавлено связей тем — ${data.added}.`
+    } else if (data.existing > 0) {
+      actionMessage.value = `Номер КИМ №${item.number}: новых связей нет — все выведенные темы уже связаны.`
+    } else {
+      actionMessage.value = `Номер КИМ №${item.number}: нет кодов ФОП или размеченных абзацев — новые связи не добавлены.`
+    }
+    await load()
+  } catch (err) {
+    actionMessage.value = ''
+    actionError.value = err.message
+    actionDetails.value = err.details || []
+  } finally {
+    setAttaching(item.id, false)
+  }
+}
+
 async function remove(item) {
   error.value = ''
   actionError.value = ''
   actionDetails.value = []
+  actionMessage.value = ''
   if (!window.confirm(`Удалить номер КИМ №${item.number}?`)) return
   try {
     await api(`/admin/kim-numbers/${item.id}`, { method: 'DELETE' })
@@ -202,6 +245,7 @@ onMounted(() => {
 <template>
   <h2>Номера КИМ</h2>
   <ErrorToast :message="actionError" :details="actionDetails" @close="actionError = ''; actionDetails = []" />
+  <p v-if="actionMessage" class="admin-hint" role="status" aria-live="polite">{{ actionMessage }}</p>
   <p v-if="error" class="admin-error">{{ error }}</p>
   <form class="admin-form" @submit.prevent="load">
     <label>
@@ -280,7 +324,20 @@ onMounted(() => {
               <button type="button" class="secondary" @click.stop="openTopics(item)">Темы</button>
               <p v-if="item.topic_codes?.length" class="admin-hint kim-topic-codes">{{ item.topic_codes.join(', ') }}</p>
             </td>
-            <td><button type="button" class="secondary" @click.stop="remove(item)">Удалить</button></td>
+            <td class="admin-actions">
+              <button
+                type="button"
+                class="secondary kim-topics-attach-button"
+                title="Привязать темы"
+                :aria-label="`Привязать темы для номера КИМ №${item.number}`"
+                :disabled="isAttaching(item.id)"
+                :aria-busy="isAttaching(item.id) ? 'true' : 'false'"
+                @click.stop="attachTopicsFromFop(item)"
+              >
+                {{ isAttaching(item.id) ? '…' : 'ПТ' }}
+              </button>
+              <button type="button" class="secondary" @click.stop="remove(item)">Удалить</button>
+            </td>
           </tr>
           <tr v-if="isExpanded(item.id)" class="kim-number-details-row">
             <td colspan="7">
