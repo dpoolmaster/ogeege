@@ -37,7 +37,21 @@ const (
 	DefaultPageSize = 20
 	// MaxPageSize — предел размера страницы списка рисунков.
 	MaxPageSize = 100
+	// retryPromptSuffix дополняет промпт при единственной повторной попытке
+	// после ошибки содержимого ответа модели.
+	retryPromptSuffix = "\n\nПредыдущий ответ не подошёл: %s\nИсправь ошибку и верни исправленный код MetaPost целиком, без пояснений."
 )
+
+// contentError помечает ошибку содержимого ответа модели: такую ошибку
+// разрешено повторить один раз с текстом ошибки в промпте. Системные ошибки
+// AI, хранилища, входных данных и таймауты этой обёрткой не являются.
+type contentError struct {
+	err error
+}
+
+func (e *contentError) Error() string { return e.err.Error() }
+
+func (e *contentError) Unwrap() error { return e.err }
 
 // TextGenerator описывает генерацию свободного текста по готовому промпту.
 // Интерфейс объявляет потребитель, реализацию предоставляет модуль ai.
@@ -184,23 +198,12 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 	}
 	promptText := strings.ReplaceAll(string(template), promptPlaceholder, brief)
 
-	generated, err := s.ai.GenerateText(ctx, promptText, userID)
-	if err != nil {
-		return nil, mapAIError(err)
+	sourceMP, svg, err := s.generateAttempt(ctx, promptText, userID)
+	var contentErr *contentError
+	if err != nil && errors.As(err, &contentErr) && ctx.Err() == nil {
+		retryPrompt := promptText + fmt.Sprintf(retryPromptSuffix, contentErr.Error())
+		sourceMP, svg, err = s.generateAttempt(ctx, retryPrompt, userID)
 	}
-
-	sourceMP, err := CleanMetaPostSource(generated.Content)
-	if err != nil {
-		return nil, err
-	}
-	sourceMP = NormalizeMetaPost(sourceMP)
-
-	raw, err := s.renderer.Render(ctx, sourceMP)
-	if err != nil {
-		return nil, err
-	}
-
-	svg, err := SanitizeSVG(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +243,41 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 	}
 
 	return resultFor(id, kind, caption, brief, source), nil
+}
+
+// generateAttempt выполняет один запрос к модели и полный конвейер рисунка
+// без сохранения. Ошибки содержимого помечаются contentError, чтобы
+// GenerateDrawing мог повторить попытку; ошибки AI и прерванная сборка
+// возвращаются как есть.
+func (s *Service) generateAttempt(ctx context.Context, promptText string, userID uuid.UUID) (string, []byte, error) {
+	generated, err := s.ai.GenerateText(ctx, promptText, userID)
+	if err != nil {
+		return "", nil, mapAIError(err)
+	}
+
+	sourceMP, err := CleanMetaPostSource(generated.Content)
+	if err != nil {
+		return "", nil, &contentError{err: err}
+	}
+	sourceMP = NormalizeMetaPost(sourceMP)
+	if err := ValidateMetaPostStrings(sourceMP); err != nil {
+		return "", nil, &contentError{err: err}
+	}
+
+	raw, err := s.renderer.Render(ctx, sourceMP)
+	if err != nil {
+		if errors.Is(err, ErrRender) && !errors.Is(err, ErrRenderAborted) {
+			return "", nil, &contentError{err: err}
+		}
+		return "", nil, err
+	}
+
+	svg, err := SanitizeSVG(raw)
+	if err != nil {
+		return "", nil, &contentError{err: err}
+	}
+
+	return sourceMP, svg, nil
 }
 
 // ManualDrawingInput описывает запрос ручного рисунка из редактора.

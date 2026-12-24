@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -24,14 +25,28 @@ type fakeClock struct {
 
 func (c fakeClock) Now() time.Time { return c.now }
 
+type fakeReply struct {
+	result *ai.GenerateTextResult
+	err    error
+}
+
 type fakeGenerator struct {
 	result  *ai.GenerateTextResult
 	err     error
+	replies []fakeReply
 	prompts []string
 }
 
 func (g *fakeGenerator) GenerateText(_ context.Context, prompt string, _ uuid.UUID) (*ai.GenerateTextResult, error) {
 	g.prompts = append(g.prompts, prompt)
+	if len(g.replies) > 0 {
+		reply := g.replies[0]
+		g.replies = g.replies[1:]
+		if reply.err != nil {
+			return nil, reply.err
+		}
+		return reply.result, nil
+	}
 	if g.err != nil {
 		return nil, g.err
 	}
@@ -39,14 +54,28 @@ func (g *fakeGenerator) GenerateText(_ context.Context, prompt string, _ uuid.UU
 	return g.result, nil
 }
 
+type fakeRenderReply struct {
+	svg []byte
+	err error
+}
+
 type fakeRenderer struct {
 	svg     []byte
 	err     error
+	replies []fakeRenderReply
 	sources []string
 }
 
 func (r *fakeRenderer) Render(_ context.Context, source string) ([]byte, error) {
 	r.sources = append(r.sources, source)
+	if len(r.replies) > 0 {
+		reply := r.replies[0]
+		r.replies = r.replies[1:]
+		if reply.err != nil {
+			return nil, reply.err
+		}
+		return reply.svg, nil
+	}
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -467,6 +496,238 @@ end;`
 		}
 		if len(store.objects) != 0 {
 			t.Fatal("небезопасный файл сохранён")
+		}
+	})
+}
+
+func TestGenerateDrawingRetry(t *testing.T) {
+	t.Run("повтор после нарушения правила подписей", func(t *testing.T) {
+		generator := &fakeGenerator{replies: []fakeReply{
+			{result: &ai.GenerateTextResult{Content: `beginfig(1); label.bot("числитель — 3 доли", z.A); endfig; end;`}},
+			{result: &ai.GenerateTextResult{Content: `beginfig(1); label.bot(btex числитель — 3 доли etex, z.A); endfig; end;`}},
+		}}
+		renderer := &fakeRenderer{svg: []byte(validSVG)}
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, generator, renderer, store, repo, defaultLoader(t))
+
+		result, err := service.Generate(context.Background(), "прямоугольник с долями", uuid.Must(uuid.NewV7()))
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(generator.prompts) != 2 {
+			t.Fatalf("обращений к модели = %d, ожидалось 2", len(generator.prompts))
+		}
+		if !strings.Contains(generator.prompts[1], "btex ... etex") {
+			t.Fatalf("в повторном промпте нет описания ошибки: %q", generator.prompts[1])
+		}
+		if !strings.Contains(generator.prompts[1], "Исправь ошибку") {
+			t.Fatalf("в повторном промпте нет требования исправить ответ: %q", generator.prompts[1])
+		}
+		if len(renderer.sources) != 1 || !strings.Contains(renderer.sources[0], "btex числитель") {
+			t.Fatalf("исходники для mpost = %v", renderer.sources)
+		}
+		if len(store.objects) != 1 || len(repo.drawings) != 1 {
+			t.Fatalf("сохранено объектов %d, записей %d", len(store.objects), len(repo.drawings))
+		}
+		stored := repo.drawings[result.ID]
+		if stored == nil || stored.SourceMP != renderer.sources[0] {
+			t.Fatalf("сохранён не результат второй попытки: %+v", stored)
+		}
+	})
+
+	t.Run("повтор после ошибки MetaPost", func(t *testing.T) {
+		generator := &fakeGenerator{replies: []fakeReply{
+			{result: &ai.GenerateTextResult{Content: "beginfig(1); broken; endfig; end;"}},
+			{result: &ai.GenerateTextResult{Content: "beginfig(2); fixed; endfig; end;"}},
+		}}
+		renderer := &fakeRenderer{replies: []fakeRenderReply{
+			{err: fmt.Errorf("%w: MetaPost завершился с ошибкой: ! Undefined control sequence", ErrRender)},
+			{svg: []byte(validSVG)},
+		}}
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, generator, renderer, store, repo, defaultLoader(t))
+
+		result, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7()))
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(generator.prompts) != 2 {
+			t.Fatalf("обращений к модели = %d, ожидалось 2", len(generator.prompts))
+		}
+		if !strings.Contains(generator.prompts[1], "Undefined control sequence") {
+			t.Fatalf("в повторном промпте нет ошибки MetaPost: %q", generator.prompts[1])
+		}
+		if len(renderer.sources) != 2 {
+			t.Fatalf("запусков mpost = %d, ожидалось 2", len(renderer.sources))
+		}
+		if len(store.objects) != 1 || len(repo.drawings) != 1 {
+			t.Fatalf("сохранено объектов %d, записей %d", len(store.objects), len(repo.drawings))
+		}
+		stored := repo.drawings[result.ID]
+		if stored == nil || !strings.Contains(stored.SourceMP, "fixed") {
+			t.Fatalf("сохранён не результат второй попытки: %+v", stored)
+		}
+	})
+
+	t.Run("повтор после неразбираемого SVG", func(t *testing.T) {
+		generator := &fakeGenerator{replies: []fakeReply{
+			{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}},
+			{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}},
+		}}
+		renderer := &fakeRenderer{replies: []fakeRenderReply{
+			{svg: []byte("не xml вовсе")},
+			{svg: []byte(validSVG)},
+		}}
+		store := newFakeStore()
+		service := newTestService(t, generator, renderer, store, newFakeRepository(), defaultLoader(t))
+
+		if _, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7())); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(generator.prompts) != 2 || len(renderer.sources) != 2 {
+			t.Fatalf("обращений к модели %d, запусков mpost %d", len(generator.prompts), len(renderer.sources))
+		}
+		if len(store.objects) != 1 {
+			t.Fatalf("сохранено объектов = %d", len(store.objects))
+		}
+	})
+
+	t.Run("кириллица в кавычках не доходит до рендера", func(t *testing.T) {
+		invalid := `beginfig(1); label.bot("числитель — 3 доли", z.A); endfig; end;`
+		generator := &fakeGenerator{replies: []fakeReply{
+			{result: &ai.GenerateTextResult{Content: invalid}},
+			{result: &ai.GenerateTextResult{Content: invalid}},
+		}}
+		renderer := &fakeRenderer{svg: []byte(validSVG)}
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, generator, renderer, store, repo, defaultLoader(t))
+
+		_, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ожидалась ошибка ErrInvalid, получено %v", err)
+		}
+		if len(renderer.sources) != 0 {
+			t.Fatalf("код не должен доходить до mpost: %v", renderer.sources)
+		}
+		if strings.Contains(err.Error(), "invalid UTF-8") || strings.Contains(err.Error(), "разобрать SVG") {
+			t.Fatalf("ошибка не должна выглядеть как ошибка XML/UTF-8: %v", err)
+		}
+		if !strings.Contains(err.Error(), "btex ... etex") {
+			t.Fatalf("ошибка не подсказывает btex ... etex: %v", err)
+		}
+		if len(generator.prompts) != 2 {
+			t.Fatalf("обращений к модели = %d, ожидалось 2", len(generator.prompts))
+		}
+		if len(store.objects) != 0 || len(repo.drawings) != 0 {
+			t.Fatalf("неудачная генерация сохранила данные: объектов %d, записей %d", len(store.objects), len(repo.drawings))
+		}
+	})
+
+	t.Run("повтор тоже неудачен", func(t *testing.T) {
+		generator := &fakeGenerator{replies: []fakeReply{
+			{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}},
+			{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}},
+		}}
+		renderer := &fakeRenderer{replies: []fakeRenderReply{
+			{svg: []byte("не xml вовсе")},
+			{svg: []byte("<html></html>")},
+		}}
+		store := newFakeStore()
+		repo := newFakeRepository()
+		service := newTestService(t, generator, renderer, store, repo, defaultLoader(t))
+
+		_, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ожидалась ошибка ErrInvalid, получено %v", err)
+		}
+		if len(generator.prompts) != 2 {
+			t.Fatalf("обращений к модели = %d, ожидалось 2", len(generator.prompts))
+		}
+		if len(store.objects) != 0 || len(repo.drawings) != 0 {
+			t.Fatalf("неудачная генерация сохранила данные: объектов %d, записей %d", len(store.objects), len(repo.drawings))
+		}
+	})
+}
+
+func TestGenerateDrawingDoesNotRetrySystemErrors(t *testing.T) {
+	t.Run("ошибки AI не повторяются", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			err     error
+			wantErr error
+		}{
+			{name: "модель отключена", err: ai.ErrDisabled, wantErr: ErrAIUnavailable},
+			{name: "таймаут", err: ai.ErrTimeout, wantErr: ErrAITimeout},
+			{name: "бюджет", err: ai.ErrBudgetExhausted, wantErr: ErrAIBudget},
+			{name: "недоступна", err: errors.New("network error"), wantErr: ErrAIUnavailable},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				generator := &fakeGenerator{err: tt.err}
+				renderer := &fakeRenderer{svg: []byte(validSVG)}
+				service := newTestService(t, generator, renderer, newFakeStore(), newFakeRepository(), defaultLoader(t))
+
+				_, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7()))
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("ожидалась ошибка %v, получено %v", tt.wantErr, err)
+				}
+				if len(generator.prompts) != 1 {
+					t.Fatalf("обращений к модели = %d, повтор не должен выполняться", len(generator.prompts))
+				}
+				if len(renderer.sources) != 0 {
+					t.Fatalf("рендер не должен запускаться: %v", renderer.sources)
+				}
+			})
+		}
+	})
+
+	t.Run("ошибка хранилища не повторяется", func(t *testing.T) {
+		generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}}
+		renderer := &fakeRenderer{svg: []byte(validSVG)}
+		store := newFakeStore()
+		store.putErr = errors.New("S3 недоступен")
+		service := newTestService(t, generator, renderer, store, newFakeRepository(), defaultLoader(t))
+
+		_, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrStorage) {
+			t.Fatalf("ожидалась ошибка ErrStorage, получено %v", err)
+		}
+		if len(generator.prompts) != 1 || len(renderer.sources) != 1 {
+			t.Fatalf("обращений к модели %d, запусков mpost %d", len(generator.prompts), len(renderer.sources))
+		}
+	})
+
+	t.Run("прерванная сборка MetaPost не повторяется", func(t *testing.T) {
+		generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}}
+		renderer := &fakeRenderer{err: fmt.Errorf("%w: %w: MetaPost не завершился", ErrRender, ErrRenderAborted)}
+		service := newTestService(t, generator, renderer, newFakeStore(), newFakeRepository(), defaultLoader(t))
+
+		_, err := service.Generate(context.Background(), "условие", uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrRender) || !errors.Is(err, ErrRenderAborted) {
+			t.Fatalf("ожидалась прерванная сборка, получено %v", err)
+		}
+		if len(generator.prompts) != 1 {
+			t.Fatalf("обращений к модели = %d, повтор не должен выполняться", len(generator.prompts))
+		}
+	})
+
+	t.Run("ошибки входных данных не повторяются", func(t *testing.T) {
+		generator := &fakeGenerator{result: &ai.GenerateTextResult{Content: "beginfig(1); endfig; end;"}}
+		renderer := &fakeRenderer{svg: []byte(validSVG)}
+		service := newTestService(t, generator, renderer, newFakeStore(), newFakeRepository(), defaultLoader(t))
+
+		_, err := service.GenerateDrawing(context.Background(), GenerateInput{
+			Kind: "photo", Brief: "описание", Caption: "подпись", Source: SourceTask,
+		}, uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("ожидалась ошибка ErrInvalid, получено %v", err)
+		}
+		if len(generator.prompts) != 0 || len(renderer.sources) != 0 {
+			t.Fatalf("обращений к модели %d, запусков mpost %d", len(generator.prompts), len(renderer.sources))
 		}
 	})
 }

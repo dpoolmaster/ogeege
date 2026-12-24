@@ -28,9 +28,13 @@ const (
 // runPreamble включает SVG и фиксированное имя результата.
 //
 // Без filenametemplate MetaPost создаёт файл figure.1 независимо от
-// outputformat, поэтому оба оператора обязательны.
+// outputformat, поэтому оба оператора обязательны. prologues := 3 заставляет
+// MetaPost выводить все глифы (и строки, и btex ... etex) контурами в
+// <defs>/<use>: запись текста байтами шрифта ломает UTF-8, а не-ASCII глифы
+// формул без этого режима теряются.
 const runPreamble = `outputformat := "svg";
 filenametemplate "%j.svg";
+prologues := 3;
 
 % defaultscale = 1 в plain.mp даёт подпись около 10pt на рисунок шириной
 % несколько сантиметров: в тексте задания она читается как мелкий шрифт.
@@ -66,6 +70,24 @@ primarydef p enlarged d =
 enddef;
 
 input body.mp;
+`
+
+// latexPreamble подключает кириллицу и формулы в btex ... etex.
+//
+// mpost не наследует verbatimtex из run.mp в body.mpx, поэтому преамбула
+// должна находиться в файле, где встречается btex, — перед кодом модели.
+// \nofiles убирает побочные .aux/.log, а \pagestyle{empty} — номера страниц.
+// Закрывающий \end{document} в обвязку mpx добавляется сам.
+const latexPreamble = `verbatimtex
+\documentclass{article}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\usepackage{amsmath}
+\nofiles
+\pagestyle{empty}
+\begin{document}
+etex
 `
 
 // Renderer запускает MetaPost и возвращает готовый SVG.
@@ -113,7 +135,7 @@ func (m *MPost) Render(ctx context.Context, source string) ([]byte, error) {
 		_ = os.RemoveAll(dir)
 	}()
 
-	if err := os.WriteFile(filepath.Join(dir, sourceName), []byte(source), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, sourceName), []byte(latexPreamble+source), 0o600); err != nil {
 		return nil, fmt.Errorf("%w: записать исходный код: %v", ErrRender, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, runnerName), []byte(runPreamble), 0o600); err != nil {
@@ -124,7 +146,7 @@ func (m *MPost) Render(ctx context.Context, source string) ([]byte, error) {
 	defer cancel()
 
 	stderr := &limitedBuffer{limit: maxStderrBytes}
-	cmd := exec.CommandContext(runCtx, m.path, runnerName)
+	cmd := exec.CommandContext(runCtx, m.path, "--tex=latex", runnerName)
 	cmd.Dir = dir
 	// mpost печатает диагностику в stdout, а ошибки запуска (нет бинарника,
 	// нет прав) — в stderr; в сообщение попадает хвост обоих потоков.
@@ -134,10 +156,10 @@ func (m *MPost) Render(ctx context.Context, source string) ([]byte, error) {
 
 	if err := cmd.Run(); err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%w: MetaPost не завершился за %s", ErrRender, m.timeout)
+			return nil, fmt.Errorf("%w: %w: MetaPost не завершился за %s", ErrRender, ErrRenderAborted, m.timeout)
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, fmt.Errorf("%w: запуск отменён", ErrRender)
+			return nil, fmt.Errorf("%w: %w: запуск отменён", ErrRender, ErrRenderAborted)
 		}
 		return nil, fmt.Errorf("%w: MetaPost завершился с ошибкой: %s", ErrRender, stderr.diagnostic())
 	}

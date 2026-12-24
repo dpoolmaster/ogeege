@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"oge-ege/internal/shared/markdown"
 )
@@ -48,6 +49,51 @@ func CleanMetaPostSource(raw string) (string, error) {
 	}
 
 	return cleaned, nil
+}
+
+// ValidateMetaPostStrings проверяет строковые литералы MetaPost до запуска
+// mpost.
+//
+// MetaPost через plain/infont записывает байты UTF-8 в SVG как символы
+// шрифта и портит файл, поэтому русский текст должен находиться только в
+// TeX-подписи btex ... etex. Комментарии MetaPost, ASCII-строки и содержимое
+// btex ... etex пропускаются.
+func ValidateMetaPostStrings(source string) error {
+	for i := 0; i < len(source); {
+		if isBtexKeyword(source, i) {
+			end := indexEtexKeyword(source, i+len("btex"))
+			if end < 0 {
+				// Незакрытый btex разберёт сам mpost понятной ошибкой.
+				return nil
+			}
+			i = end + len("etex")
+			continue
+		}
+
+		switch source[i] {
+		case '%':
+			end := strings.IndexByte(source[i:], '\n')
+			if end < 0 {
+				return nil
+			}
+			i += end + 1
+		case '"':
+			i++
+			for i < len(source) && source[i] != '"' {
+				if source[i] >= utf8.RuneSelf {
+					return fmt.Errorf("%w: не-ASCII символ в строковой подписи MetaPost; русский текст и буквы оформляйте через btex ... etex", ErrInvalid)
+				}
+				i++
+			}
+			if i < len(source) {
+				i++
+			}
+		default:
+			i++
+		}
+	}
+
+	return nil
 }
 
 // NormalizeMetaPost экранирует неэкранированный `%` в LaTeX-фрагментах

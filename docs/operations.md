@@ -128,7 +128,12 @@ CSRF включается глобально в `httpserver.NewRouter` для в
 
 Требования к окружению:
 
+- Установлены `texlive-metapost`, `texlive-latex-base`, `texlive-lang-cyrillic` и `cm-super`:
+  `sudo apt install texlive-metapost texlive-latex-base texlive-lang-cyrillic cm-super`.
+  `texlive-latex-base` нужен для `btex ... etex`, `texlive-lang-cyrillic` — для `T2A`, `babel russian` и метрик кириллических шрифтов, `cm-super` — для масштабируемых контуров глифов в `prologues := 3`.
+- Окружение проверяется командами `kpsewhich larm1000.tfm` и `grep larm1000 "$(kpsewhich psfonts.map)"`: обе должны находить файл и карту шрифта. Без них LaTeX не собирает `.mpx`, MetaPost возвращает `Unable to read mpx file`, а русские подписи и не-ASCII формулы не отрисовываются.
 - Бинарник `mpost` установлен и доступен сервису; проверки при старте нет, отсутствие бинарника даёт ошибку при первой генерации.
+- Сервер запускает `mpost --tex=latex` и подставляет LaTeX-преамбулу в `verbatimtex ... etex` перед кодом рисунка.
 - Запуск идёт во временном каталоге и удаляется после операции; правка рабочего каталога сервера не требуется.
 - Готовые рисунки хранятся в объектном хранилище под префиксом `drawings/` и отдаются публично по `GET /drawings/<uuid>.svg`.
 - Если каталог временных файлов (`TMPDIR`) заполнен или недоступен, генерация завершится ошибкой без сохранения рисунка.

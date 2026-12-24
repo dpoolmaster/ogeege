@@ -183,6 +183,40 @@ func TestEmbeddedTheoryPromptRejectsBracketFormulas(t *testing.T) {
 	}
 }
 
+func TestEmbeddedIllustrationPromptsRequireBtexForRussian(t *testing.T) {
+	tests := []struct {
+		path        string
+		wantExample string
+	}{
+		{path: "prompts/geometric_picture.md", wantExample: `label.rt(btex высота etex`},
+		{path: "prompts/illustration-chart.md", wantExample: `label.top(btex число учащихся etex`},
+		{path: "prompts/illustration-graph.md", wantExample: `label.top(btex график функции etex`},
+		{path: "prompts/illustration-scheme.md", wantExample: `label.top(btex числовая прямая etex`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			content, err := Resolve(tt.path)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+
+			text := string(content)
+			for _, want := range []string{
+				"Русские слова, буквы и знаки записывай только внутри TeX-подписи btex ... etex",
+				"label.bot(btex числитель — 3 доли etex, z.A)",
+				`В строковых подписях в кавычках ("A", "x", "9") допустимы только короткие латинские и цифровые обозначения`,
+				"русский текст в строковых литералах недопустим",
+				tt.wantExample,
+			} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("в промпте нет требования или примера подписей %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestEmbeddedIllustrationPromptsHaveDescriptionPlaceholder(t *testing.T) {
 	for _, path := range []string{
 		"prompts/illustration-chart.md",

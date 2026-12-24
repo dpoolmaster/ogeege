@@ -76,6 +76,20 @@ func TestSanitizeSVG(t *testing.T) {
 			contains: []string{`<defs>`, `<path id="g1"`, `xlink:href="#g1"`},
 		},
 		{
+			name: "вывод prologues := 3 с контурами глифов",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 60 30">
+  <defs><g id="GLYPHlarm1000"><path d="M0 0L1 1"/><path d="M2 2L3 3"/></g></defs>
+  <g transform="translate(10.000000 20.000000)" style="fill: rgb(0.000000%,0.000000%,0.000000%);">
+    <use xlink:href="#GLYPHlarm1000"/>
+  </g>
+</svg>`,
+			contains: []string{
+				`<defs>`, `<g id="GLYPHlarm1000"`, `<path d="M0 0L1 1"`,
+				`<g transform="translate(10.000000 20.000000)" style="fill: rgb(0.000000%,0.000000%,0.000000%);">`,
+				`<use`, `xlink:href="#GLYPHlarm1000"`,
+			},
+		},
+		{
 			name: "скрипт и обработчик удаляются",
 			source: `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">
   <script>alert(1)</script>

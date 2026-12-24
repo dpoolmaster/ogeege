@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"errors"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -200,10 +199,7 @@ func TestNormalizeMetaPost(t *testing.T) {
 // TestNormalizeMetaPostRendersBtex проверяет, что после нормализации MetaPost
 // успешно рисует подписи с процентами в формулах и без обёртки $...$.
 func TestNormalizeMetaPostRendersBtex(t *testing.T) {
-	path, err := exec.LookPath("mpost")
-	if err != nil {
-		t.Skip("mpost не установлен")
-	}
+	path := requireMPost(t)
 
 	source := NormalizeMetaPost(`u := 1cm;
 beginfig(1);
@@ -232,10 +228,7 @@ const realModelAnswer = "Код рисунка:\n\n```mp\n% --- Определя
 // TestCleanMetaPostSourceRealModelAnswer проверяет, что реальный ответ модели
 // после очистки запускается mpost и даёт SVG.
 func TestCleanMetaPostSourceRealModelAnswer(t *testing.T) {
-	path, err := exec.LookPath("mpost")
-	if err != nil {
-		t.Skip("mpost не установлен")
-	}
+	path := requireMPost(t)
 
 	source, err := CleanMetaPostSource(realModelAnswer)
 	if err != nil {
@@ -274,13 +267,67 @@ func TestCleanMetaPostSourceKeepsStringLiteral(t *testing.T) {
 	}
 }
 
+func TestValidateMetaPostStrings(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr bool
+	}{
+		{
+			name:    "кириллица в строковой подписи",
+			source:  `beginfig(1); label.bot("числитель — 3 доли", z.A); endfig; end;`,
+			wantErr: true,
+		},
+		{
+			name:   "кириллица внутри btex",
+			source: `beginfig(1); label.bot(btex числитель — 3 доли etex, z.A); endfig; end;`,
+		},
+		{
+			name:   "русский комментарий",
+			source: "beginfig(1); % подпись доли\nlabel.bot(\"A\", z.A); endfig; end;",
+		},
+		{
+			name:   "ASCII-строка",
+			source: `beginfig(1); label.lft("A", z.A); label.bot("9", z.B); endfig; end;`,
+		},
+		{
+			name:   "формула с греческой буквой в btex",
+			source: `beginfig(1); label.top(btex $A_1 + \alpha$ etex, z.A); endfig; end;`,
+		},
+		{
+			name:    "кириллица в строке рядом с btex",
+			source:  `beginfig(1); label(btex $x$ etex, "ось"); endfig; end;`,
+			wantErr: true,
+		},
+		{
+			name:   "btex в комментарии не считается блоком",
+			source: "beginfig(1); % btex\nlabel(\"A\", z.A); endfig; end;",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateMetaPostStrings(tt.source)
+			if tt.wantErr {
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("ожидалась ошибка ErrInvalid, получено %v", err)
+				}
+				if !strings.Contains(err.Error(), "btex ... etex") {
+					t.Fatalf("ошибка не подсказывает btex ... etex: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+		})
+	}
+}
+
 // TestCleanMetaPostSourceRealModelAnswerWithSetbounds проверяет, что ответ модели с
 // `setbounds` и `:=` после очистки рисуется mpost.
 func TestCleanMetaPostSourceRealModelAnswerWithSetbounds(t *testing.T) {
-	path, err := exec.LookPath("mpost")
-	if err != nil {
-		t.Skip("mpost не установлен")
-	}
+	path := requireMPost(t)
 
 	source, err := CleanMetaPostSource(realModelAnswerWithClip)
 	if err != nil {
