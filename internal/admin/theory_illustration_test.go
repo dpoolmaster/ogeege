@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -926,14 +927,14 @@ func TestTheoryResponseIncludesIllustrations(t *testing.T) {
 
 func TestTheoryGenerationNormalizesIllustrations(t *testing.T) {
 	methodist := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
-	sixMarkers := theoryWithIllustrations(
-		illustrationMarker("geometry", "Один", "Описание 1"),
-		illustrationMarker("chart", "Два", "Описание 2"),
-		illustrationMarker("graph", "Три", "Описание 3"),
-		illustrationMarker("scheme", "Четыре", "Описание 4"),
-		illustrationMarker("geometry", "Пять", "Описание 5"),
-		illustrationMarker("chart", "Шесть", "Описание 6"),
-	)
+	marker := func(i int) string {
+		return illustrationMarker("geometry", fmt.Sprintf("Иллюстрация %d", i), fmt.Sprintf("Описание %d", i))
+	}
+	markers := make([]string, 0, 12)
+	for i := 1; i <= 12; i++ {
+		markers = append(markers, marker(i))
+	}
+	twelveMarkers := theoryWithIllustrations(markers...)
 
 	t.Run("одиночная генерация и сохранение черновика", func(t *testing.T) {
 		topicID := uuid.Must(uuid.NewV7())
@@ -943,7 +944,7 @@ func TestTheoryGenerationNormalizesIllustrations(t *testing.T) {
 		}
 		saveContent := &illustrationContent{}
 		service := newAdminService(saveContent, newFakeUsers(), &fakeAuditRepo{})
-		service.SetTextGenerator(&theoryGenerator{result: &ai.GenerateTextResult{Content: sixMarkers, Model: "test"}})
+		service.SetTextGenerator(&theoryGenerator{result: &ai.GenerateTextResult{Content: twelveMarkers, Model: "test"}})
 		generator := &illustrationGeneratorFake{}
 		service.SetIllustrationGenerator(generator)
 		service.content = &combinedTheoryContent{generate: contentAdmin, save: saveContent}
@@ -952,21 +953,24 @@ func TestTheoryGenerationNormalizesIllustrations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
-		if got := len(content.ParseIllustrations(generated.Content)); got != 5 {
-			t.Fatalf("маркеров в ответе модели = %d, ожидалось 5", got)
+		if got := len(content.ParseIllustrations(generated.Content)); got != 10 {
+			t.Fatalf("маркеров в ответе модели = %d, ожидалось 10", got)
 		}
 
 		created, err := service.CreateTheoryVersion(context.Background(), methodist, content.TheoryInput{
-			TopicID: topicID, ContentMD: sixMarkers,
+			TopicID: topicID, ContentMD: twelveMarkers,
 		})
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
-		if got := len(content.ParseIllustrations(created.ContentMD)); got != 5 {
-			t.Fatalf("маркеров в черновике = %d, ожидалось 5", got)
+		if got := len(content.ParseIllustrations(created.ContentMD)); got != 10 {
+			t.Fatalf("маркеров в черновике = %d, ожидалось 10", got)
 		}
-		if strings.Contains(created.ContentMD, "Шесть") {
+		if strings.Contains(created.ContentMD, "Иллюстрация 11") || strings.Contains(created.ContentMD, "Иллюстрация 12") {
 			t.Fatal("лишний маркер сохранён в черновике")
+		}
+		if !strings.Contains(created.ContentMD, "Иллюстрация 10") {
+			t.Fatal("десятый маркер потерян в черновике")
 		}
 		if generator.calls != 0 {
 			t.Fatal("при генерации теории инструмент рисунков вызван")
@@ -978,7 +982,7 @@ func TestTheoryGenerationNormalizesIllustrations(t *testing.T) {
 		subtopicID := contentAdmin.addSubtopic(topicID, "fractions.common", "Обыкновенные дроби", 1, false)
 		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
 		service.SetTextGenerator(&batchGenerator{handler: func(int, string) (*ai.GenerateTextResult, error) {
-			return &ai.GenerateTextResult{Content: sixMarkers, Model: "test-model"}, nil
+			return &ai.GenerateTextResult{Content: twelveMarkers, Model: "test-model"}, nil
 		}})
 		generator := &illustrationGeneratorFake{}
 		service.SetIllustrationGenerator(generator)
@@ -992,8 +996,11 @@ func TestTheoryGenerationNormalizesIllustrations(t *testing.T) {
 		if len(theories) == 0 {
 			t.Fatal("черновик не сохранён")
 		}
-		if got := len(content.ParseIllustrations(theories[0].ContentMD)); got != 5 {
-			t.Fatalf("маркеров в пакетном черновике = %d, ожидалось 5", got)
+		if got := len(content.ParseIllustrations(theories[0].ContentMD)); got != 10 {
+			t.Fatalf("маркеров в пакетном черновике = %d, ожидалось 10", got)
+		}
+		if strings.Contains(theories[0].ContentMD, "Иллюстрация 11") || strings.Contains(theories[0].ContentMD, "Иллюстрация 12") {
+			t.Fatal("лишний маркер сохранён в пакетном черновике")
 		}
 		if generator.calls != 0 {
 			t.Fatal("при пакетной генерации инструмент рисунков вызван")

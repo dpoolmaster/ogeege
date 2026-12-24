@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,35 +80,57 @@ func TestParseIllustrations(t *testing.T) {
 }
 
 func TestNormalizeIllustrations(t *testing.T) {
+	if MaxTheoryIllustrations != 10 {
+		t.Fatalf("максимум иллюстраций = %d, ожидалось 10", MaxTheoryIllustrations)
+	}
+
 	block := func(kind, suffix string) string {
 		return "```illustration\nkind: " + kind + "\ncaption: Подпись " + suffix + "\nbrief: Описание " + suffix + "\n```"
 	}
-	first, second, third := block("geometry", "1"), block("chart", "2"), block("graph", "3")
-	fourth, fifth := block("scheme", "4"), block("geometry", "5")
-	sixth, seventh := block("chart", "6"), block("scheme", "7")
-	content := strings.Join([]string{"Вступление", first, "Между", second, third, fourth, fifth, sixth, seventh, "Заключение"}, "\n\n")
+	kinds := []string{"geometry", "chart", "graph", "scheme"}
+	blocks := make([]string, 0, 12)
+	parts := []string{"Вступление"}
+	for i := 1; i <= 12; i++ {
+		marker := block(kinds[(i-1)%len(kinds)], strconv.Itoa(i))
+		blocks = append(blocks, marker)
+		parts = append(parts, marker)
+		if i < 12 {
+			parts = append(parts, "Между")
+		}
+	}
+	parts = append(parts, "Заключение")
+	content := strings.Join(parts, "\n\n")
 
 	got := NormalizeIllustrations(content)
 	markers := ParseIllustrations(got)
-	if len(markers) != MaxTheoryIllustrations {
-		t.Fatalf("после нормализации маркеров = %d, ожидалось %d", len(markers), MaxTheoryIllustrations)
+	if len(markers) != 10 {
+		t.Fatalf("после нормализации маркеров = %d, ожидалось 10", len(markers))
 	}
-	for i, want := range []string{"geometry", "chart", "graph", "scheme", "geometry"} {
-		if markers[i].Kind != want {
-			t.Fatalf("маркер %d = %q, ожидалось %q", i, markers[i].Kind, want)
+	for i, marker := range markers {
+		want := kinds[i%len(kinds)]
+		if marker.Kind != want {
+			t.Fatalf("маркер %d = %q, ожидалось %q", i, marker.Kind, want)
 		}
 	}
-	if strings.Contains(got, sixth) || strings.Contains(got, seventh) {
-		t.Fatal("лишние маркеры не удалены")
+	for i, marker := range blocks[:10] {
+		if !strings.Contains(got, marker) {
+			t.Fatalf("маркер %d удалён", i+1)
+		}
 	}
-	if !strings.Contains(got, fifth) {
-		t.Fatal("пятый маркер удалён")
+	for i, marker := range blocks[10:] {
+		if strings.Contains(got, marker) {
+			t.Fatalf("лишний маркер %d не удалён", i+11)
+		}
 	}
 	if !strings.Contains(got, "Вступление") || !strings.Contains(got, "Заключение") {
 		t.Fatal("текст вокруг маркеров потерян")
 	}
 
-	if unchanged := NormalizeIllustrations(first); unchanged != first {
+	exactlyTen := strings.Join(blocks[:10], "\n\n")
+	if unchanged := NormalizeIllustrations(exactlyTen); unchanged != exactlyTen {
+		t.Fatalf("нормализация изменила текст с десятью маркерами: %q", unchanged)
+	}
+	if unchanged := NormalizeIllustrations(blocks[0]); unchanged != blocks[0] {
 		t.Fatalf("нормализация изменила текст с одним маркером: %q", unchanged)
 	}
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // MaxTheoryIllustrations — максимальное число маркеров иллюстраций в теории.
-const MaxTheoryIllustrations = 5
+const MaxTheoryIllustrations = 10
 
 const illustrationFenceOpen = "```illustration"
 
@@ -96,8 +96,8 @@ func HasIllustrations(contentMD string) bool {
 	return len(ParseIllustrations(contentMD)) > 0
 }
 
-// NormalizeIllustrations оставляет в тексте первые три маркера иллюстраций,
-// удаляя лишние блоки.
+// NormalizeIllustrations оставляет в тексте первые MaxTheoryIllustrations
+// маркеров иллюстраций, удаляя лишние блоки.
 func NormalizeIllustrations(contentMD string) string {
 	markers := ParseIllustrations(contentMD)
 	if len(markers) <= MaxTheoryIllustrations {
