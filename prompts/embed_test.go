@@ -55,6 +55,31 @@ func TestEmbeddedPromptHasSubstitutions(t *testing.T) {
 	}
 }
 
+func TestEmbeddedFopNodeTopicsPromptHasSubstitutions(t *testing.T) {
+	content, err := Resolve("prompts/kim-fop-node-topics.md")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(content)
+	for _, placeholder := range []string{
+		"{{exam_code}}",
+		"{{exam_year}}",
+		"{{kim_number}}",
+		"{{output_file}}",
+		"docs/kim/{{exam_code}}/{{exam_year}}/kim-{{kim_number}}-fop-node-topics.json",
+	} {
+		if !strings.Contains(text, placeholder) {
+			t.Fatalf("в промпте нет подстановки %s", placeholder)
+		}
+	}
+	for _, absolute := range []string{"/home/", "/Users/", "/tmp/"} {
+		if strings.Contains(text, absolute) {
+			t.Fatalf("в промпте остался абсолютный путь %q", absolute)
+		}
+	}
+}
+
 func TestEmbeddedPromptsEscapePercent(t *testing.T) {
 	tests := []struct {
 		path string
