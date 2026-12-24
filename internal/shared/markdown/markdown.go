@@ -609,9 +609,34 @@ func validateFormula(formula string) error {
 	if strings.Count(formula, `\begin{`) != strings.Count(formula, `\end{`) {
 		return errors.New("несбалансированные окружения LaTeX")
 	}
-	if strings.Count(formula, `\left`) != strings.Count(formula, `\right`) {
+	if countLaTeXCommand(formula, "left") != countLaTeXCommand(formula, "right") {
 		return errors.New("несбалансированные \\left и \\right в формуле LaTeX")
 	}
 
 	return nil
+}
+
+// countLaTeXCommand считает команды с точным именем, чтобы \leftrightarrow
+// и \rightarrow не принимались за \left и \right.
+func countLaTeXCommand(formula, name string) int {
+	count := 0
+	for i := 0; i < len(formula); i++ {
+		if formula[i] != '\\' {
+			continue
+		}
+		if i+1 < len(formula) && formula[i+1] == '\\' {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(formula) && ((formula[j] >= 'a' && formula[j] <= 'z') || (formula[j] >= 'A' && formula[j] <= 'Z')) {
+			j++
+		}
+		if formula[i+1:j] == name {
+			count++
+		}
+		i = j - 1
+	}
+
+	return count
 }
