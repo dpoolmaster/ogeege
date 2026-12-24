@@ -4,10 +4,10 @@
 
 ## What Changes
 
-- Добавляется таблица `content.fop_node_topics` с канонической связью «абзац ФОП — листовая подтема трека — вес покрытия»; ключ уникальности — пара `(fop_node_id, topic_id)`, без привязки к номеру КИМ.
+- Добавляется таблица `content.fop_node_topics` с канонической связью «абзац ФОП — листовая подтема трека — вес покрытия» и человекочитаемым кодом подтемы `topic_code`; ключ уникальности — пара `(fop_node_id, topic_id)`, без привязки к номеру КИМ.
 - Добавляется отдельный файл промпта `prompts/kim-fop-node-topics.md` с подстановками `{{exam_code}}`, `{{exam_year}}`, `{{kim_number}}`, `{{output_file}}`. Агент с доступом к БД только читает данные, обрабатывает пакеты по `content_code`, переиспользует уже сохранённую разметку и формирует JSON-отчёт.
 - Вес покрытия ограничен дискретным набором `1.0`, `0.75`, `0.5`, `0.25`; для абзаца без подходящей подтемы в JSON фиксируется запись в `unmatched`, а в таблицу попадают только положительные связи.
-- JSON-отчёт содержит иерархию ФОП с параграфами и обоснованиями, а также плоский список `rows`, готовый к вставке в таблицу. Файл сохраняется по пути `docs/kim/<exam_code>/<exam_year>/kim-<kim_number>-fop-node-topics.json`.
+- JSON-отчёт содержит иерархию ФОП с параграфами и обоснованиями, а также плоский список `rows` с `topic_id` и `topic_code`, готовый к вставке в таблицу. Файл сохраняется по пути `docs/kim/<exam_code>/<exam_year>/kim-<kim_number>-fop-node-topics.json`.
 - Существующий промпт `prompts/kim-fop-topics-mapping.md` и Markdown-отчёты не изменяются.
 
 ## Capabilities
@@ -23,6 +23,7 @@
 ## Impact
 
 - `migrations/000050_fop_node_topics.up.sql`, `migrations/000050_fop_node_topics.down.sql`: новая таблица `content.fop_node_topics`.
+- `migrations/000051_fop_node_topics_topic_code.up.sql`, `migrations/000051_fop_node_topics_topic_code.down.sql`: колонка `topic_code` с кодом подтемы из `content.topics.code`.
 - `prompts/kim-fop-node-topics.md`: новый файл промпта; подхватывается встраиванием `prompts/embed.go`.
 - `prompts/embed_test.go`: проверка подстановок нового промпта.
 - `internal/content/`: интеграционный тест ограничений и каскадного удаления таблицы.

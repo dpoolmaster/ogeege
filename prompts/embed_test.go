@@ -78,6 +78,11 @@ func TestEmbeddedFopNodeTopicsPromptHasSubstitutions(t *testing.T) {
 			t.Fatalf("в промпте остался абсолютный путь %q", absolute)
 		}
 	}
+	for _, want := range []string{"topic_code", "content.fop_node_topics"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("в промпте нет требования %q", want)
+		}
+	}
 }
 
 func TestEmbeddedPromptsEscapePercent(t *testing.T) {

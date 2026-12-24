@@ -36,7 +36,7 @@
 - `content.fop_documents` (`id`, `order_number`, `order_date`, `revision_date`)
 - `content.fop_nodes` (`id`, `document_id`, `parent_id`, `node_type`, `source_id`, `code`, `order_index`, `title`, `heading`, `text`, `caption`)
 - `content.topics` (`id`, `exam_id`, `parent_id`, `code`, `title`, `order_index`, `node_type`, `description`, `content`)
-- `content.fop_node_topics` (`id`, `fop_document_id`, `fop_node_id`, `fop_node_source_id`, `parent_source_id`, `topic_id`, `coverage_weight`, `reason`)
+- `content.fop_node_topics` (`id`, `fop_document_id`, `fop_node_id`, `fop_node_source_id`, `parent_source_id`, `topic_id`, `topic_code`, `coverage_weight`, `reason`)
 
 Иерархия рубрикатора `content.topics` строго трёхуровневая: `section` → `topic` → `subtopic`. Кандидатами для сопоставления являются только листовые узлы `subtopic` выбранного трека (`exam_id` выбранного экзамена).
 
@@ -57,7 +57,7 @@
    - Если связи уже есть, переиспользуй их: не вызывай модель для этого абзаца. Перенеси существующие `topic_id`, вес и обоснование в отчёт, получив `topic_code` из каталога подтем по `topic_id`. Расхождения с текущим запуском при необходимости отметь в отчёте, но не переклассифицируй абзац.
    - Если связей нет, отправь модель-классификатору пакет абзацев одного `content_code`: путь иерархии (заголовки/тексты предков), собственные `heading`, `title`, `text`, `caption` абзаца и каталог листовых подтем трека.
 7. Модель для каждого абзаца возвращает независимый список подходящих подтем `{topic_code, coverage_weight, reason}` либо фиксирует отсутствие подходящей подтемы с кратким объяснением. Один абзац может независимо покрываться несколькими подтемами с разными весами. Допустимые веса покрытия только дискретные: `1.0`, `0.75`, `0.5`, `0.25`. Нулевой вес не является связью.
-8. Только после классификации разреши каждый `topic_code` в `topic_id` запросом к `content.topics` среди листовых подтем (`node_type = 'subtopic'`) выбранного трека. Не принимай `topic_id`, предложенный моделью, как источник истины. Неразрешённый код, подтема другого трека или узел не `subtopic` являются ошибкой валидации.
+8. Только после классификации разреши каждый `topic_code` в `topic_id` запросом к `content.topics` среди листовых подтем (`node_type = 'subtopic'`) выбранного трека. Сохрани в отчёте оба поля: человекочитаемый `topic_code` из `content.topics.code` и `topic_id`. Не принимай `topic_id`, предложенный моделью, как источник истины. Неразрешённый код, подтема другого трека или узел не `subtopic` являются ошибкой валидации.
 9. Для абзаца без подходящих подтем или без валидных соответствий сформируй запись в `unmatched` с кратким объяснением. В таблицу и в `rows` попадают только положительные валидные связи.
 
 ## Контракт JSON-отчёта
@@ -114,6 +114,7 @@
       "fop_node_source_id": "...",
       "parent_source_id": "...",
       "topic_id": "...",
+      "topic_code": "1.1.1",
       "coverage_weight": 0.75,
       "reason": "..."
     }
@@ -126,7 +127,7 @@
 
 - `meta` содержит параметры запуска, идентификаторы года и КИМ, идентификатор редакции ФОП и полный список `content_codes` из `content.kim_content_elements`.
 - `content_codes` содержит по элементу на каждый обработанный `content_code` с путём ФОП, абзацами, найденными соответствиями и непокрытыми абзацами.
-- `rows` — плоский список, готовый к вставке в `content.fop_node_topics`. В одной строке только положительная связь с непустыми `fop_document_id`, `fop_node_id`, `fop_node_source_id`, `topic_id`, `coverage_weight` из дискретного набора и `reason`. `rows` не содержит нулевых весов и записей `unmatched`.
+- `rows` — плоский список, готовый к вставке в `content.fop_node_topics`. В одной строке только положительная связь с непустыми `fop_document_id`, `fop_node_id`, `fop_node_source_id`, `topic_id`, `topic_code` из `content.topics.code`, `coverage_weight` из дискретного набора и `reason`. `rows` не содержит нулевых весов и записей `unmatched`.
 - `validation_errors` содержит перечень ошибок валидации; при отсутствии ошибок это пустой массив. Невалидная строка не попадает в `rows` и `matches`.
 
 ## Валидация до сохранения
@@ -136,10 +137,10 @@
 - все `content_code` из `content.kim_content_elements` обработаны и встречаются в `content_codes` ровно один раз;
 - каждый абзац встречается ровно один раз: либо в `paragraphs` с непустыми `matches`, либо в `unmatched`, но не в обоих разделах одновременно;
 - все веса входят только в набор `1.0`, `0.75`, `0.5`, `0.25`, нулевых весов нет;
-- каждый `topic_id` существует, имеет `node_type = 'subtopic'` и принадлежит выбранному треку; `topic_code` разрешён через БД только среди этих подтем;
+- каждый `topic_id` существует, имеет `node_type = 'subtopic'` и принадлежит выбранному треку; `topic_code` разрешён через БД только среди этих подтем и точно совпадает с `content.topics.code` для этого `topic_id`;
 - каждый `fop_node_id` принадлежит выбранной редакции `fop_document_id`, имеет `node_type = 'paragraph'`, а `fop_node_source_id` и `parent_source_id` совпадают с данными `content.fop_nodes`;
 - пары `(fop_node_id, topic_id)` не повторяются;
-- количество и содержимое `rows` точно соответствует всем положительным `matches` из `content_codes`; поля `fop_document_id`, `fop_node_id`, `fop_node_source_id`, `parent_source_id`, `topic_id`, `coverage_weight`, `reason` согласованы;
+- количество и содержимое `rows` точно соответствует всем положительным `matches` из `content_codes`; поля `fop_document_id`, `fop_node_id`, `fop_node_source_id`, `parent_source_id`, `topic_id`, `topic_code`, `coverage_weight`, `reason` согласованы;
 - у каждой положительной связи и каждой записи `unmatched` заполнено обоснование `reason`.
 
 При ошибке валидации не включай невалидную строку в `rows` и `matches`, зафиксируй ошибку в `validation_errors` и сохрани отчёт только с валидными данными. Если невозможно определить параметры запуска, целевой узел или базовые данные трека, остановись и запроси уточнение, не создавая файл.

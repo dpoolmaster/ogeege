@@ -82,31 +82,32 @@ INSERT INTO content.fop_nodes (
 		t.Fatalf("создать узлы ФОП: %v", err)
 	}
 
-	insertLink := func(nodeID uuid.UUID, sourceID, parentSourceID string, topicID uuid.UUID, weight string) error {
+	insertLink := func(nodeID uuid.UUID, sourceID, parentSourceID string, topicID uuid.UUID, topicCode, weight string) error {
 		_, err := tx.Exec(ctx, `
 INSERT INTO content.fop_node_topics (
-    id, fop_document_id, fop_node_id, fop_node_source_id, parent_source_id, topic_id, coverage_weight, reason
-) VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, 'обоснование')
-`, uuid.Must(uuid.NewV7()), documentID, nodeID, sourceID, parentSourceID, topicID, weight)
+    id, fop_document_id, fop_node_id, fop_node_source_id, parent_source_id, topic_id, topic_code, coverage_weight, reason
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, 'обоснование')
+`, uuid.Must(uuid.NewV7()), documentID, nodeID, sourceID, parentSourceID, topicID, topicCode, weight)
 		return err
 	}
 
 	validWeights := []struct {
-		nodeID  uuid.UUID
-		topicID uuid.UUID
-		weight  string
+		nodeID    uuid.UUID
+		topicID   uuid.UUID
+		topicCode string
+		weight    string
 	}{
-		{paragraph1ID, subtopic1ID, "1.00"},
-		{paragraph1ID, subtopic2ID, "0.75"},
-		{paragraph2ID, subtopic1ID, "0.50"},
-		{paragraph2ID, subtopic2ID, "0.25"},
+		{paragraph1ID, subtopic1ID, "1.1.1", "1.00"},
+		{paragraph1ID, subtopic2ID, "1.1.2", "0.75"},
+		{paragraph2ID, subtopic1ID, "1.1.1", "0.50"},
+		{paragraph2ID, subtopic2ID, "1.1.2", "0.25"},
 	}
 	for _, tt := range validWeights {
 		sourceID := "19.1.p1"
 		if tt.nodeID == paragraph2ID {
 			sourceID = "19.1.p2"
 		}
-		if err := insertLink(tt.nodeID, sourceID, "19.1", tt.topicID, tt.weight); err != nil {
+		if err := insertLink(tt.nodeID, sourceID, "19.1", tt.topicID, tt.topicCode, tt.weight); err != nil {
 			t.Fatalf("вставить связь с допустимым весом %s: %v", tt.weight, err)
 		}
 	}
@@ -115,7 +116,7 @@ INSERT INTO content.fop_node_topics (
 		if _, err := tx.Exec(ctx, `SAVEPOINT invalid_weight`); err != nil {
 			t.Fatalf("создать точку сохранения: %v", err)
 		}
-		if err := insertLink(paragraph3ID, "19.1.p3", "19.1", subtopic1ID, weight); err == nil {
+		if err := insertLink(paragraph3ID, "19.1.p3", "19.1", subtopic1ID, "1.1.1", weight); err == nil {
 			t.Fatalf("связь с недопустимым весом %s не отклонена", weight)
 		} else {
 			assertPgErrorCode(t, err, "23514")
@@ -125,16 +126,36 @@ INSERT INTO content.fop_node_topics (
 		}
 	}
 
+	if _, err := tx.Exec(ctx, `SAVEPOINT empty_topic_code`); err != nil {
+		t.Fatalf("создать точку сохранения: %v", err)
+	}
+	if err := insertLink(paragraph3ID, "19.1.p3", "19.1", subtopic1ID, "  ", "0.50"); err == nil {
+		t.Fatal("связь с пустым кодом темы не отклонена")
+	} else {
+		assertPgErrorCode(t, err, "23514")
+		if _, rollbackErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT empty_topic_code`); rollbackErr != nil {
+			t.Fatalf("откатить точку сохранения: %v", rollbackErr)
+		}
+	}
+
 	if _, err := tx.Exec(ctx, `SAVEPOINT duplicate_pair`); err != nil {
 		t.Fatalf("создать точку сохранения: %v", err)
 	}
-	if err := insertLink(paragraph1ID, "19.1.p1", "19.1", subtopic1ID, "0.50"); err == nil {
+	if err := insertLink(paragraph1ID, "19.1.p1", "19.1", subtopic1ID, "1.1.1", "0.50"); err == nil {
 		t.Fatal("дубль пары «узел ФОП — подтема» не отклонён")
 	} else {
 		assertPgErrorCode(t, err, "23505")
 		if _, rollbackErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT duplicate_pair`); rollbackErr != nil {
 			t.Fatalf("откатить точку сохранения: %v", rollbackErr)
 		}
+	}
+
+	var storedCodes int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM content.fop_node_topics WHERE topic_code IN ('1.1.1', '1.1.2')`).Scan(&storedCodes); err != nil {
+		t.Fatalf("посчитать коды тем: %v", err)
+	}
+	if storedCodes != 4 {
+		t.Fatalf("связей с сохранённым кодом темы = %d, ожидалось 4", storedCodes)
 	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM content.fop_nodes WHERE id = $1`, paragraph1ID); err != nil {
