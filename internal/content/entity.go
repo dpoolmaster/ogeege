@@ -208,10 +208,22 @@ type KimTopic struct {
 	Weight      float64
 }
 
+// TheoryState — состояние действующей теории темы для связанного кода КИМ.
+type TheoryState string
+
+const (
+	TheoryStatePublished   TheoryState = "published"
+	TheoryStateEmpty       TheoryState = "empty"
+	TheoryStateUnpublished TheoryState = "unpublished"
+	TheoryStateMissing     TheoryState = "missing"
+)
+
 // KimTopicCode — код темы, связанной с номером КИМ.
 type KimTopicCode struct {
 	KimNumberID uuid.UUID
+	TopicID     uuid.UUID
 	Code        string
+	TheoryState TheoryState
 }
 
 // KimFopTopicsResult — результат привязки тем номера КИМ по разметке ФОП.

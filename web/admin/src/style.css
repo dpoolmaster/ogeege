@@ -1941,12 +1941,44 @@ body {
   color: var(--admin-status-draft-color);
 }
 
-.kim-topic-codes {
+.kim-topic-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   margin: 0.35rem 0 0;
-  max-height: 4.5rem;
-  overflow-y: auto;
+}
+
+.kim-topic-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.25rem;
+  border: 1px solid transparent;
+  border-radius: var(--pico-border-radius);
   font-size: 0.8rem;
+  line-height: 1.2;
+  text-decoration: none;
   overflow-wrap: anywhere;
+}
+
+.kim-topic-link:hover {
+  text-decoration: underline;
+}
+
+.kim-topic-link:focus-visible {
+  outline: 2px solid var(--pico-form-element-focus-color);
+  outline-offset: 1px;
+}
+
+.kim-topic-link--published {
+  background-color: var(--admin-theory-ready-bg);
+  border-color: var(--admin-theory-ready-border);
+  color: var(--admin-theory-ready-color);
+}
+
+.kim-topic-link--unavailable {
+  background-color: var(--admin-status-draft-bg);
+  border-color: var(--admin-status-draft-border);
+  color: var(--admin-status-draft-color);
 }
 
 .kim-topics-attach-button {

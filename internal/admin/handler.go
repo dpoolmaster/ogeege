@@ -471,7 +471,7 @@ func (h *Handler) listKimNumbers(c *gin.Context) {
 		return
 	}
 	responses := toKimNumberResponses(items)
-	attachKimTopicCodes(responses, codes)
+	attachKimTopicLinks(responses, codes)
 	attachKimFopCodes(responses, fopCodes)
 	c.JSON(http.StatusOK, gin.H{"items": responses, "next_cursor": nextCursor(len(items), filter.Limit, kimNumberIDs(items))})
 }

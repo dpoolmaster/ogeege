@@ -23,26 +23,42 @@ func TestToTaskResponseCopiesExternalID(t *testing.T) {
 	}
 }
 
-func TestAttachKimTopicCodes(t *testing.T) {
+func TestAttachKimTopicLinks(t *testing.T) {
 	first := uuid.Must(uuid.NewV7())
 	second := uuid.Must(uuid.NewV7())
 	unknown := uuid.Must(uuid.NewV7())
+	firstTopic := uuid.Must(uuid.NewV7())
+	secondTopic := uuid.Must(uuid.NewV7())
 
 	responses := []kimNumberResponse{{ID: first}, {ID: second}}
 	codes := []content.KimTopicCode{
-		{KimNumberID: first, Code: "1.2"},
-		{KimNumberID: unknown, Code: "9.9"},
-		{KimNumberID: first, Code: "1.1"},
-		{KimNumberID: second, Code: "2.3"},
+		{KimNumberID: first, TopicID: firstTopic, Code: "1.2", TheoryState: content.TheoryStatePublished},
+		{KimNumberID: unknown, TopicID: uuid.Must(uuid.NewV7()), Code: "9.9", TheoryState: content.TheoryStateMissing},
+		{KimNumberID: first, TopicID: secondTopic, Code: "1.1", TheoryState: content.TheoryStateEmpty},
+		{KimNumberID: second, TopicID: secondTopic, Code: "2.3", TheoryState: content.TheoryStateUnpublished},
 	}
 
-	attachKimTopicCodes(responses, codes)
+	attachKimTopicLinks(responses, codes)
 
-	if len(responses[0].TopicCodes) != 2 || responses[0].TopicCodes[0] != "1.2" || responses[0].TopicCodes[1] != "1.1" {
-		t.Fatalf("коды первого номера = %v", responses[0].TopicCodes)
+	wantFirst := []kimTopicLinkResponse{
+		{TopicID: firstTopic, Code: "1.2", TheoryState: "published"},
+		{TopicID: secondTopic, Code: "1.1", TheoryState: "empty"},
 	}
-	if len(responses[1].TopicCodes) != 1 || responses[1].TopicCodes[0] != "2.3" {
-		t.Fatalf("коды второго номера = %v", responses[1].TopicCodes)
+	if len(responses[0].TopicLinks) != len(wantFirst) {
+		t.Fatalf("ссылки первого номера = %+v", responses[0].TopicLinks)
+	}
+	for i, want := range wantFirst {
+		if responses[0].TopicLinks[i] != want {
+			t.Fatalf("ссылка первого номера %d = %+v, ожидалось %+v", i, responses[0].TopicLinks[i], want)
+		}
+	}
+	if len(responses[1].TopicLinks) != 1 || responses[1].TopicLinks[0] != (kimTopicLinkResponse{
+		TopicID: secondTopic, Code: "2.3", TheoryState: "unpublished",
+	}) {
+		t.Fatalf("ссылки второго номера = %+v", responses[1].TopicLinks)
+	}
+	if responses[0].TopicLinks == nil || responses[1].TopicLinks == nil {
+		t.Fatal("список ссылок должен быть массивом")
 	}
 }
 

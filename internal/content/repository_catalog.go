@@ -278,10 +278,30 @@ ORDER BY kt.kim_number_id, kt.topic_id
 `
 
 const listKimTopicCodesQuery = `
-SELECT kt.kim_number_id, t.code
+SELECT
+    kt.kim_number_id,
+    t.id,
+    t.code,
+    CASE
+        WHEN active.id IS NOT NULL THEN
+            CASE WHEN active.content_md ~ '[^[:space:]]' THEN 'published' ELSE 'empty' END
+        WHEN EXISTS (
+            SELECT 1
+            FROM content.theory AS any_theory
+            WHERE any_theory.topic_id = t.id
+        ) THEN 'unpublished'
+        ELSE 'missing'
+    END AS theory_state
 FROM content.kim_topics kt
 JOIN content.kim_numbers kn ON kn.id = kt.kim_number_id
 JOIN content.topics t ON t.id = kt.topic_id
+LEFT JOIN LATERAL (
+    SELECT th.id, th.content_md
+    FROM content.theory AS th
+    WHERE th.topic_id = t.id AND th.status = 'published'
+    ORDER BY th.version DESC
+    LIMIT 1
+) AS active ON TRUE
 WHERE ($1::uuid IS NULL OR kn.exam_year_id = $1)
 ORDER BY kt.kim_number_id, t.code
 `
@@ -440,9 +460,9 @@ func (r *PgRepository) ListKimTopicCodes(ctx context.Context, q db.Querier, exam
 
 	var codes []KimTopicCode
 	for rows.Next() {
-		var code KimTopicCode
-		if err := rows.Scan(&code.KimNumberID, &code.Code); err != nil {
-			return nil, fmt.Errorf("прочитать код темы: %w", err)
+		code, err := scanKimTopicCode(rows)
+		if err != nil {
+			return nil, err
 		}
 		codes = append(codes, code)
 	}
@@ -451,6 +471,17 @@ func (r *PgRepository) ListKimTopicCodes(ctx context.Context, q db.Querier, exam
 	}
 
 	return codes, nil
+}
+
+func scanKimTopicCode(row rowScanner) (KimTopicCode, error) {
+	var code KimTopicCode
+	var state string
+	if err := row.Scan(&code.KimNumberID, &code.TopicID, &code.Code, &state); err != nil {
+		return KimTopicCode{}, fmt.Errorf("прочитать код темы: %w", err)
+	}
+	code.TheoryState = TheoryState(state)
+
+	return code, nil
 }
 
 // GetKimTopic возвращает связь номера КИМ с темой.

@@ -14,23 +14,29 @@ import (
 
 type kimNumbersContent struct {
 	ContentAdmin
-	numbers     []content.KimNumber
-	topicCodes  []content.KimTopicCode
-	fopCodes    []content.KimFopCode
-	filterYear  *uuid.UUID
-	fopCodesErr error
+	numbers            []content.KimNumber
+	topicCodes         []content.KimTopicCode
+	fopCodes           []content.KimFopCode
+	filterYear         *uuid.UUID
+	fopCodesErr        error
+	listNumbersCalls   int
+	listTopicCodesCall int
+	listFopCodesCalls  int
 }
 
 func (f *kimNumbersContent) ListKimNumbers(_ context.Context, filter content.KimNumberFilter) ([]content.KimNumber, error) {
+	f.listNumbersCalls++
 	f.filterYear = filter.ExamYearID
 	return f.numbers, nil
 }
 
 func (f *kimNumbersContent) ListKimTopicCodes(_ context.Context, _ *uuid.UUID) ([]content.KimTopicCode, error) {
+	f.listTopicCodesCall++
 	return f.topicCodes, nil
 }
 
 func (f *kimNumbersContent) ListKimFopCodes(_ context.Context, examYearID *uuid.UUID) ([]content.KimFopCode, error) {
+	f.listFopCodesCalls++
 	f.filterYear = examYearID
 	return f.fopCodes, f.fopCodesErr
 }
@@ -39,10 +45,15 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
 	examYearID := uuid.Must(uuid.NewV7())
 	kimID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
 	fake := &kimNumbersContent{
 		numbers: []content.KimNumber{{
 			ID: kimID, ExamYearID: examYearID, Number: 1, Part: 1,
 			AnswerType: content.AnswerTypeShort, MaxPrimaryScore: 1,
+		}},
+		topicCodes: []content.KimTopicCode{{
+			KimNumberID: kimID, TopicID: topicID, Code: "146.4.2.1",
+			TheoryState: content.TheoryStatePublished,
 		}},
 		fopCodes: []content.KimFopCode{
 			{
@@ -72,6 +83,11 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 	if len(body.Items) != 1 || len(body.Items[0].FopCodes) != 2 {
 		t.Fatalf("номера КИМ = %+v", body.Items)
 	}
+	if len(body.Items[0].TopicLinks) != 1 || body.Items[0].TopicLinks[0] != (kimTopicLinkResponse{
+		TopicID: topicID, Code: "146.4.2.1", TheoryState: "published",
+	}) {
+		t.Fatalf("ссылки тем = %+v", body.Items[0].TopicLinks)
+	}
 	if body.Items[0].FopCodes[0].Code != "146.4.2.1" || body.Items[0].FopCodes[0].Title != "Натуральные числа" ||
 		body.Items[0].FopCodes[1].Code != "146.4.2.2" || body.Items[0].FopCodes[1].Title != "Дроби" {
 		t.Fatalf("коды ФОП = %+v", body.Items[0].FopCodes)
@@ -85,5 +101,8 @@ func TestKimNumbersHandlerReturnsFopCodes(t *testing.T) {
 	}
 	if fake.filterYear == nil || *fake.filterYear != examYearID {
 		t.Fatalf("фильтр года не передан в выборку кодов ФОП: %v", fake.filterYear)
+	}
+	if fake.listNumbersCalls != 1 || fake.listTopicCodesCall != 1 || fake.listFopCodesCalls != 1 {
+		t.Fatalf("вызовов выборок = %d/%d/%d, ожидалось по одному", fake.listNumbersCalls, fake.listTopicCodesCall, fake.listFopCodesCalls)
 	}
 }

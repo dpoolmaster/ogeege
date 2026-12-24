@@ -92,6 +92,21 @@ function topicLabel(topic) {
   return topic.code ? topicOptionLabel(topic) : topic.title
 }
 
+const theoryStateTitles = {
+  published: 'Теория опубликована',
+  empty: 'Теория пустая',
+  unpublished: 'Теория не опубликована',
+  missing: 'Теории нет'
+}
+
+function topicLinkTitle(link) {
+  return theoryStateTitles[link.theory_state] || 'Состояние теории неизвестно'
+}
+
+function topicLinkClass(link) {
+  return link.theory_state === 'published' ? 'kim-topic-link--published' : 'kim-topic-link--unavailable'
+}
+
 function isExpanded(id) {
   return expandedRows.value.has(id)
 }
@@ -322,7 +337,21 @@ onMounted(() => {
             <td>{{ item.max_primary_score }}</td>
             <td>
               <button type="button" class="secondary" @click.stop="openTopics(item)">Темы</button>
-              <p v-if="item.topic_codes?.length" class="admin-hint kim-topic-codes">{{ item.topic_codes.join(', ') }}</p>
+              <div v-if="item.topic_links?.length" class="kim-topic-links">
+                <router-link
+                  v-for="link in item.topic_links"
+                  :key="link.topic_id"
+                  class="kim-topic-link"
+                  :class="topicLinkClass(link)"
+                  :to="{ path: '/theory', query: { topic_id: link.topic_id } }"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="topicLinkTitle(link)"
+                  @click.stop
+                >
+                  {{ link.code }}
+                </router-link>
+              </div>
             </td>
             <td class="admin-actions">
               <button
