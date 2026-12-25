@@ -88,6 +88,15 @@ const reassign = reactive({
 const reassignBusy = ref(false)
 const reassignError = ref('')
 const reassignResult = ref(null)
+const topicDialog = ref(null)
+const topicTask = ref(null)
+const topicSuggestion = ref(null)
+const topicBusy = ref(false)
+const topicAccepting = ref(false)
+const topicError = ref('')
+const formTopicBusy = ref(false)
+const formTopicError = ref('')
+const formTopicHint = ref('')
 
 const statusLabels = {
   draft: 'Черновик',
@@ -412,6 +421,10 @@ const formTopics = computed(() => {
   return topics.value.filter((topic) => topic.exam_id === year.exam_id && topic.node_type !== 'section')
 })
 
+const canDetermineFormTopic = computed(
+  () => !!form.exam_year_id && !!(form.statement_md || '').trim(),
+)
+
 const reassignKimNumbers = computed(() => {
   if (!reassign.exam_year_id) return kimNumbers.value
   return kimNumbers.value.filter((number) => number.exam_year_id === reassign.exam_year_id)
@@ -510,6 +523,37 @@ function onFilterYearChange() {
 function onFormYearChange() {
   form.kim_number_id = ''
   form.topic_id = ''
+  formTopicError.value = ''
+  formTopicHint.value = ''
+}
+
+async function determineFormTopic() {
+  if (formTopicBusy.value || !canDetermineFormTopic.value) return
+  const yearID = form.exam_year_id
+  const statement = form.statement_md
+  formTopicBusy.value = true
+  formTopicError.value = ''
+  formTopicHint.value = ''
+  try {
+    const data = await api('/admin/tasks/determine-topic', {
+      method: 'POST',
+      body: JSON.stringify({
+        exam_year_id: yearID,
+        statement_md: statement,
+        options: form.options.map((option) => option.content_md || '').filter((text) => text.trim() !== ''),
+        answer_display: form.answer_display,
+        reference_solution_md: form.reference_solution_md
+      })
+    })
+    if (!dialog.value?.open || form.exam_year_id !== yearID || form.statement_md !== statement) return
+    form.topic_id = data.topic_id
+    formTopicHint.value = `Определена тема: ${data.code}. ${data.title}`
+  } catch (err) {
+    if (!dialog.value?.open || form.exam_year_id !== yearID || form.statement_md !== statement) return
+    formTopicError.value = err.message || 'Не удалось определить тему'
+  } finally {
+    formTopicBusy.value = false
+  }
 }
 
 function openReassign() {
@@ -526,6 +570,109 @@ function openReassign() {
 
 function closeReassign() {
   reassignDialog.value?.close()
+}
+
+function topicButtonLabel(item) {
+  if (item.topic_is_subtopic) {
+    return 'Тема задания — листовая подтема. Открыть диалог темы.'
+  }
+  if (item.topic_id) {
+    return 'Назначенная тема не является листовой подтемой. Открыть диалог темы.'
+  }
+  return 'Тема не определена. Открыть диалог определения темы.'
+}
+
+function topicButtonTitle(item) {
+  if (item.topic_is_subtopic) {
+    return 'Тема задания — листовая подтема'
+  }
+  if (item.topic_id) {
+    return 'Назначенная тема не является листовой подтемой — требуется определить подтему'
+  }
+  return 'Тема не определена — требуется определить тему'
+}
+
+function topicStateText(item) {
+  if (!item?.topic_id) return 'Тема не определена — требуется определить тему.'
+  if (item.topic_is_subtopic) return 'Назначена листовая подтема.'
+  return 'Назначенная тема не является листовой подтемой.'
+}
+
+function openTopic(item) {
+  topicTask.value = item
+  topicSuggestion.value = null
+  topicBusy.value = false
+  topicAccepting.value = false
+  topicError.value = ''
+  topicDialog.value?.showModal()
+}
+
+function closeTopicDialog() {
+  topicDialog.value?.close()
+}
+
+function onTopicDialogClose() {
+  topicTask.value = null
+  topicSuggestion.value = null
+  topicBusy.value = false
+  topicAccepting.value = false
+  topicError.value = ''
+}
+
+async function determineTopic() {
+  const task = topicTask.value
+  if (!task || !task.has_kim_subtopics || topicBusy.value || topicAccepting.value) return
+  topicBusy.value = true
+  topicError.value = ''
+  topicSuggestion.value = null
+  try {
+    const data = await api(`/admin/tasks/${encodeURIComponent(task.id)}/determine-topic`, {
+      method: 'POST',
+    })
+    if (!topicTask.value || topicTask.value.id !== task.id) return
+    topicSuggestion.value = data
+  } catch (err) {
+    if (!topicTask.value || topicTask.value.id !== task.id) return
+    topicError.value = err.status === 404
+      ? 'Задание больше не существует. Обновите список.'
+      : (err.message || 'Не удалось определить тему')
+  } finally {
+    if (topicTask.value && topicTask.value.id === task.id) {
+      topicBusy.value = false
+    }
+  }
+}
+
+async function acceptTopic() {
+  const task = topicTask.value
+  const suggestion = topicSuggestion.value
+  if (!task || !suggestion || topicAccepting.value || topicBusy.value) return
+  topicAccepting.value = true
+  topicError.value = ''
+  try {
+    const updated = await api(`/admin/tasks/${encodeURIComponent(task.id)}/topic`, {
+      method: 'PUT',
+      body: JSON.stringify({ topic_id: suggestion.topic_id }),
+    })
+    const index = items.value.findIndex((item) => item.id === updated.id)
+    if (index >= 0) {
+      const current = items.value[index]
+      items.value[index] = {
+        ...current,
+        ...updated,
+        options: updated.options?.length ? updated.options : current.options,
+      }
+    }
+    topicSuggestion.value = null
+    closeTopicDialog()
+  } catch (err) {
+    topicSuggestion.value = null
+    topicError.value = err.status === 404
+      ? 'Задание больше не существует. Обновите список.'
+      : (err.message || 'Не удалось принять тему')
+  } finally {
+    topicAccepting.value = false
+  }
 }
 
 function onReassignYearChange() {
@@ -649,6 +796,9 @@ watch(() => form.reference_solution_md, () => nextTick(resizeReference), { flush
 
 function openDialog() {
   formError.value = ''
+  formTopicBusy.value = false
+  formTopicError.value = ''
+  formTopicHint.value = ''
   dialog.value?.showModal()
   editorOpen.value = true
   formSnapshot.value = snapshotForm()
@@ -680,6 +830,9 @@ function onCancel(event) {
 function onDialogClose() {
   editorOpen.value = false
   formError.value = ''
+  formTopicBusy.value = false
+  formTopicError.value = ''
+  formTopicHint.value = ''
   resetOptionState()
   clearTaskIdQuery()
 }
@@ -1155,6 +1308,16 @@ onMounted(async () => {
             </td>
             <td>{{ item.version }}</td>
             <td class="admin-actions admin-actions--nowrap">
+              <button
+                type="button"
+                class="admin-topic-button"
+                :class="item.topic_is_subtopic ? 'admin-topic-button--subtopic' : 'admin-topic-button--missing'"
+                :title="topicButtonTitle(item)"
+                :aria-label="topicButtonLabel(item)"
+                @click="openTopic(item)"
+              >
+                Тема
+              </button>
               <button @click="edit(item)">Изменить</button>
               <button
                 type="button"
@@ -1215,6 +1378,57 @@ onMounted(async () => {
       <button type="submit">Загрузить</button>
     </form>
   </details>
+
+  <dialog
+    ref="topicDialog"
+    class="admin-help-dialog"
+    aria-labelledby="topic-dialog-title"
+    @click.self="closeTopicDialog"
+    @close="onTopicDialogClose"
+  >
+    <article>
+      <header>
+        <strong id="topic-dialog-title">Тема задания</strong>
+        <button type="button" class="admin-help-close" aria-label="Закрыть" @click="closeTopicDialog">×</button>
+      </header>
+      <template v-if="topicTask">
+        <p>
+          <strong>Текущая тема:</strong>
+          <span v-if="topicTask.topic_id">{{ topicLabels[topicTask.topic_id] || '—' }}</span>
+          <span v-else>не назначена</span>
+        </p>
+        <p class="admin-hint">{{ topicStateText(topicTask) }}</p>
+        <p v-if="!topicTask.has_kim_subtopics" class="admin-hint admin-hint--warn">
+          У номера КИМ этого задания нет связанных подтем. Сначала свяжите подтемы с номером КИМ
+          в разделе «Номера КИМ», затем повторите определение темы.
+        </p>
+        <div class="admin-actions">
+          <button
+            type="button"
+            :disabled="!topicTask.has_kim_subtopics || topicBusy || topicAccepting"
+            :aria-busy="topicBusy"
+            @click="determineTopic"
+          >
+            {{ topicBusy ? 'Определение темы...' : 'Определить тему' }}
+          </button>
+        </div>
+        <p v-if="topicBusy" class="admin-hint" role="status" aria-live="polite">Запрос к AI выполняется...</p>
+        <p v-if="topicError" class="admin-error" role="alert">{{ topicError }}</p>
+        <div v-if="topicSuggestion" class="admin-field">
+          <p><strong>Предложенная тема:</strong> {{ topicSuggestion.code }}. {{ topicSuggestion.title }}</p>
+          <p v-if="topicSuggestion.model" class="admin-hint">Модель: {{ topicSuggestion.model }}</p>
+          <div class="admin-actions">
+            <button type="button" :disabled="topicAccepting || topicBusy" @click="acceptTopic">
+              {{ topicAccepting ? 'Сохранение...' : 'Принять' }}
+            </button>
+            <button type="button" class="secondary" :disabled="topicAccepting || topicBusy" @click="closeTopicDialog">
+              Отклонить
+            </button>
+          </div>
+        </div>
+      </template>
+    </article>
+  </dialog>
 
   <dialog ref="reassignDialog" class="admin-help-dialog" aria-labelledby="reassign-dialog-title" @click.self="closeReassign">
     <article>
@@ -1344,17 +1558,36 @@ onMounted(async () => {
             Ссылка на источник
             <input v-model="form.source_ref" placeholder="Ссылка на источник" />
           </label>
-          <label class="admin-wide admin-topic">
-            Тема
-            <select v-model="form.topic_id">
-              <option value="">Без темы</option>
-              <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
-            </select>
+          <div class="admin-field admin-topic-field">
+            <div class="admin-topic-field__row">
+              <label class="admin-topic">
+                Тема
+                <select v-model="form.topic_id">
+                  <option value="">Без темы</option>
+                  <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                :disabled="!canDetermineFormTopic || formTopicBusy"
+                :aria-busy="formTopicBusy"
+                :title="canDetermineFormTopic ? 'Определить тему по году и условию задания' : 'Выберите учебный год и заполните условие задания'"
+                @click="determineFormTopic"
+              >
+                {{ formTopicBusy ? 'Определение темы...' : 'Определить тему' }}
+              </button>
+            </div>
+            <span v-if="!canDetermineFormTopic" class="admin-hint">
+              Выберите учебный год и заполните условие задания, чтобы определить тему.
+            </span>
+            <span v-if="formTopicBusy" class="admin-hint" role="status" aria-live="polite">Запрос к AI выполняется...</span>
+            <p v-if="formTopicError" class="admin-error" role="alert">{{ formTopicError }}</p>
+            <p v-if="formTopicHint" class="admin-success" role="status">{{ formTopicHint }}</p>
             <span v-if="topicNotLinkedToKim" class="admin-hint admin-hint--warn">
               Тема не связана с выбранным номером КИМ — опубликовать задание не получится.
               Свяжите тему с номером в разделе «Номера КИМ».
             </span>
-          </label>
+          </div>
           <div class="admin-field">
             <span>Условие</span>
             <Editor

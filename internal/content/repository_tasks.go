@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,21 @@ const taskColumns = `
         WHERE r.kim_number_id = content.tasks.kim_number_id
           AND r.exam_year_id = content.tasks.exam_year_id
           AND r.status = 'published'
+    ),
+    EXISTS (
+        SELECT 1
+        FROM content.topics tp
+        WHERE tp.id = content.tasks.topic_id
+          AND tp.node_type = 'subtopic'
+    ),
+    EXISTS (
+        SELECT 1
+        FROM content.kim_topics kt
+        JOIN content.topics ktp ON ktp.id = kt.topic_id
+        JOIN content.exam_years kt_year ON kt_year.id = content.tasks.exam_year_id
+        WHERE kt.kim_number_id = content.tasks.kim_number_id
+          AND ktp.node_type = 'subtopic'
+          AND ktp.exam_id = kt_year.exam_id
     )
 `
 
@@ -219,6 +235,34 @@ const setTaskStatusQuery = `
 UPDATE content.tasks
 SET status = $2, is_public = $3, updated_at = $4
 WHERE id = $1
+`
+
+const updateTaskTopicQuery = `
+UPDATE content.tasks
+SET topic_id = $2,
+    version = $3,
+    updated_at = $4
+WHERE id = $1
+`
+
+const listTaskTopicCandidatesQuery = `
+SELECT
+    t.id,
+    t.code,
+    t.title,
+    t.node_type,
+    COALESCE(section.code, ''),
+    COALESCE(section.title, ''),
+    COALESCE(parent.code, ''),
+    COALESCE(parent.title, '')
+FROM content.kim_topics kt
+JOIN content.topics t ON t.id = kt.topic_id
+LEFT JOIN content.topics parent ON parent.id = t.parent_id
+LEFT JOIN content.topics section ON section.id = parent.parent_id
+WHERE kt.kim_number_id = $1
+  AND t.node_type = 'subtopic'
+  AND t.exam_id = $2
+ORDER BY t.order_index, t.code, t.id
 `
 
 const deleteTaskQuery = `DELETE FROM content.tasks WHERE id = $1`
@@ -428,6 +472,60 @@ func (r *PgRepository) SetTaskStatus(ctx context.Context, q db.Querier, id uuid.
 	return nil
 }
 
+// UpdateTaskTopic сохраняет тему задания, не затрагивая остальные поля.
+func (r *PgRepository) UpdateTaskTopic(ctx context.Context, q db.Querier, id, topicID uuid.UUID, version int, now time.Time) error {
+	if _, err := q.Exec(ctx, updateTaskTopicQuery, id, topicID, version, now); err != nil {
+		return wrapWriteError("сохранить тему задания", err)
+	}
+
+	return nil
+}
+
+// ListTaskTopicCandidates возвращает подтемы трека, связанные с номером КИМ.
+func (r *PgRepository) ListTaskTopicCandidates(ctx context.Context, q db.Querier, kimNumberID, examID uuid.UUID) ([]TaskTopicCandidate, error) {
+	rows, err := q.Query(ctx, listTaskTopicCandidatesQuery, kimNumberID, examID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать подтемы для темы задания: %w", err)
+	}
+	defer rows.Close()
+
+	candidates := make([]TaskTopicCandidate, 0)
+	for rows.Next() {
+		var (
+			candidate                 TaskTopicCandidate
+			nodeType                  string
+			sectionCode, sectionTitle string
+			parentCode, parentTitle   string
+		)
+		if err := rows.Scan(
+			&candidate.ID, &candidate.Code, &candidate.Title, &nodeType,
+			&sectionCode, &sectionTitle, &parentCode, &parentTitle,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать подтему задания: %w", err)
+		}
+		candidate.NodeType = NodeType(nodeType)
+		candidate.ParentContext = taskTopicParentContext(sectionCode, sectionTitle, parentCode, parentTitle)
+		candidates = append(candidates, candidate)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать подтемы задания: %w", err)
+	}
+
+	return candidates, nil
+}
+
+func taskTopicParentContext(sectionCode, sectionTitle, parentCode, parentTitle string) string {
+	parts := make([]string, 0, 2)
+	if section := strings.TrimSpace(strings.TrimSpace(sectionCode) + " " + strings.TrimSpace(sectionTitle)); section != "" {
+		parts = append(parts, section)
+	}
+	if parent := strings.TrimSpace(strings.TrimSpace(parentCode) + " " + strings.TrimSpace(parentTitle)); parent != "" {
+		parts = append(parts, parent)
+	}
+
+	return strings.Join(parts, " / ")
+}
+
 // DeleteTask удаляет задание.
 func (r *PgRepository) DeleteTask(ctx context.Context, q db.Querier, id uuid.UUID) error {
 	if _, err := q.Exec(ctx, deleteTaskQuery, id); err != nil {
@@ -608,6 +706,8 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.ExternalID,
 		&task.ExternalURL,
 		&task.HasPublishedRubric,
+		&task.TopicIsSubtopic,
+		&task.HasKimSubtopics,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

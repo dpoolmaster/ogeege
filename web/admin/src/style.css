@@ -35,6 +35,34 @@
   color: var(--admin-theory-ready-color);
 }
 
+.admin-actions button.admin-topic-button--subtopic {
+  background-color: var(--admin-theory-ready-bg);
+  border-color: var(--admin-theory-ready-border);
+  color: var(--admin-theory-ready-color);
+}
+
+.admin-actions button.admin-topic-button--missing {
+  background-color: var(--admin-status-draft-bg);
+  border-color: var(--admin-status-draft-border);
+  color: var(--admin-status-draft-color);
+}
+
+.admin-actions button.admin-topic-button--subtopic:hover,
+.admin-actions button.admin-topic-button--missing:hover {
+  filter: brightness(0.96);
+}
+
+.admin-actions button.admin-topic-button--subtopic:active,
+.admin-actions button.admin-topic-button--missing:active {
+  filter: brightness(0.9);
+}
+
+.admin-actions button.admin-topic-button--subtopic:focus-visible,
+.admin-actions button.admin-topic-button--missing:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
 body {
   margin: 0;
 }
@@ -1309,6 +1337,17 @@ body {
   align-self: flex-start;
   width: auto;
   max-width: 100%;
+}
+
+.task-dialog__body .admin-form .admin-topic-field__row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+
+.task-dialog__body .admin-form .admin-topic-field__row button {
+  align-self: flex-end;
 }
 
 .task-dialog__body .admin-form .admin-pair {

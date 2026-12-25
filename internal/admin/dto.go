@@ -225,6 +225,25 @@ type reassignTasksResponse struct {
 	Rejected []reassignTaskRejectionResponse `json:"rejected"`
 }
 
+type taskTopicRequest struct {
+	TopicID string `json:"topic_id"`
+}
+
+type taskTopicFormRequest struct {
+	ExamYearID          string   `json:"exam_year_id"`
+	StatementMD         string   `json:"statement_md"`
+	Options             []string `json:"options"`
+	AnswerDisplay       string   `json:"answer_display"`
+	ReferenceSolutionMD string   `json:"reference_solution_md"`
+}
+
+type determineTaskTopicResponse struct {
+	TopicID uuid.UUID `json:"topic_id"`
+	Code    string    `json:"code"`
+	Title   string    `json:"title"`
+	Model   string    `json:"model"`
+}
+
 type taskRequest struct {
 	ExamYearID          string              `json:"exam_year_id" form:"exam_year_id"`
 	KimNumberID         string              `json:"kim_number_id" form:"kim_number_id"`
@@ -451,6 +470,8 @@ type taskResponse struct {
 	ExternalID          string               `json:"external_id"`
 	ExternalURL         string               `json:"external_url"`
 	HasPublishedRubric  bool                 `json:"has_published_rubric"`
+	TopicIsSubtopic     bool                 `json:"topic_is_subtopic"`
+	HasKimSubtopics     bool                 `json:"has_kim_subtopics"`
 	Status              string               `json:"status"`
 	IsPublic            bool                 `json:"is_public"`
 	Version             int                  `json:"version"`
@@ -790,6 +811,8 @@ func toTaskResponse(task *content.Task) taskResponse {
 		AnswerDisplay: task.AnswerDisplay, ReferenceSolutionMD: task.ReferenceSolutionMD,
 		Source: task.Source, SourceRef: task.SourceRef, ExternalID: task.ExternalID, ExternalURL: task.ExternalURL,
 		HasPublishedRubric: task.HasPublishedRubric,
+		TopicIsSubtopic:    task.TopicIsSubtopic,
+		HasKimSubtopics:    task.HasKimSubtopics,
 		Status:             string(task.Status), IsPublic: task.IsPublic, Version: task.Version,
 		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
 		Options: make([]taskOptionResponse, 0, len(task.Options)),

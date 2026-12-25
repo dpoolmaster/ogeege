@@ -251,6 +251,7 @@ func run() error {
 	adminService.SetMetricsProviders(authService, learningService, reviewService, adminAIUsage)
 	adminService.SetSessionInspector(learningService)
 	adminService.SetTextGenerator(aiService)
+	adminService.SetTaskTopicDeterminer(aiService)
 	adminService.SetAICatalog(aiService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)

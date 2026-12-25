@@ -49,6 +49,7 @@ type Repository interface {
 	GetTopic(ctx context.Context, q db.Querier, id uuid.UUID) (*Topic, error)
 	GetTopicByCode(ctx context.Context, q db.Querier, examID uuid.UUID, code string) (*Topic, error)
 	ListTopics(ctx context.Context, q db.Querier, filter TopicFilter) ([]Topic, error)
+	ListExamTopics(ctx context.Context, q db.Querier, examID uuid.UUID) ([]Topic, error)
 	DeleteTopic(ctx context.Context, q db.Querier, id uuid.UUID) error
 	ListSubtopics(ctx context.Context, q db.Querier, parentID uuid.UUID) ([]Topic, error)
 	DeleteSubtopics(ctx context.Context, q db.Querier, parentID uuid.UUID) error
@@ -96,6 +97,8 @@ type Repository interface {
 	CountTasks(ctx context.Context, q db.Querier, filter TaskFilter) (int, error)
 	ListPublicTasks(ctx context.Context, q db.Querier, filter TaskFilter) ([]Task, error)
 	SetTaskStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, isPublic bool, now time.Time) error
+	UpdateTaskTopic(ctx context.Context, q db.Querier, id, topicID uuid.UUID, version int, now time.Time) error
+	ListTaskTopicCandidates(ctx context.Context, q db.Querier, kimNumberID, examID uuid.UUID) ([]TaskTopicCandidate, error)
 	DeleteTask(ctx context.Context, q db.Querier, id uuid.UUID) error
 	CreateTaskVersion(ctx context.Context, q db.Querier, version *TaskVersion) error
 	ListTaskVersions(ctx context.Context, q db.Querier, taskID uuid.UUID) ([]TaskVersion, error)

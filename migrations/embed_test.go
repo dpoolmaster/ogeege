@@ -12,13 +12,31 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 52 {
-		t.Fatalf("версия = %d, ожидалась 52", version)
+	if version != 53 {
+		t.Fatalf("версия = %d, ожидалась 53", version)
 	}
 }
 
 // TestNoCrossSchemaReferences проверяет, что новые миграции не создают
 // Foreign Key на чужую схему. Межсхемная целостность обеспечивается сервисом.
+func TestDetermineTaskTopicMigrationRoutes(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000053_ai_determine_task_topic.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	if !strings.Contains(string(up), "'determine_task_topic'") || !strings.Contains(string(up), "'standard'") {
+		t.Fatalf("UP-миграция не добавляет маршрут standard: %s", up)
+	}
+	down, err := fs.ReadFile(FS, "000053_ai_determine_task_topic.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.operation_routes") ||
+		!strings.Contains(string(down), "'determine_task_topic'") {
+		t.Fatalf("DOWN-миграция не удаляет маршрут: %s", down)
+	}
+}
+
 func TestNoCrossSchemaReferences(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -45,6 +63,7 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "fop-node-topics", file: "000050_fop_node_topics.up.sql", allowed: map[string]bool{"content": true}},
 		{name: "fop-node-topics-topic-code", file: "000051_fop_node_topics_topic_code.up.sql", allowed: map[string]bool{"content": true}},
 		{name: "ai-model-routing", file: "000052_ai_model_routing.up.sql", allowed: map[string]bool{"ai": true}},
+		{name: "ai-determine-task-topic", file: "000053_ai_determine_task_topic.up.sql", allowed: map[string]bool{"ai": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

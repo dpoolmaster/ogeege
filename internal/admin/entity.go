@@ -32,6 +32,41 @@ var ErrIllustrationFailed = errors.New("не удалось сгенериров
 // ErrDrawingNotFound возвращается, когда рисунок для подтверждения не найден.
 var ErrDrawingNotFound = errors.New("рисунок не найден")
 
+// ErrNoTopicCandidates возвращается, когда у номера КИМ задания нет связанных подтем.
+var ErrNoTopicCandidates = errors.New("у номера КИМ нет связанных подтем")
+
+// ErrInvalidTopicSuggestion возвращается, когда модель предложила недопустимую тему.
+var ErrInvalidTopicSuggestion = errors.New("модель предложила недопустимую тему")
+
+// ErrEmptyTopicCatalog возвращается, когда в рубрикаторе трека нет тем для определения.
+var ErrEmptyTopicCatalog = errors.New("в рубрикаторе трека нет тем для определения")
+
+// TaskTopicSuggestion — предложенная моделью тема задания.
+type TaskTopicSuggestion struct {
+	TaskID  uuid.UUID
+	TopicID uuid.UUID
+	Code    string
+	Title   string
+	Model   string
+}
+
+// TaskTopicFormInput содержит данные формы задания для определения темы без КИМ.
+type TaskTopicFormInput struct {
+	ExamYearID          uuid.UUID
+	StatementMD         string
+	Options             []string
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+}
+
+// TaskTopicFormSuggestion — тема, предложенная моделью по форме задания.
+type TaskTopicFormSuggestion struct {
+	TopicID uuid.UUID
+	Code    string
+	Title   string
+	Model   string
+}
+
 // IllustrationInput описывает запрос генерации иллюстрации для теории.
 type IllustrationInput struct {
 	Kind    string

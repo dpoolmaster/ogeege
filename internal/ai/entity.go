@@ -35,15 +35,18 @@ func (s RequestStatus) Valid() bool {
 
 // Коды операций AI и шаблонов промптов.
 const (
-	TemplateCheckExtended        = "check_extended_answer"
-	TemplateExplainError         = "explain_error"
-	TemplateSessionSummary       = "session_summary"
-	TemplatePlanComment          = "plan_comment"
-	TemplateForecastComment      = "forecast_comment"
-	TemplateSuggestAnswer        = "suggest_short_answer"
-	TemplateGenerateTheory       = "generate_theory"
-	TemplateGenerateSubtopics    = "generate_subtopics"
-	TemplateGenerateIllustration = "generate_illustration"
+	TemplateCheckExtended              = "check_extended_answer"
+	TemplateExplainError               = "explain_error"
+	TemplateSessionSummary             = "session_summary"
+	TemplatePlanComment                = "plan_comment"
+	TemplateForecastComment            = "forecast_comment"
+	TemplateSuggestAnswer              = "suggest_short_answer"
+	TemplateGenerateTheory             = "generate_theory"
+	TemplateGenerateSubtopics          = "generate_subtopics"
+	TemplateGenerateIllustration       = "generate_illustration"
+	TemplateDetermineTaskTopic         = "determine_task_topic"
+	TemplateDetermineTaskTopicBranch   = "determine_task_topic_branch"
+	TemplateDetermineTaskTopicSubtopic = "determine_task_topic_subtopic"
 )
 
 // Operations возвращает фиксированный список операций AI в порядке объявления.
@@ -58,6 +61,9 @@ func Operations() []string {
 		TemplateGenerateTheory,
 		TemplateGenerateSubtopics,
 		TemplateGenerateIllustration,
+		TemplateDetermineTaskTopic,
+		TemplateDetermineTaskTopicBranch,
+		TemplateDetermineTaskTopicSubtopic,
 	}
 }
 
@@ -433,4 +439,39 @@ type TestTemplateInput struct {
 type GenerateTextResult struct {
 	Content string
 	Model   string
+}
+
+// TaskTopicCandidate — подтема, которую модель может предложить в качестве темы задания.
+type TaskTopicCandidate struct {
+	Code          string
+	Title         string
+	ParentContext string
+}
+
+// DetermineTaskTopicInput — данные задания и каталог кандидатов для определения темы.
+type DetermineTaskTopicInput struct {
+	UserID              uuid.UUID
+	Subject             string
+	AnswerKind          string
+	TrackTitle          string
+	ExamYear            int
+	KimNumber           int
+	KimAnswerType       string
+	StatementMD         string
+	Options             []string
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+	Difficulty          string
+	Source              string
+	BranchCode          string
+	BranchTitle         string
+	Candidates          []TaskTopicCandidate
+}
+
+// DetermineTaskTopicResult — результат определения темы задания.
+type DetermineTaskTopicResult struct {
+	TopicCode       string
+	Model           string
+	TemplateID      uuid.UUID
+	TemplateVersion int
 }

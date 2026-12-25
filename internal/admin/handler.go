@@ -91,12 +91,15 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/tasks/reassign", h.reassignTasks)
 	group.POST("/tasks/images", h.uploadTaskImage)
 	group.DELETE("/tasks/images", h.deleteTaskImage)
+	group.POST("/tasks/determine-topic", h.determineTaskTopicForm)
 	group.GET("/tasks/:id", h.getTask)
 	group.PATCH("/tasks/:id", h.updateTask)
 	group.DELETE("/tasks/:id", h.deleteTask)
 	group.POST("/tasks/:id/publish", h.publishTask)
 	group.POST("/tasks/:id/archive", h.archiveTask)
 	group.POST("/tasks/:id/draft", h.draftTask)
+	group.POST("/tasks/:id/determine-topic", h.determineTaskTopic)
+	group.PUT("/tasks/:id/topic", h.acceptTaskTopic)
 	group.GET("/tasks/:id/versions", h.listTaskVersions)
 	group.GET("/tasks/:id/attachments", h.listTaskAttachments)
 	group.POST("/tasks/:id/attachments", h.uploadTaskAttachment)
@@ -1365,6 +1368,83 @@ func (h *Handler) draftTask(c *gin.Context) {
 		return
 	}
 	task, err := h.service.DraftTask(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toTaskResponse(task))
+}
+
+func (h *Handler) determineTaskTopic(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	suggestion, err := h.service.DetermineTaskTopic(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, determineTaskTopicResponse{
+		TopicID: suggestion.TopicID, Code: suggestion.Code, Title: suggestion.Title, Model: suggestion.Model,
+	})
+}
+
+func (h *Handler) determineTaskTopicForm(c *gin.Context) {
+	var req taskTopicFormRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := h.parseUUIDField(c, "exam_year_id", req.ExamYearID)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(req.StatementMD) == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"statement_md": "условие задания обязательно"})
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	suggestion, err := h.service.DetermineTaskTopicForm(c.Request.Context(), actor, TaskTopicFormInput{
+		ExamYearID:          examYearID,
+		StatementMD:         req.StatementMD,
+		Options:             req.Options,
+		AnswerDisplay:       req.AnswerDisplay,
+		ReferenceSolutionMD: req.ReferenceSolutionMD,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, determineTaskTopicResponse{
+		TopicID: suggestion.TopicID, Code: suggestion.Code, Title: suggestion.Title, Model: suggestion.Model,
+	})
+}
+
+func (h *Handler) acceptTaskTopic(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req taskTopicRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	topicID, ok := h.parseUUIDField(c, "topic_id", req.TopicID)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	task, err := h.service.AcceptTaskTopic(c.Request.Context(), actor, id, topicID)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -2841,6 +2921,12 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "illustration_failed", err.Error())
 	case errors.Is(err, ErrDrawingNotFound):
 		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Рисунок не найден")
+	case errors.Is(err, ErrNoTopicCandidates):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "no_topic_candidates", err.Error())
+	case errors.Is(err, ErrEmptyTopicCatalog):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "empty_topic_catalog", err.Error())
+	case errors.Is(err, ErrInvalidTopicSuggestion):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "invalid_topic_suggestion", err.Error())
 	case errors.Is(err, content.ErrSubtopicGenerationUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
 	case errors.Is(err, content.ErrTheoryGenerationUnavailable):

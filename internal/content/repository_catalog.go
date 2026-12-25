@@ -241,6 +241,13 @@ ORDER BY id
 LIMIT $5
 `
 
+const listExamTopicsQuery = `
+SELECT ` + topicColumns + `
+FROM content.topics
+WHERE exam_id = $1
+ORDER BY order_index, code, id
+`
+
 const deleteTopicQuery = `DELETE FROM content.topics WHERE id = $1`
 
 const deleteKimTopicsQuery = `DELETE FROM content.kim_topics WHERE kim_number_id = $1`
@@ -379,6 +386,29 @@ func (r *PgRepository) ListTopics(ctx context.Context, q db.Querier, filter Topi
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("прочитать темы: %w", err)
+	}
+
+	return topics, nil
+}
+
+// ListExamTopics возвращает все темы трека в порядке рубрикатора.
+func (r *PgRepository) ListExamTopics(ctx context.Context, q db.Querier, examID uuid.UUID) ([]Topic, error) {
+	rows, err := q.Query(ctx, listExamTopicsQuery, examID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать темы трека: %w", err)
+	}
+	defer rows.Close()
+
+	topics := make([]Topic, 0)
+	for rows.Next() {
+		topic, err := scanTopic(rows)
+		if err != nil {
+			return nil, err
+		}
+		topics = append(topics, *topic)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать темы трека: %w", err)
 	}
 
 	return topics, nil

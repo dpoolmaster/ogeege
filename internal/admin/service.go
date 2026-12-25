@@ -80,6 +80,9 @@ type ContentAdmin interface {
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	CreateTask(ctx context.Context, in content.TaskInput) (*content.Task, error)
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
+	GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*content.TaskTopicData, error)
+	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error)
+	SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (*content.Task, error)
 	ReassignTasksTopic(ctx context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error)
 	PublishTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	ArchiveTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
@@ -239,6 +242,13 @@ type TextGenerator interface {
 	GenerateText(ctx context.Context, operation, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
 }
 
+// TaskTopicDeterminer описывает определение темы задания через AI.
+type TaskTopicDeterminer interface {
+	DetermineTaskTopic(ctx context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error)
+	DetermineTaskTopicBranch(ctx context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error)
+	DetermineTaskTopicSubtopic(ctx context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error)
+}
+
 // SessionInspector описывает read-only просмотр учебных сессий для поддержки.
 type SessionInspector interface {
 	InspectSession(ctx context.Context, sessionID uuid.UUID) (*learning.SessionInspection, error)
@@ -253,6 +263,7 @@ type Service struct {
 	accounts      AccountDeleter
 	prompts       PromptAdmin
 	text          TextGenerator
+	topicAI       TaskTopicDeterminer
 	catalog       AICatalog
 	reviews       ReviewAdmin
 	learning      LearningAdmin
@@ -304,6 +315,11 @@ func (s *Service) SetSessionInspector(inspector SessionInspector) {
 // SetTextGenerator подключает генерацию текста по готовому промпту.
 func (s *Service) SetTextGenerator(generator TextGenerator) {
 	s.text = generator
+}
+
+// SetTaskTopicDeterminer подключает определение темы задания через AI.
+func (s *Service) SetTaskTopicDeterminer(determiner TaskTopicDeterminer) {
+	s.topicAI = determiner
 }
 
 // SetAICatalog подключает управление каталогом AI-провайдеров и моделей.

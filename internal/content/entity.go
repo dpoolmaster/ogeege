@@ -340,6 +340,8 @@ type Task struct {
 	ExternalID          string
 	ExternalURL         string
 	HasPublishedRubric  bool
+	TopicIsSubtopic     bool
+	HasKimSubtopics     bool
 	Status              Status
 	IsPublic            bool
 	ContentHash         []byte
@@ -376,6 +378,32 @@ type TaskVersion struct {
 	SourceRef           string
 	CreatedBy           *uuid.UUID
 	CreatedAt           time.Time
+}
+
+// TaskTopicCandidate — подтема трека, связанная с номером КИМ задания.
+type TaskTopicCandidate struct {
+	ID            uuid.UUID
+	Code          string
+	Title         string
+	NodeType      NodeType
+	ParentContext string
+}
+
+// TaskTopicData содержит данные задания и каталог кандидатов для определения темы.
+type TaskTopicData struct {
+	Task       Task
+	Exam       Exam
+	ExamYear   ExamYear
+	KimNumber  KimNumber
+	Candidates []TaskTopicCandidate
+}
+
+// TaskTopicFormData содержит трек, учебный год и рубрикатор тем для
+// определения темы по данным формы задания без номера КИМ.
+type TaskTopicFormData struct {
+	Exam     Exam
+	ExamYear ExamYear
+	Topics   []Topic
 }
 
 // TaskAttachment — изображение задания.

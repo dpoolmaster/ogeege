@@ -45,7 +45,14 @@ func newFakeRepo() *fakeRepo {
 	}
 }
 
-func (f *fakeRepo) CreateTemplate(context.Context, db.Querier, *Template) error { return nil }
+func (f *fakeRepo) CreateTemplate(_ context.Context, _ db.Querier, template *Template) error {
+	if f.templates == nil {
+		f.templates = make(map[string]*Template)
+	}
+	stored := *template
+	f.templates[template.Code] = &stored
+	return nil
+}
 func (f *fakeRepo) GetTemplate(_ context.Context, _ db.Querier, id uuid.UUID) (*Template, error) {
 	for _, template := range f.templates {
 		if template.ID == id {
@@ -71,7 +78,14 @@ func (f *fakeRepo) ListTemplates(context.Context, db.Querier, TemplateFilter) ([
 func (f *fakeRepo) ArchiveActiveTemplates(context.Context, db.Querier, string, time.Time) error {
 	return nil
 }
-func (f *fakeRepo) SetTemplateStatus(context.Context, db.Querier, uuid.UUID, TemplateStatus, time.Time) error {
+func (f *fakeRepo) SetTemplateStatus(_ context.Context, _ db.Querier, id uuid.UUID, status TemplateStatus, now time.Time) error {
+	for _, template := range f.templates {
+		if template.ID == id {
+			template.Status = status
+			template.UpdatedAt = now
+			return nil
+		}
+	}
 	return nil
 }
 func (f *fakeRepo) LatestTemplateVersion(context.Context, db.Querier, string) (int, error) {
