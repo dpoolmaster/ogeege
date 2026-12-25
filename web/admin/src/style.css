@@ -622,6 +622,16 @@ body {
   background: var(--pico-background-color);
 }
 
+.theory-late-draft {
+  margin: 0 0 0.5rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--admin-status-draft-border);
+  border-radius: var(--pico-border-radius);
+  background-color: var(--admin-status-draft-bg);
+  color: var(--admin-status-draft-color);
+  font-weight: 600;
+}
+
 .theory-topic-bar .admin-form {
   align-items: end;
   margin-bottom: 0;

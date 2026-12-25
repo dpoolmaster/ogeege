@@ -34,6 +34,24 @@ let drawingMetaEpoch = 0
 
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) || null)
 
+// Поздний черновик определяется только по сохранённым версиям темы, а не по
+// выбранной строке или несохранённому тексту редактора.
+const hasLateDraft = computed(() => {
+  let currentPublished = null
+  for (const item of items.value) {
+    if (item.status !== 'published') {
+      continue
+    }
+    if (!currentPublished || item.version > currentPublished.version) {
+      currentPublished = item
+    }
+  }
+  if (!currentPublished || !String(currentPublished.content_md || '').trim()) {
+    return false
+  }
+  return items.value.some((item) => item.status === 'draft' && item.version > currentPublished.version)
+})
+
 const illustrations = computed(() => {
   const item = selected.value
   if (!item || item.status !== 'draft') {
@@ -864,6 +882,7 @@ onBeforeUnmount(() => {
     <h2>Теория</h2>
     <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
     <div ref="topicBar" class="theory-topic-bar">
+      <p v-if="hasLateDraft" class="theory-late-draft" role="status">Есть поздний черновик!</p>
       <form class="admin-form" @submit.prevent="changeTopic">
         <div class="admin-field">
           <span id="theory-topic-label">Тема</span>
