@@ -121,19 +121,22 @@ func TestListExamTopicsQueryOrdersRubricator(t *testing.T) {
 	}
 }
 
-func TestResolveKimNumberForTopicQueryUsesFopLinks(t *testing.T) {
+func TestListTopicKimNumbersQueryUsesFopLinksWithoutRanking(t *testing.T) {
 	for _, fragment := range []string{
 		"FROM content.fop_node_topics AS fnt",
 		"JOIN content.fop_nodes AS n",
 		"WHERE fnt.topic_id = $2",
 		"JOIN content.kim_content_elements AS kce",
-		"WHERE kce.exam_year_id = $1",
-		"WHERE m.matched_codes = (SELECT max(matched_codes) FROM matched)",
-		"ORDER BY t.total_codes ASC, kn.number ASC",
-		"LIMIT 1",
+		"JOIN content.kim_numbers AS kn",
+		"ORDER BY kn.number",
 	} {
-		if !strings.Contains(resolveKimNumberForTopicQuery, fragment) {
-			t.Fatalf("запрос связанного КИМ не содержит %q", fragment)
+		if !strings.Contains(listTopicKimNumbersQuery, fragment) {
+			t.Fatalf("запрос кандидатов КИМ не содержит %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{"coverage_weight", "count(", "DESC"} {
+		if strings.Contains(listTopicKimNumbersQuery, forbidden) {
+			t.Fatalf("запрос кандидатов КИМ не должен содержать %q", forbidden)
 		}
 	}
 }

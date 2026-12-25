@@ -47,6 +47,7 @@ const (
 	TemplateDetermineTaskTopic         = "determine_task_topic"
 	TemplateDetermineTaskTopicBranch   = "determine_task_topic_branch"
 	TemplateDetermineTaskTopicSubtopic = "determine_task_topic_subtopic"
+	TemplateDetermineTaskKim           = "determine_task_kim"
 )
 
 // Operations возвращает фиксированный список операций AI в порядке объявления.
@@ -64,6 +65,7 @@ func Operations() []string {
 		TemplateDetermineTaskTopic,
 		TemplateDetermineTaskTopicBranch,
 		TemplateDetermineTaskTopicSubtopic,
+		TemplateDetermineTaskKim,
 	}
 }
 
@@ -471,6 +473,31 @@ type DetermineTaskTopicInput struct {
 // DetermineTaskTopicResult — результат определения темы задания.
 type DetermineTaskTopicResult struct {
 	TopicCode       string
+	Model           string
+	TemplateID      uuid.UUID
+	TemplateVersion int
+}
+
+// DetermineTaskKimInput — данные задания и кандидаты номеров КИМ по связям ФОП.
+type DetermineTaskKimInput struct {
+	UserID              uuid.UUID
+	Subject             string
+	TrackTitle          string
+	ExamYear            int
+	StatementMD         string
+	Options             []string
+	AnswerDisplay       string
+	ReferenceSolutionMD string
+	SectionCode         string
+	SectionTitle        string
+	TopicCode           string
+	TopicTitle          string
+	CandidateKimNumbers []int
+}
+
+// DetermineTaskKimResult — выбранный моделью номер КИМ.
+type DetermineTaskKimResult struct {
+	KimNumber       int
 	Model           string
 	TemplateID      uuid.UUID
 	TemplateVersion int

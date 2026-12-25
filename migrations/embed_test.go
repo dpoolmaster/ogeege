@@ -12,8 +12,26 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 55 {
-		t.Fatalf("версия = %d, ожидалась 55", version)
+	if version != 56 {
+		t.Fatalf("версия = %d, ожидалась 56", version)
+	}
+}
+
+func TestDetermineTaskKimMigrationRoute(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000056_ai_determine_task_kim.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	if !strings.Contains(string(up), "'determine_task_kim'") || !strings.Contains(string(up), "'standard'") {
+		t.Fatalf("UP-миграция не добавляет маршрут determine_task_kim: %s", up)
+	}
+	down, err := fs.ReadFile(FS, "000056_ai_determine_task_kim.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.operation_routes") ||
+		!strings.Contains(string(down), "'determine_task_kim'") {
+		t.Fatalf("DOWN-миграция не удаляет маршрут: %s", down)
 	}
 }
 

@@ -2928,6 +2928,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "empty_topic_catalog", err.Error())
 	case errors.Is(err, ErrInvalidTopicSuggestion):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "invalid_topic_suggestion", err.Error())
+	case errors.Is(err, ErrInvalidKimSuggestion):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "invalid_kim_suggestion", err.Error())
 	case errors.Is(err, content.ErrSubtopicGenerationUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
 	case errors.Is(err, content.ErrTheoryGenerationUnavailable):

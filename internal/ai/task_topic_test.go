@@ -60,6 +60,7 @@ func TestOperationsIncludeDetermineTaskTopic(t *testing.T) {
 		TemplateDetermineTaskTopic,
 		TemplateDetermineTaskTopicBranch,
 		TemplateDetermineTaskTopicSubtopic,
+		TemplateDetermineTaskKim,
 	} {
 		found := false
 		for _, item := range Operations() {
@@ -114,6 +115,15 @@ func TestSeedAddsDetermineTaskTopicTemplate(t *testing.T) {
 	for _, placeholder := range []string{"{{statement}}", "{{candidates}}", "{{section_code}}", "{{section_title}}"} {
 		if !strings.Contains(subtopic.UserPrompt, placeholder) {
 			t.Fatalf("в промпте выбора подтемы нет %q", placeholder)
+		}
+	}
+	kim := repo.templates[TemplateDetermineTaskKim]
+	if kim == nil || kim.Status != TemplateActive {
+		t.Fatalf("шаблон determine_task_kim = %+v", kim)
+	}
+	for _, placeholder := range []string{"{{statement}}", "{{candidates}}", "{{topic_code}}", "{{topic_title}}", "{{exam_year}}"} {
+		if !strings.Contains(kim.UserPrompt, placeholder) {
+			t.Fatalf("в промпте выбора КИМ нет %q", placeholder)
 		}
 	}
 

@@ -14,25 +14,25 @@ import (
 
 type taskTopicRepo struct {
 	Repository
-	task           *Task
-	options        []TaskOption
-	year           *ExamYear
-	exam           *Exam
-	kim            *KimNumber
-	topics         map[uuid.UUID]*Topic
-	kimLinks       map[string]bool
-	candidates     []TaskTopicCandidate
-	examTopics     []Topic
-	resolvedKim    *TopicKimNumber
-	resolveKimErr  error
-	resolveYearID  uuid.UUID
-	resolveTopicID uuid.UUID
-	resolveCalls   int
-	versions       []*TaskVersion
-	updateCalls    int
-	updatedTopic   uuid.UUID
-	updatedVer     int
-	updatedAt      time.Time
+	task          *Task
+	options       []TaskOption
+	year          *ExamYear
+	exam          *Exam
+	kim           *KimNumber
+	topics        map[uuid.UUID]*Topic
+	kimLinks      map[string]bool
+	candidates    []TaskTopicCandidate
+	examTopics    []Topic
+	kimNumbers    []TopicKimNumber
+	kimNumbersErr error
+	kimYearID     uuid.UUID
+	kimTopicID    uuid.UUID
+	kimCalls      int
+	versions      []*TaskVersion
+	updateCalls   int
+	updatedTopic  uuid.UUID
+	updatedVer    int
+	updatedAt     time.Time
 }
 
 func newTaskTopicRepo() *taskTopicRepo {
@@ -92,17 +92,14 @@ func (r *taskTopicRepo) ListExamTopics(_ context.Context, _ db.Querier, _ uuid.U
 	return r.examTopics, nil
 }
 
-func (r *taskTopicRepo) ResolveKimNumberForTopic(_ context.Context, _ db.Querier, examYearID, topicID uuid.UUID) (*TopicKimNumber, error) {
-	r.resolveCalls++
-	r.resolveYearID = examYearID
-	r.resolveTopicID = topicID
-	if r.resolveKimErr != nil {
-		return nil, r.resolveKimErr
+func (r *taskTopicRepo) ListTopicKimNumbers(_ context.Context, _ db.Querier, examYearID, topicID uuid.UUID) ([]TopicKimNumber, error) {
+	r.kimCalls++
+	r.kimYearID = examYearID
+	r.kimTopicID = topicID
+	if r.kimNumbersErr != nil {
+		return nil, r.kimNumbersErr
 	}
-	if r.resolvedKim == nil {
-		return nil, ErrNotFound
-	}
-	return r.resolvedKim, nil
+	return r.kimNumbers, nil
 }
 
 func (r *taskTopicRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) (*Topic, error) {
@@ -176,32 +173,35 @@ func TestGetTaskTopicFormDataMissingYear(t *testing.T) {
 	}
 }
 
-func TestResolveKimNumberForTopic(t *testing.T) {
+func TestListTopicKimNumbers(t *testing.T) {
 	yearID := uuid.Must(uuid.NewV7())
 	topicID := uuid.Must(uuid.NewV7())
 	kimID := uuid.Must(uuid.NewV7())
 	repo := newTaskTopicRepo()
-	repo.resolvedKim = &TopicKimNumber{KimNumberID: kimID, Number: 18}
+	repo.kimNumbers = []TopicKimNumber{{KimNumberID: kimID, Number: 12}, {KimNumberID: uuid.Must(uuid.NewV7()), Number: 20}}
 	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	kim, err := service.ResolveKimNumberForTopic(context.Background(), yearID, topicID)
+	items, err := service.ListTopicKimNumbers(context.Background(), yearID, topicID)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if kim.KimNumberID != kimID || kim.Number != 18 {
-		t.Fatalf("КИМ = %+v", kim)
+	if len(items) != 2 || items[0].KimNumberID != kimID || items[0].Number != 12 || items[1].Number != 20 {
+		t.Fatalf("КИМ = %+v", items)
 	}
-	if repo.resolveCalls != 1 || repo.resolveYearID != yearID || repo.resolveTopicID != topicID {
+	if repo.kimCalls != 1 || repo.kimYearID != yearID || repo.kimTopicID != topicID {
 		t.Fatalf("вызов репозитория = %+v", repo)
 	}
 }
 
-func TestResolveKimNumberForTopicNotFound(t *testing.T) {
+func TestListTopicKimNumbersEmpty(t *testing.T) {
 	service := NewService(newTaskTopicRepo(), nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	_, err := service.ResolveKimNumberForTopic(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ошибка = %v, ожидалась ErrNotFound", err)
+	items, err := service.ListTopicKimNumbers(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("ожидался пустой список, получено %+v", items)
 	}
 }
 

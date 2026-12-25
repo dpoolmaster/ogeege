@@ -82,7 +82,7 @@ type ContentAdmin interface {
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
 	GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*content.TaskTopicData, error)
 	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error)
-	ResolveKimNumberForTopic(ctx context.Context, examYearID, topicID uuid.UUID) (*content.TopicKimNumber, error)
+	ListTopicKimNumbers(ctx context.Context, examYearID, topicID uuid.UUID) ([]content.TopicKimNumber, error)
 	SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (*content.Task, error)
 	ReassignTasksTopic(ctx context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error)
 	PublishTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
@@ -248,6 +248,7 @@ type TaskTopicDeterminer interface {
 	DetermineTaskTopic(ctx context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error)
 	DetermineTaskTopicBranch(ctx context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error)
 	DetermineTaskTopicSubtopic(ctx context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error)
+	DetermineTaskKim(ctx context.Context, in ai.DetermineTaskKimInput) (*ai.DetermineTaskKimResult, error)
 }
 
 // SessionInspector описывает read-only просмотр учебных сессий для поддержки.

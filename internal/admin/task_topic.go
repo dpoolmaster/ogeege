@@ -240,15 +240,53 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 		Title:   final.Topic.Title,
 		Model:   audit.Model,
 	}
-	kim, kimErr := s.content.ResolveKimNumberForTopic(ctx, in.ExamYearID, final.Topic.ID)
-	if kimErr != nil && !errors.Is(kimErr, content.ErrNotFound) {
+	kimCandidates, kimErr := s.content.ListTopicKimNumbers(ctx, in.ExamYearID, final.Topic.ID)
+	if kimErr != nil {
 		return nil, kimErr
 	}
-	if kim != nil {
-		suggestion.KimNumberID = &kim.KimNumberID
-		suggestion.KimNumber = kim.Number
-		audit.KimNumberID = &kim.KimNumberID
-		audit.KimNumber = kim.Number
+	if len(kimCandidates) > 0 {
+		chosen := kimCandidates[0]
+		if len(kimCandidates) > 1 {
+			numbers := make([]int, 0, len(kimCandidates))
+			for _, candidate := range kimCandidates {
+				numbers = append(numbers, candidate.Number)
+			}
+			kimResult, kimCallErr := s.topicAI.DetermineTaskKim(ctx, ai.DetermineTaskKimInput{
+				UserID:              actor.ID,
+				Subject:             data.Exam.Subject,
+				TrackTitle:          data.Exam.Title,
+				ExamYear:            data.ExamYear.Year,
+				StatementMD:         aiInput.StatementMD,
+				Options:             aiInput.Options,
+				AnswerDisplay:       aiInput.AnswerDisplay,
+				ReferenceSolutionMD: aiInput.ReferenceSolutionMD,
+				SectionCode:         section.Topic.Code,
+				SectionTitle:        section.Topic.Title,
+				TopicCode:           final.Topic.Code,
+				TopicTitle:          final.Topic.Title,
+				CandidateKimNumbers: numbers,
+			})
+			if kimCallErr != nil {
+				return nil, kimCallErr
+			}
+			audit.Model = kimResult.Model
+			suggestion.Model = kimResult.Model
+			found := false
+			for _, candidate := range kimCandidates {
+				if candidate.Number == kimResult.KimNumber {
+					chosen = candidate
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, fmt.Errorf("%w: КИМ %d не входит в список кандидатов", ErrInvalidKimSuggestion, kimResult.KimNumber)
+			}
+		}
+		suggestion.KimNumberID = &chosen.KimNumberID
+		suggestion.KimNumber = chosen.Number
+		audit.KimNumberID = &chosen.KimNumberID
+		audit.KimNumber = chosen.Number
 	}
 
 	return suggestion, nil

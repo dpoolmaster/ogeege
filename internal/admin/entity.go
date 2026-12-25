@@ -41,6 +41,9 @@ var ErrInvalidTopicSuggestion = errors.New("модель предложила н
 // ErrEmptyTopicCatalog возвращается, когда в рубрикаторе трека нет тем для определения.
 var ErrEmptyTopicCatalog = errors.New("в рубрикаторе трека нет тем для определения")
 
+// ErrInvalidKimSuggestion возвращается, когда модель предложила номер КИМ вне списка кандидатов.
+var ErrInvalidKimSuggestion = errors.New("модель предложила недопустимый номер КИМ")
+
 // TaskTopicSuggestion — предложенная моделью тема задания.
 type TaskTopicSuggestion struct {
 	TaskID  uuid.UUID
