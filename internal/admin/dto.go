@@ -1358,6 +1358,124 @@ func toAIUsageResponses(usage []ai.UsageDaily) []aiUsageResponse {
 	return result
 }
 
+type aiProviderRequest struct {
+	Name    string `json:"name" form:"name"`
+	BaseURL string `json:"base_url" form:"base_url"`
+	APIKey  string `json:"api_key" form:"api_key"`
+}
+
+type aiStatusRequest struct {
+	Status string `json:"status" form:"status"`
+}
+
+type aiModelRequest struct {
+	ProviderID      string  `json:"provider_id" form:"provider_id"`
+	DisplayName     string  `json:"display_name" form:"display_name"`
+	ModelName       string  `json:"model_name" form:"model_name"`
+	Temperature     float64 `json:"temperature" form:"temperature"`
+	MaxTokens       int     `json:"max_tokens" form:"max_tokens"`
+	CostPer1KTokens float64 `json:"cost_per_1k_tokens" form:"cost_per_1k_tokens"`
+}
+
+type aiModelRouteItem struct {
+	Role    string  `json:"role"`
+	ModelID *string `json:"model_id"`
+}
+
+type aiModelRoutesRequest struct {
+	Roles []aiModelRouteItem `json:"roles"`
+}
+
+type aiOperationRouteRequest struct {
+	Role string `json:"role" form:"role"`
+}
+
+type aiProviderResponse struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	BaseURL   string    `json:"base_url"`
+	HasAPIKey bool      `json:"has_api_key"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type aiModelResponse struct {
+	ID              uuid.UUID `json:"id"`
+	ProviderID      uuid.UUID `json:"provider_id"`
+	DisplayName     string    `json:"display_name"`
+	ModelName       string    `json:"model_name"`
+	Temperature     float64   `json:"temperature"`
+	MaxTokens       int       `json:"max_tokens"`
+	CostPer1KTokens float64   `json:"cost_per_1k_tokens"`
+	Status          string    `json:"status"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+type aiModelRouteResponse struct {
+	Role    string     `json:"role"`
+	ModelID *uuid.UUID `json:"model_id"`
+}
+
+type aiOperationRouteResponse struct {
+	Operation string `json:"operation"`
+	Role      string `json:"role"`
+}
+
+func toAIProviderResponse(provider *ai.Provider) aiProviderResponse {
+	return aiProviderResponse{
+		ID: provider.ID, Name: provider.Name, BaseURL: provider.BaseURL,
+		HasAPIKey: provider.HasAPIKey, Status: string(provider.Status),
+		CreatedAt: provider.CreatedAt, UpdatedAt: provider.UpdatedAt,
+	}
+}
+
+func toAIProviderResponses(providers []ai.Provider) []aiProviderResponse {
+	result := make([]aiProviderResponse, 0, len(providers))
+	for _, provider := range providers {
+		result = append(result, toAIProviderResponse(&provider))
+	}
+
+	return result
+}
+
+func toAIModelResponse(model *ai.Model) aiModelResponse {
+	return aiModelResponse{
+		ID: model.ID, ProviderID: model.ProviderID, DisplayName: model.DisplayName,
+		ModelName: model.ModelName, Temperature: model.Temperature, MaxTokens: model.MaxTokens,
+		CostPer1KTokens: model.CostPer1KTokens, Status: string(model.Status),
+		CreatedAt: model.CreatedAt, UpdatedAt: model.UpdatedAt,
+	}
+}
+
+func toAIModelResponses(models []ai.Model) []aiModelResponse {
+	result := make([]aiModelResponse, 0, len(models))
+	for _, model := range models {
+		result = append(result, toAIModelResponse(&model))
+	}
+
+	return result
+}
+
+func toAIModelRouteResponses(routes []ai.ModelRoute) []aiModelRouteResponse {
+	result := make([]aiModelRouteResponse, 0, len(routes))
+	for _, route := range routes {
+		result = append(result, aiModelRouteResponse{Role: string(route.Role), ModelID: route.ModelID})
+	}
+
+	return result
+}
+
+func toAIOperationRouteResponses(routes []ai.OperationRoute) []aiOperationRouteResponse {
+	result := make([]aiOperationRouteResponse, 0, len(routes))
+	for _, route := range routes {
+		result = append(result, aiOperationRouteResponse{Operation: route.Operation, Role: string(route.Role)})
+	}
+
+	return result
+}
+
 type kesPreviewRequest struct {
 	ExamYearID string `json:"exam_year_id"`
 }

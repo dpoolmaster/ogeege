@@ -68,21 +68,15 @@ const (
 	BillingProviderOffline  = "offline"
 )
 
-// AIConfig содержит настройки AI-провайдера и маршрутизации черновиков.
+// AIConfig содержит глобальные настройки AI-контура.
 type AIConfig struct {
 	Enabled               bool
-	BaseURL               string
-	APIKey                string
-	Model                 string
 	Timeout               time.Duration
 	MaxRetries            int
-	Temperature           float64
-	MaxTokens             int
 	DailyBudget           float64
 	ConfidenceAutoApprove float64
 	ConfidenceHuman       float64
 	AuditShare            float64
-	CostPer1KTokens       float64
 }
 
 // ReviewConfig содержит настройки очереди ручной проверки.
@@ -258,18 +252,12 @@ type rawConfig struct {
 	NotifyReminderHour       string `env:"NOTIFY_REMINDER_HOUR" env-default:"18"`
 	NotifyReminderInterval   string `env:"NOTIFY_REMINDER_INTERVAL_SECONDS" env-default:"600"`
 	AIEnabled                string `env:"AI_ENABLED" env-default:"false"`
-	AIBaseURL                string `env:"AI_BASE_URL"`
-	AIAPIKey                 string `env:"AI_API_KEY"`
-	AIModel                  string `env:"AI_MODEL"`
 	AITimeoutSeconds         string `env:"AI_TIMEOUT_SECONDS" env-default:"30"`
 	AIMaxRetries             string `env:"AI_MAX_RETRIES" env-default:"2"`
-	AITemperature            string `env:"AI_TEMPERATURE" env-default:"0"`
-	AIMaxTokens              string `env:"AI_MAX_TOKENS" env-default:"100000"`
 	AIDailyBudget            string `env:"AI_DAILY_BUDGET" env-default:"0"`
 	AIConfidenceAutoApprove  string `env:"AI_CONFIDENCE_AUTO_APPROVE" env-default:"0.85"`
 	AIConfidenceHuman        string `env:"AI_CONFIDENCE_HUMAN" env-default:"0.6"`
 	AIAuditShare             string `env:"AI_AUDIT_SHARE" env-default:"0.1"`
-	AICostPer1KTokens        string `env:"AI_COST_PER_1K_TOKENS" env-default:"0"`
 	ReviewSLAHours           string `env:"REVIEW_SLA_HOURS" env-default:"48"`
 	ImportFipiBaseURL        string `env:"IMPORT_FIPI_BASE_URL" env-default:"https://ege.fipi.ru"`
 	ImportFipiOgeBaseURL     string `env:"IMPORT_FIPI_OGE_BASE_URL" env-default:"https://oge.fipi.ru"`
@@ -366,21 +354,8 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	notifyReminderInterval := parseInt(&errs, "NOTIFY_REMINDER_INTERVAL_SECONDS", raw.NotifyReminderInterval, 1, 86400)
 
 	aiEnabled := parseBool(&errs, "AI_ENABLED", raw.AIEnabled)
-	aiBaseURL := optionalString(raw.AIBaseURL, "")
-	aiAPIKey := optionalString(raw.AIAPIKey, "")
-	aiModel := optionalString(raw.AIModel, "")
-	if aiEnabled {
-		aiBaseURL = requireString(&errs, "AI_BASE_URL", raw.AIBaseURL)
-		aiAPIKey = requireString(&errs, "AI_API_KEY", raw.AIAPIKey)
-		aiModel = requireString(&errs, "AI_MODEL", raw.AIModel)
-		if aiBaseURL != "" {
-			validateURL(&errs, "AI_BASE_URL", aiBaseURL)
-		}
-	}
 	aiTimeout := parseInt(&errs, "AI_TIMEOUT_SECONDS", raw.AITimeoutSeconds, 1, 600)
 	aiMaxRetries := parseInt(&errs, "AI_MAX_RETRIES", raw.AIMaxRetries, 0, 5)
-	aiTemperature := parseFloat(&errs, "AI_TEMPERATURE", raw.AITemperature, 0, 2)
-	aiMaxTokens := parseInt(&errs, "AI_MAX_TOKENS", raw.AIMaxTokens, 1, 100000)
 	aiDailyBudget := parseFloat(&errs, "AI_DAILY_BUDGET", raw.AIDailyBudget, 0, 1e9)
 	aiConfidenceAuto := parseFloat(&errs, "AI_CONFIDENCE_AUTO_APPROVE", raw.AIConfidenceAutoApprove, 0, 1)
 	aiConfidenceHuman := parseFloat(&errs, "AI_CONFIDENCE_HUMAN", raw.AIConfidenceHuman, 0, 1)
@@ -388,7 +363,6 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		errs.addf("переменная AI_CONFIDENCE_HUMAN не может быть больше AI_CONFIDENCE_AUTO_APPROVE")
 	}
 	aiAuditShare := parseFloat(&errs, "AI_AUDIT_SHARE", raw.AIAuditShare, 0, 1)
-	aiCostPer1K := parseFloat(&errs, "AI_COST_PER_1K_TOKENS", raw.AICostPer1KTokens, 0, 1e9)
 	reviewSLAHours := parseInt(&errs, "REVIEW_SLA_HOURS", raw.ReviewSLAHours, 1, 8760)
 	importFipiBaseURL := optionalString(raw.ImportFipiBaseURL, "https://ege.fipi.ru")
 	importFipiOgeBaseURL := optionalString(raw.ImportFipiOgeBaseURL, "https://oge.fipi.ru")
@@ -493,18 +467,12 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		},
 		AI: AIConfig{
 			Enabled:               aiEnabled,
-			BaseURL:               aiBaseURL,
-			APIKey:                aiAPIKey,
-			Model:                 aiModel,
 			Timeout:               time.Duration(aiTimeout) * time.Second,
 			MaxRetries:            aiMaxRetries,
-			Temperature:           aiTemperature,
-			MaxTokens:             aiMaxTokens,
 			DailyBudget:           aiDailyBudget,
 			ConfidenceAutoApprove: aiConfidenceAuto,
 			ConfidenceHuman:       aiConfidenceHuman,
 			AuditShare:            aiAuditShare,
-			CostPer1KTokens:       aiCostPer1K,
 		},
 		Review: ReviewConfig{
 			SLAHours: reviewSLAHours,

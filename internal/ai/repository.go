@@ -34,6 +34,26 @@ type Repository interface {
 	UpsertUsage(ctx context.Context, q db.Querier, day time.Time, tokensIn, tokensOut int, cost float64, failed bool) error
 	GetUsage(ctx context.Context, q db.Querier, day time.Time) (*UsageDaily, error)
 	ListUsage(ctx context.Context, q db.Querier, filter UsageFilter) ([]UsageDaily, error)
+
+	CreateProvider(ctx context.Context, q db.Querier, provider *Provider, apiKey string) error
+	GetProvider(ctx context.Context, q db.Querier, id uuid.UUID) (*Provider, error)
+	ListProviders(ctx context.Context, q db.Querier) ([]Provider, error)
+	UpdateProvider(ctx context.Context, q db.Querier, provider *Provider, apiKey string) error
+	SetProviderStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error
+	DeleteProvider(ctx context.Context, q db.Querier, id uuid.UUID) error
+
+	CreateModel(ctx context.Context, q db.Querier, model *Model) error
+	GetModel(ctx context.Context, q db.Querier, id uuid.UUID) (*Model, error)
+	ListModels(ctx context.Context, q db.Querier, providerID *uuid.UUID) ([]Model, error)
+	UpdateModel(ctx context.Context, q db.Querier, model *Model) error
+	SetModelStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error
+	DeleteModel(ctx context.Context, q db.Querier, id uuid.UUID) error
+
+	ListModelRoutes(ctx context.Context, q db.Querier) ([]ModelRoute, error)
+	UpsertModelRoute(ctx context.Context, q db.Querier, route ModelRoute) error
+	ListOperationRoutes(ctx context.Context, q db.Querier) ([]OperationRoute, error)
+	UpsertOperationRoute(ctx context.Context, q db.Querier, route OperationRoute) error
+	ResolveModelForOperation(ctx context.Context, q db.Querier, operation string) (*ResolvedModel, error)
 }
 
 // PgRepository реализует Repository поверх PostgreSQL.
@@ -555,6 +575,439 @@ func scanReview(row rowScanner) (*Review, error) {
 
 type rowScanner interface {
 	Scan(dest ...any) error
+}
+
+const providerColumns = `
+    id,
+    name,
+    base_url,
+    (api_key <> '') AS has_api_key,
+    status,
+    created_at,
+    updated_at
+`
+
+const createProviderQuery = `
+INSERT INTO ai.providers (
+    id, name, base_url, api_key, status, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $6)
+`
+
+const getProviderQuery = `
+SELECT ` + providerColumns + `
+FROM ai.providers
+WHERE id = $1
+`
+
+const listProvidersQuery = `
+SELECT ` + providerColumns + `
+FROM ai.providers
+ORDER BY name, id
+`
+
+const updateProviderQuery = `
+UPDATE ai.providers
+SET name = $2,
+    base_url = $3,
+    api_key = CASE WHEN $4 = '' THEN api_key ELSE $4 END,
+    updated_at = $5
+WHERE id = $1
+`
+
+const setProviderStatusQuery = `
+UPDATE ai.providers
+SET status = $2, updated_at = $3
+WHERE id = $1
+`
+
+const deleteProviderQuery = `
+DELETE FROM ai.providers
+WHERE id = $1
+`
+
+// CreateProvider сохраняет провайдера вместе с ключом доступа.
+func (r *PgRepository) CreateProvider(ctx context.Context, q db.Querier, provider *Provider, apiKey string) error {
+	if _, err := q.Exec(ctx, createProviderQuery,
+		provider.ID, provider.Name, provider.BaseURL, apiKey, string(provider.Status), provider.CreatedAt,
+	); err != nil {
+		return wrapWriteError("создать AI-провайдера", err)
+	}
+
+	return nil
+}
+
+// GetProvider возвращает провайдера по идентификатору без ключа доступа.
+func (r *PgRepository) GetProvider(ctx context.Context, q db.Querier, id uuid.UUID) (*Provider, error) {
+	return scanProvider(q.QueryRow(ctx, getProviderQuery, id))
+}
+
+// ListProviders возвращает всех провайдеров без ключей доступа.
+func (r *PgRepository) ListProviders(ctx context.Context, q db.Querier) ([]Provider, error) {
+	rows, err := q.Query(ctx, listProvidersQuery)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать AI-провайдеров: %w", err)
+	}
+	defer rows.Close()
+
+	var providers []Provider
+	for rows.Next() {
+		provider, err := scanProvider(rows)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, *provider)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать AI-провайдеров: %w", err)
+	}
+
+	return providers, nil
+}
+
+// UpdateProvider изменяет провайдера; пустой apiKey сохраняет прежний ключ.
+func (r *PgRepository) UpdateProvider(ctx context.Context, q db.Querier, provider *Provider, apiKey string) error {
+	if _, err := q.Exec(ctx, updateProviderQuery,
+		provider.ID, provider.Name, provider.BaseURL, apiKey, provider.UpdatedAt,
+	); err != nil {
+		return wrapWriteError("изменить AI-провайдера", err)
+	}
+
+	return nil
+}
+
+// SetProviderStatus меняет статус провайдера.
+func (r *PgRepository) SetProviderStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error {
+	if _, err := q.Exec(ctx, setProviderStatusQuery, id, string(status), now); err != nil {
+		return fmt.Errorf("изменить статус AI-провайдера: %w", err)
+	}
+
+	return nil
+}
+
+// DeleteProvider удаляет провайдера.
+func (r *PgRepository) DeleteProvider(ctx context.Context, q db.Querier, id uuid.UUID) error {
+	if _, err := q.Exec(ctx, deleteProviderQuery, id); err != nil {
+		return fmt.Errorf("удалить AI-провайдера: %w", err)
+	}
+
+	return nil
+}
+
+const modelColumns = `
+    id,
+    provider_id,
+    display_name,
+    model_name,
+    temperature::float8,
+    max_tokens,
+    cost_per_1k_tokens::float8,
+    status,
+    created_at,
+    updated_at
+`
+
+const createModelQuery = `
+INSERT INTO ai.models (
+    id, provider_id, display_name, model_name, temperature, max_tokens,
+    cost_per_1k_tokens, status, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+`
+
+const getModelQuery = `
+SELECT ` + modelColumns + `
+FROM ai.models
+WHERE id = $1
+`
+
+const listModelsQuery = `
+SELECT ` + modelColumns + `
+FROM ai.models
+WHERE ($1::uuid IS NULL OR provider_id = $1)
+ORDER BY display_name, id
+`
+
+const updateModelQuery = `
+UPDATE ai.models
+SET provider_id = $2,
+    display_name = $3,
+    model_name = $4,
+    temperature = $5,
+    max_tokens = $6,
+    cost_per_1k_tokens = $7,
+    updated_at = $8
+WHERE id = $1
+`
+
+const setModelStatusQuery = `
+UPDATE ai.models
+SET status = $2, updated_at = $3
+WHERE id = $1
+`
+
+const deleteModelQuery = `
+DELETE FROM ai.models
+WHERE id = $1
+`
+
+// CreateModel сохраняет модель провайдера.
+func (r *PgRepository) CreateModel(ctx context.Context, q db.Querier, model *Model) error {
+	if _, err := q.Exec(ctx, createModelQuery,
+		model.ID, model.ProviderID, model.DisplayName, model.ModelName, model.Temperature,
+		model.MaxTokens, model.CostPer1KTokens, string(model.Status), model.CreatedAt,
+	); err != nil {
+		return wrapWriteError("создать AI-модель", err)
+	}
+
+	return nil
+}
+
+// GetModel возвращает модель по идентификатору.
+func (r *PgRepository) GetModel(ctx context.Context, q db.Querier, id uuid.UUID) (*Model, error) {
+	return scanModel(q.QueryRow(ctx, getModelQuery, id))
+}
+
+// ListModels возвращает модели, при необходимости только одного провайдера.
+func (r *PgRepository) ListModels(ctx context.Context, q db.Querier, providerID *uuid.UUID) ([]Model, error) {
+	rows, err := q.Query(ctx, listModelsQuery, providerID)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать AI-модели: %w", err)
+	}
+	defer rows.Close()
+
+	var models []Model
+	for rows.Next() {
+		model, err := scanModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, *model)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать AI-модели: %w", err)
+	}
+
+	return models, nil
+}
+
+// UpdateModel изменяет параметры модели.
+func (r *PgRepository) UpdateModel(ctx context.Context, q db.Querier, model *Model) error {
+	if _, err := q.Exec(ctx, updateModelQuery,
+		model.ID, model.ProviderID, model.DisplayName, model.ModelName, model.Temperature,
+		model.MaxTokens, model.CostPer1KTokens, model.UpdatedAt,
+	); err != nil {
+		return wrapWriteError("изменить AI-модель", err)
+	}
+
+	return nil
+}
+
+// SetModelStatus меняет статус модели.
+func (r *PgRepository) SetModelStatus(ctx context.Context, q db.Querier, id uuid.UUID, status Status, now time.Time) error {
+	if _, err := q.Exec(ctx, setModelStatusQuery, id, string(status), now); err != nil {
+		return fmt.Errorf("изменить статус AI-модели: %w", err)
+	}
+
+	return nil
+}
+
+// DeleteModel удаляет модель.
+func (r *PgRepository) DeleteModel(ctx context.Context, q db.Querier, id uuid.UUID) error {
+	if _, err := q.Exec(ctx, deleteModelQuery, id); err != nil {
+		return fmt.Errorf("удалить AI-модель: %w", err)
+	}
+
+	return nil
+}
+
+const listModelRoutesQuery = `
+SELECT role, model_id
+FROM ai.model_routes
+ORDER BY CASE role WHEN 'standard' THEN 0 WHEN 'complex' THEN 1 WHEN 'image' THEN 2 ELSE 3 END
+`
+
+const upsertModelRouteQuery = `
+INSERT INTO ai.model_routes (role, model_id)
+VALUES ($1, $2)
+ON CONFLICT (role) DO UPDATE SET model_id = EXCLUDED.model_id
+`
+
+// ListModelRoutes возвращает три роли маршрутов.
+func (r *PgRepository) ListModelRoutes(ctx context.Context, q db.Querier) ([]ModelRoute, error) {
+	rows, err := q.Query(ctx, listModelRoutesQuery)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать роли маршрутов AI: %w", err)
+	}
+	defer rows.Close()
+
+	var routes []ModelRoute
+	for rows.Next() {
+		var (
+			role    string
+			modelID *uuid.UUID
+		)
+		if err := rows.Scan(&role, &modelID); err != nil {
+			return nil, fmt.Errorf("прочитать роль маршрута AI: %w", err)
+		}
+		routes = append(routes, ModelRoute{Role: RouteRole(role), ModelID: modelID})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать роли маршрутов AI: %w", err)
+	}
+
+	return routes, nil
+}
+
+// UpsertModelRoute сохраняет модель роли маршрута.
+func (r *PgRepository) UpsertModelRoute(ctx context.Context, q db.Querier, route ModelRoute) error {
+	if _, err := q.Exec(ctx, upsertModelRouteQuery, string(route.Role), route.ModelID); err != nil {
+		return wrapWriteError("сохранить роль маршрута AI", err)
+	}
+
+	return nil
+}
+
+const listOperationRoutesQuery = `
+SELECT operation, role
+FROM ai.operation_routes
+ORDER BY operation
+`
+
+const upsertOperationRouteQuery = `
+INSERT INTO ai.operation_routes (operation, role)
+VALUES ($1, $2)
+ON CONFLICT (operation) DO UPDATE SET role = EXCLUDED.role
+`
+
+// ListOperationRoutes возвращает назначения ролей операциям.
+func (r *PgRepository) ListOperationRoutes(ctx context.Context, q db.Querier) ([]OperationRoute, error) {
+	rows, err := q.Query(ctx, listOperationRoutesQuery)
+	if err != nil {
+		return nil, fmt.Errorf("выбрать операции AI: %w", err)
+	}
+	defer rows.Close()
+
+	var routes []OperationRoute
+	for rows.Next() {
+		var route OperationRoute
+		if err := rows.Scan(&route.Operation, &route.Role); err != nil {
+			return nil, fmt.Errorf("прочитать операцию AI: %w", err)
+		}
+		routes = append(routes, route)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать операции AI: %w", err)
+	}
+
+	return routes, nil
+}
+
+// UpsertOperationRoute сохраняет роль операции AI.
+func (r *PgRepository) UpsertOperationRoute(ctx context.Context, q db.Querier, route OperationRoute) error {
+	if _, err := q.Exec(ctx, upsertOperationRouteQuery, route.Operation, string(route.Role)); err != nil {
+		return wrapWriteError("сохранить роль операции AI", err)
+	}
+
+	return nil
+}
+
+const resolveModelForOperationQuery = `
+WITH requested AS (
+    SELECT COALESCE(
+        (SELECT role FROM ai.operation_routes WHERE operation = $1),
+        'standard'
+    ) AS role
+)
+SELECT
+    r.role,
+    m.id,
+    m.provider_id,
+    m.display_name,
+    m.model_name,
+    m.temperature::float8,
+    m.max_tokens,
+    m.cost_per_1k_tokens::float8,
+    m.status,
+    m.created_at,
+    m.updated_at,
+    p.id,
+    p.name,
+    p.base_url,
+    p.api_key,
+    (p.api_key <> ''),
+    p.status,
+    p.created_at,
+    p.updated_at
+FROM requested req
+JOIN ai.model_routes r ON r.role IN (req.role, 'standard')
+JOIN ai.models m ON m.id = r.model_id AND m.status = 'active'
+JOIN ai.providers p ON p.id = m.provider_id AND p.status = 'active'
+ORDER BY CASE WHEN r.role = req.role THEN 0 ELSE 1 END
+LIMIT 1
+`
+
+// ResolveModelForOperation выбирает активную модель по цепочке
+// «операция → роль → модель» с резервным переходом на standard.
+func (r *PgRepository) ResolveModelForOperation(ctx context.Context, q db.Querier, operation string) (*ResolvedModel, error) {
+	var (
+		resolved ResolvedModel
+		role     string
+		apiKey   string
+		hasKey   bool
+	)
+	err := q.QueryRow(ctx, resolveModelForOperationQuery, operation).Scan(
+		&role,
+		&resolved.Model.ID, &resolved.Model.ProviderID, &resolved.Model.DisplayName,
+		&resolved.Model.ModelName, &resolved.Model.Temperature, &resolved.Model.MaxTokens,
+		&resolved.Model.CostPer1KTokens, &resolved.Model.Status, &resolved.Model.CreatedAt,
+		&resolved.Model.UpdatedAt,
+		&resolved.Provider.ID, &resolved.Provider.Name, &resolved.Provider.BaseURL,
+		&apiKey, &hasKey, &resolved.Provider.Status, &resolved.Provider.CreatedAt,
+		&resolved.Provider.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotConfigured
+	}
+	if err != nil {
+		return nil, fmt.Errorf("выбрать модель AI по операции: %w", err)
+	}
+	resolved.Role = RouteRole(role)
+	resolved.Provider.HasAPIKey = hasKey
+	resolved.APIKey = apiKey
+
+	return &resolved, nil
+}
+
+func scanProvider(row rowScanner) (*Provider, error) {
+	var provider Provider
+	err := row.Scan(
+		&provider.ID, &provider.Name, &provider.BaseURL, &provider.HasAPIKey,
+		&provider.Status, &provider.CreatedAt, &provider.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("прочитать AI-провайдера: %w", err)
+	}
+
+	return &provider, nil
+}
+
+func scanModel(row rowScanner) (*Model, error) {
+	var model Model
+	err := row.Scan(
+		&model.ID, &model.ProviderID, &model.DisplayName, &model.ModelName,
+		&model.Temperature, &model.MaxTokens, &model.CostPer1KTokens,
+		&model.Status, &model.CreatedAt, &model.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("прочитать AI-модель: %w", err)
+	}
+
+	return &model, nil
 }
 
 const (

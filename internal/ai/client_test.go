@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -27,13 +28,20 @@ func response(status int, body string) *http.Response {
 
 func testClient(handler roundTripFunc) *Client {
 	return NewClient(ClientOptions{
-		BaseURL:    "https://provider.test/v1",
-		APIKey:     "secret",
-		Model:      "test-model",
 		Timeout:    time.Second,
 		MaxRetries: 2,
 		HTTPClient: &http.Client{Transport: handler},
 	})
+}
+
+func testParams() ChatParams {
+	return ChatParams{
+		BaseURL:     "https://provider.test/v1",
+		APIKey:      "secret",
+		Model:       "test-model",
+		Temperature: 0.2,
+		MaxTokens:   2000,
+	}
 }
 
 func TestClientChatSuccess(t *testing.T) {
@@ -44,10 +52,21 @@ func TestClientChatSuccess(t *testing.T) {
 		if request.Header.Get("Authorization") != "Bearer secret" {
 			t.Fatalf("нет авторизации")
 		}
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			t.Fatalf("прочитать тело: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("разобрать тело: %v", err)
+		}
+		if payload["model"] != "test-model" || payload["temperature"] != 0.2 || payload["max_tokens"] != float64(2000) {
+			t.Fatalf("параметры запроса = %+v", payload)
+		}
 		return response(http.StatusOK, `{"model":"m","choices":[{"message":{"content":"{\"ok\":true}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`), nil
 	})
 
-	result, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, true)
+	result, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, true)
 	if err != nil {
 		t.Fatalf("ошибка: %v", err)
 	}
@@ -65,7 +84,7 @@ func TestClientRetriesTemporaryError(t *testing.T) {
 		return response(http.StatusOK, `{"choices":[{"message":{"content":"ok"}}]}`), nil
 	})
 
-	result, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	result, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, false)
 	if err != nil {
 		t.Fatalf("ошибка: %v", err)
 	}
@@ -79,7 +98,7 @@ func TestClientTemporaryErrorAfterRetries(t *testing.T) {
 		return response(http.StatusBadGateway, `upstream`), nil
 	})
 
-	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	_, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, false)
 	var clientErr *ClientError
 	if !errors.As(err, &clientErr) || !clientErr.Temporary {
 		t.Fatalf("ожидалась временная ошибка, получено %v", err)
@@ -88,7 +107,6 @@ func TestClientTemporaryErrorAfterRetries(t *testing.T) {
 
 func TestClientTimeoutIsTemporary(t *testing.T) {
 	client := NewClient(ClientOptions{
-		BaseURL: "https://provider.test/v1",
 		Timeout: 10 * time.Millisecond,
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			<-request.Context().Done()
@@ -97,7 +115,7 @@ func TestClientTimeoutIsTemporary(t *testing.T) {
 		})},
 	})
 
-	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	_, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, false)
 	var clientErr *ClientError
 	if !errors.As(err, &clientErr) || !clientErr.Temporary || !clientErr.Timeout {
 		t.Fatalf("ожидалась временная ошибка таймаута, получено %v", err)
@@ -107,7 +125,6 @@ func TestClientTimeoutIsTemporary(t *testing.T) {
 func TestClientTimeoutCoversAllAttempts(t *testing.T) {
 	var attempts atomic.Int32
 	client := NewClient(ClientOptions{
-		BaseURL:    "https://provider.test/v1",
 		Timeout:    50 * time.Millisecond,
 		MaxRetries: 2,
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -119,7 +136,7 @@ func TestClientTimeoutCoversAllAttempts(t *testing.T) {
 	})
 
 	started := time.Now()
-	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	_, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, false)
 	elapsed := time.Since(started)
 
 	var clientErr *ClientError
@@ -139,10 +156,9 @@ func TestClientTimeoutCoversAllAttempts(t *testing.T) {
 func TestClientRepeatsAfterTimeoutNotExhausted(t *testing.T) {
 	var attempts atomic.Int32
 	client := NewClient(ClientOptions{
-		BaseURL:    "https://provider.test/v1",
 		Timeout:    time.Second,
 		MaxRetries: 2,
-		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			if attempts.Add(1) == 1 {
 				return nil, context.DeadlineExceeded
 			}
@@ -150,7 +166,7 @@ func TestClientRepeatsAfterTimeoutNotExhausted(t *testing.T) {
 		})},
 	})
 
-	result, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, false)
+	result, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, false)
 	if err != nil {
 		t.Fatalf("ошибка: %v", err)
 	}
@@ -164,7 +180,7 @@ func TestClientDetectsUnsupportedResponseFormat(t *testing.T) {
 		return response(http.StatusBadRequest, `{"error":"response_format is not supported"}`), nil
 	})
 
-	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "привет"}}, true)
+	_, err := client.Chat(context.Background(), testParams(), []Message{{Role: "user", Content: "привет"}}, true)
 	var clientErr *ClientError
 	if !errors.As(err, &clientErr) || !clientErr.UnsupportedJSON {
 		t.Fatalf("ожидалась неподдерживаемая схема, получено %v", err)

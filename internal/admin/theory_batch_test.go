@@ -281,7 +281,7 @@ type batchGenerator struct {
 	handler func(call int, prompt string) (*ai.GenerateTextResult, error)
 }
 
-func (g *batchGenerator) GenerateText(_ context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
+func (g *batchGenerator) GenerateText(_ context.Context, operation, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
 	g.mu.Lock()
 	call := len(g.prompts) + 1
 	g.prompts = append(g.prompts, prompt)

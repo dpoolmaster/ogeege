@@ -140,6 +140,37 @@ CSRF включается глобально в `httpserver.NewRouter` для в
 
 Срок записи ответа для `POST /api/admin/tools/drawings` равен `AI_TIMEOUT_SECONDS + MPOST_TIMEOUT_SECONDS` плюс запас: синхронный сценарий ждёт модель и MetaPost.
 
+## AI-контур: настройка после деплоя и откат
+
+Провайдеры и модели AI перенесены из `.env` в базу данных. Миграция `000052_ai_model_routing` создаёт таблицы `ai.providers`, `ai.models`, `ai.model_routes` и `ai.operation_routes` и заполняет три роли (`standard`, `complex`, `image`) с пустой моделью и девять операций с назначениями по умолчанию (`check_extended_answer` → `complex`, `generate_illustration` → `image`, остальные → `standard`).
+
+Удалённые переменные `.env`: `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_TEMPERATURE`, `AI_MAX_TOKENS`, `AI_COST_PER_1K_TOKENS`. Они больше не читаются и могут временно оставаться в окружении без эффекта. Глобальные `AI_ENABLED`, `AI_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_DAILY_BUDGET`, `AI_CONFIDENCE_AUTO_APPROVE`, `AI_CONFIDENCE_HUMAN`, `AI_AUDIT_SHARE` остаются в конфигурации.
+
+API управления каталогом (только администратор, CSRF обязателен на изменяющих запросах):
+
+- `GET/POST /api/admin/ai/providers`, `GET/PATCH/DELETE /api/admin/ai/providers/{id}`, `POST /api/admin/ai/providers/{id}/status`;
+- `GET/POST /api/admin/ai/models`, `GET/PATCH/DELETE /api/admin/ai/models/{id}`, `POST /api/admin/ai/models/{id}/status`;
+- `GET/PUT /api/admin/ai/model-routes`;
+- `GET /api/admin/ai/operation-routes`, `PUT /api/admin/ai/operation-routes/{operation}`.
+
+Ключ провайдера не возвращается API (только `has_api_key`), не пишется в аудит и журнал AI; при изменении провайдера пустое поле `api_key` сохраняет прежний ключ. Конфликты ссылочной целостности при отключении и удалении возвращают HTTP 409 с перечнем связанных моделей или ролей.
+
+Порядок настройки после деплоя:
+
+1. Применить миграции (`go run ./cmd/migrate up`) и выкатить код. До настройки каталога AI считается ненастроенным: учебный цикл работает без обращения к провайдеру, развёрнутые ответы уходят в очередь методиста.
+2. Убедиться, что `AI_ENABLED=true` и при необходимости задать `AI_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_DAILY_BUDGET`.
+3. Войти администратором и открыть `/admin/ai-models`.
+4. Создать провайдера: имя, абсолютный `base_url` OpenAI-совместимого endpoint, ключ доступа.
+5. Создать модели с отображаемым именем, именем модели, температурой, лимитом токенов и стоимостью за 1K токенов.
+6. Назначить активную модель роли `standard` (обязательно). При необходимости назначить отдельные модели ролям `complex` и `image`; если они не заданы, используется модель `standard`. Проверить таблицу операций.
+7. Проверить генерацию теории/подтем/рисунка и журнал AI: в записи должны появиться фактическое имя модели и стоимость по её тарифу. Изменения действуют без перезапуска.
+
+Откат:
+
+1. Вернуть в `.env` прежние `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` и параметры `AI_TEMPERATURE`, `AI_MAX_TOKENS`, `AI_COST_PER_1K_TOKENS` (при `AI_ENABLED=true` старая версия требует их при старте). Ключи и параметры моделей предварительно сохранить из раздела «Модели AI».
+2. Откатить код сервера.
+3. Применить `go run ./cmd/migrate down 1`: удаляются таблицы `ai.operation_routes`, `ai.model_routes`, `ai.models`, `ai.providers` (каталог провайдеров и моделей теряется). Журнал `ai.requests`, черновики `ai.reviews` и суточная статистика `ai.usage_daily` сохраняются.
+
 ## Платёжные окружения и провайдеры
 
 Платёжный сценарий работает в трёх окружениях, которые должны быть разделены базами данных:

@@ -31,13 +31,15 @@ type fakeReply struct {
 }
 
 type fakeGenerator struct {
-	result  *ai.GenerateTextResult
-	err     error
-	replies []fakeReply
-	prompts []string
+	result     *ai.GenerateTextResult
+	err        error
+	replies    []fakeReply
+	prompts    []string
+	operations []string
 }
 
-func (g *fakeGenerator) GenerateText(_ context.Context, prompt string, _ uuid.UUID) (*ai.GenerateTextResult, error) {
+func (g *fakeGenerator) GenerateText(_ context.Context, operation, prompt string, _ uuid.UUID) (*ai.GenerateTextResult, error) {
+	g.operations = append(g.operations, operation)
 	g.prompts = append(g.prompts, prompt)
 	if len(g.replies) > 0 {
 		reply := g.replies[0]
@@ -292,6 +294,9 @@ func TestGenerate(t *testing.T) {
 
 		if len(generator.prompts) != 1 || !strings.Contains(generator.prompts[0], "Дан треугольник ABC") {
 			t.Fatalf("промпт = %v", generator.prompts)
+		}
+		if len(generator.operations) != 1 || generator.operations[0] != ai.TemplateGenerateIllustration {
+			t.Fatalf("операция = %v", generator.operations)
 		}
 		if strings.Contains(generator.prompts[0], promptPlaceholder) {
 			t.Fatalf("плейсхолдер не заменён: %q", generator.prompts[0])
@@ -660,6 +665,7 @@ func TestGenerateDrawingDoesNotRetrySystemErrors(t *testing.T) {
 			wantErr error
 		}{
 			{name: "модель отключена", err: ai.ErrDisabled, wantErr: ErrAIUnavailable},
+			{name: "AI не настроен", err: ai.ErrNotConfigured, wantErr: ErrAIUnavailable},
 			{name: "таймаут", err: ai.ErrTimeout, wantErr: ErrAITimeout},
 			{name: "бюджет", err: ai.ErrBudgetExhausted, wantErr: ErrAIBudget},
 			{name: "недоступна", err: errors.New("network error"), wantErr: ErrAIUnavailable},

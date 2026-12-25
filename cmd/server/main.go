@@ -101,18 +101,10 @@ func run() error {
 	contentRepo := content.NewPgRepository()
 	contentService := content.NewService(contentRepo, pool, txManager, clk, nil, logger)
 
-	var aiClient *ai.Client
-	if cfg.AI.Enabled {
-		aiClient = ai.NewClient(ai.ClientOptions{
-			BaseURL:     cfg.AI.BaseURL,
-			APIKey:      cfg.AI.APIKey,
-			Model:       cfg.AI.Model,
-			Temperature: cfg.AI.Temperature,
-			MaxTokens:   cfg.AI.MaxTokens,
-			Timeout:     cfg.AI.Timeout,
-			MaxRetries:  cfg.AI.MaxRetries,
-		})
-	}
+	aiClient := ai.NewClient(ai.ClientOptions{
+		Timeout:    cfg.AI.Timeout,
+		MaxRetries: cfg.AI.MaxRetries,
+	})
 	aiService := ai.NewService(ai.NewPgRepository(), pool, txManager, clk, aiClient, cfg.AI, logger)
 	contentService.SetAIBudget(aiService)
 	contentService.SetKesLoader(fipi.NewKesLoader(
@@ -258,6 +250,7 @@ func run() error {
 	adminService.SetMetricsProviders(authService, learningService, reviewService, adminAIUsage)
 	adminService.SetSessionInspector(learningService)
 	adminService.SetTextGenerator(aiService)
+	adminService.SetAICatalog(aiService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
 	reminderWorker := learning.NewReminderWorker(learningService, cfg.Notify.ReminderInterval, logger)

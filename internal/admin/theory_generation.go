@@ -54,7 +54,7 @@ func (s *Service) generateTheoryText(ctx context.Context, actor Actor, topicID u
 }
 
 func (s *Service) generateTheoryAttempt(ctx context.Context, actor Actor, topicID uuid.UUID, prompt *content.TheoryPrompt, promptText string) (*ai.GenerateTextResult, string, error) {
-	result, err := s.text.GenerateText(ctx, promptText, actor.ID)
+	result, err := s.text.GenerateText(ctx, ai.TemplateGenerateTheory, promptText, actor.ID)
 	if err != nil {
 		return nil, "", err
 	}

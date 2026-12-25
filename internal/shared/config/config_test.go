@@ -358,6 +358,27 @@ func TestLoadFromEnv(t *testing.T) {
 			errContains: []string{"YOOKASSA_RETURN_URL", "URL"},
 		},
 		{
+			name: "удалённые переменные провайдера AI игнорируются",
+			override: map[string]string{
+				"AI_ENABLED":            "true",
+				"AI_BASE_URL":           "not-a-url",
+				"AI_API_KEY":            "",
+				"AI_MODEL":              "",
+				"AI_TEMPERATURE":        "99",
+				"AI_MAX_TOKENS":         "0",
+				"AI_COST_PER_1K_TOKENS": "-1",
+			},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if !cfg.AI.Enabled {
+					t.Fatal("AI_ENABLED должен читаться")
+				}
+				if cfg.AI.Timeout.String() != "30s" || cfg.AI.MaxRetries != 2 {
+					t.Fatalf("глобальные настройки AI = %s/%d", cfg.AI.Timeout, cfg.AI.MaxRetries)
+				}
+			},
+		},
+		{
 			name:     "свои настройки MetaPost",
 			override: map[string]string{"MPOST_PATH": "/usr/local/bin/mpost", "MPOST_TIMEOUT_SECONDS": "45"},
 			check: func(t *testing.T, cfg *Config) {

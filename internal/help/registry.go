@@ -34,6 +34,7 @@ var sections = []Section{
 	{ID: "admin-year-transition", Title: "Переход на новый год", File: "docs/admin-year-transition.md", Roles: adminRoles()},
 	{ID: "admin-prompts", Title: "Промпты", File: "docs/admin-prompts.md", Roles: contentRoles()},
 	{ID: "admin-ai", Title: "Журнал AI", File: "docs/admin-ai.md", Roles: contentRoles()},
+	{ID: "admin-ai-models", Title: "Модели AI", File: "docs/admin-ai-models.md", Roles: adminRoles()},
 	{ID: "admin-reviews", Title: "Очередь проверки", File: "docs/admin-reviews.md", Roles: contentRoles()},
 	{ID: "admin-sessions", Title: "Инспектор сессии", File: "docs/admin-sessions.md", Roles: contentRoles()},
 	{ID: "admin-metrics", Title: "Метрики", File: "docs/admin-metrics.md", Roles: contentRoles()},

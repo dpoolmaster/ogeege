@@ -40,12 +40,17 @@ func TestRegistryCompleteness(t *testing.T) {
 		})
 	}
 
-	if len(seen) != 26 {
-		t.Fatalf("разделов в реестре = %d, ожидалось 26", len(seen))
+	if len(seen) != 27 {
+		t.Fatalf("разделов в реестре = %d, ожидалось 27", len(seen))
 	}
 	if section, ok := Lookup("admin-kim-fop"); !ok {
 		t.Fatal("раздел admin-kim-fop не зарегистрирован")
 	} else if section.Title != "Связи КИМ и ФОП" || len(section.Roles) != 2 {
 		t.Fatalf("раздел admin-kim-fop = %+v", section)
+	}
+	if section, ok := Lookup("admin-ai-models"); !ok {
+		t.Fatal("раздел admin-ai-models не зарегистрирован")
+	} else if section.Title != "Модели AI" || len(section.Roles) != 1 || section.Roles[0] != "admin" {
+		t.Fatalf("раздел admin-ai-models = %+v", section)
 	}
 }

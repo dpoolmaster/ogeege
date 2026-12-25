@@ -59,6 +59,8 @@ func TestHandlerGet(t *testing.T) {
 		{name: "родитель запрашивает справку связей КИМ и ФОП", user: &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleParent, Status: auth.StatusActive}, path: "/api/help/admin-kim-fop", wantStatus: http.StatusForbidden},
 		{name: "неизвестный раздел", user: methodist, path: "/api/help/unknown", wantStatus: http.StatusNotFound},
 		{name: "методист запрашивает справку пользователей", user: methodist, path: "/api/help/admin-users", wantStatus: http.StatusForbidden},
+		{name: "администратор открывает справку моделей AI", user: admin, path: "/api/help/admin-ai-models", wantStatus: http.StatusOK},
+		{name: "методист запрашивает справку моделей AI", user: methodist, path: "/api/help/admin-ai-models", wantStatus: http.StatusForbidden},
 		{name: "неаутентифицированный запрос", user: nil, path: "/api/help/admin-tasks", wantStatus: http.StatusUnauthorized},
 	}
 

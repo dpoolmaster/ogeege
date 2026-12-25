@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -128,5 +129,140 @@ func TestRepositoryIntegration(t *testing.T) {
 	}
 	if usage.Cost != before.Cost+0.5 {
 		t.Fatalf("стоимость = %v, ожидалось %v", usage.Cost, before.Cost+0.5)
+	}
+
+	initialRoutes, err := repo.ListModelRoutes(ctx, tx)
+	if err != nil || len(initialRoutes) != 3 {
+		t.Fatalf("начальные роли = %+v, ошибка = %v", initialRoutes, err)
+	}
+	operationRoutes, err := repo.ListOperationRoutes(ctx, tx)
+	if err != nil || len(operationRoutes) != len(Operations()) {
+		t.Fatalf("начальные операции = %d, ошибка = %v", len(operationRoutes), err)
+	}
+
+	provider := &Provider{
+		ID: uuid.Must(uuid.NewV7()), Name: "it-provider-" + uuid.Must(uuid.NewV7()).String(),
+		BaseURL: "https://api.example.test/v1", Status: StatusActive, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := repo.CreateProvider(ctx, tx, provider, "integration-secret"); err != nil {
+		t.Fatalf("создать провайдера: %v", err)
+	}
+	loadedProvider, err := repo.GetProvider(ctx, tx, provider.ID)
+	if err != nil || !loadedProvider.HasAPIKey {
+		t.Fatalf("провайдер = %+v, ошибка = %v", loadedProvider, err)
+	}
+	providers, err := repo.ListProviders(ctx, tx)
+	if err != nil {
+		t.Fatalf("список провайдеров: %v", err)
+	}
+	foundProvider := false
+	for _, item := range providers {
+		if item.ID == provider.ID {
+			foundProvider = true
+		}
+	}
+	if !foundProvider {
+		t.Fatalf("провайдер не найден в списке: %+v", providers)
+	}
+
+	provider.Name = "it-provider-updated"
+	provider.UpdatedAt = now.Add(time.Minute)
+	if err := repo.UpdateProvider(ctx, tx, provider, ""); err != nil {
+		t.Fatalf("изменить провайдера: %v", err)
+	}
+	if err := repo.SetProviderStatus(ctx, tx, provider.ID, StatusDisabled, now); err != nil {
+		t.Fatalf("отключить провайдера: %v", err)
+	}
+	if err := repo.SetProviderStatus(ctx, tx, provider.ID, StatusActive, now); err != nil {
+		t.Fatalf("включить провайдера: %v", err)
+	}
+
+	model := &Model{
+		ID: uuid.Must(uuid.NewV7()), ProviderID: provider.ID, DisplayName: "Интеграционная модель",
+		ModelName: "it-model", Temperature: 0.3, MaxTokens: 2048, CostPer1KTokens: 1.5,
+		Status: StatusActive, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := repo.CreateModel(ctx, tx, model); err != nil {
+		t.Fatalf("создать модель: %v", err)
+	}
+	loadedModel, err := repo.GetModel(ctx, tx, model.ID)
+	if err != nil || loadedModel.ModelName != model.ModelName || loadedModel.CostPer1KTokens != 1.5 {
+		t.Fatalf("модель = %+v, ошибка = %v", loadedModel, err)
+	}
+	models, err := repo.ListModels(ctx, tx, &provider.ID)
+	if err != nil || len(models) != 1 {
+		t.Fatalf("модели провайдера = %+v, ошибка = %v", models, err)
+	}
+	model.DisplayName = "Обновлённая модель"
+	model.Temperature = 0.7
+	model.MaxTokens = 4096
+	model.UpdatedAt = now.Add(time.Minute)
+	if err := repo.UpdateModel(ctx, tx, model); err != nil {
+		t.Fatalf("изменить модель: %v", err)
+	}
+	if err := repo.SetModelStatus(ctx, tx, model.ID, StatusDisabled, now); err != nil {
+		t.Fatalf("отключить модель: %v", err)
+	}
+	if err := repo.SetModelStatus(ctx, tx, model.ID, StatusActive, now); err != nil {
+		t.Fatalf("включить модель: %v", err)
+	}
+
+	standardRoute := ModelRoute{Role: RoleStandard, ModelID: &model.ID}
+	if err := repo.UpsertModelRoute(ctx, tx, standardRoute); err != nil {
+		t.Fatalf("назначить роль standard: %v", err)
+	}
+	if err := repo.UpsertOperationRoute(ctx, tx, OperationRoute{Operation: TemplateCheckExtended, Role: RoleComplex}); err != nil {
+		t.Fatalf("назначить роль операции: %v", err)
+	}
+	resolved, err := repo.ResolveModelForOperation(ctx, tx, TemplateCheckExtended)
+	if err != nil {
+		t.Fatalf("выбрать модель: %v", err)
+	}
+	if resolved.Model.ID != model.ID || resolved.Provider.ID != provider.ID {
+		t.Fatalf("выбранная модель = %+v", resolved)
+	}
+	if resolved.APIKey != "integration-secret" {
+		t.Fatalf("ключ после изменения с пустым значением = %q", resolved.APIKey)
+	}
+	if resolved.Model.Temperature != 0.7 || resolved.Model.MaxTokens != 4096 {
+		t.Fatalf("параметры модели = %+v", resolved.Model)
+	}
+
+	// Отключённая модель complex должна привести к резервной standard.
+	complexModel := &Model{
+		ID: uuid.Must(uuid.NewV7()), ProviderID: provider.ID, DisplayName: "Сложная модель",
+		ModelName: "it-complex", MaxTokens: 1024, Status: StatusDisabled, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := repo.CreateModel(ctx, tx, complexModel); err != nil {
+		t.Fatalf("создать отключённую модель: %v", err)
+	}
+	complexRoute := ModelRoute{Role: RoleComplex, ModelID: &complexModel.ID}
+	if err := repo.UpsertModelRoute(ctx, tx, complexRoute); err != nil {
+		t.Fatalf("назначить роль complex: %v", err)
+	}
+	resolved, err = repo.ResolveModelForOperation(ctx, tx, TemplateCheckExtended)
+	if err != nil || resolved.Model.ID != model.ID || resolved.Role != RoleStandard {
+		t.Fatalf("резервная модель = %+v, ошибка = %v", resolved, err)
+	}
+
+	// Без активной модели standard резолв сообщает, что AI не настроен.
+	if err := repo.UpsertModelRoute(ctx, tx, ModelRoute{Role: RoleStandard}); err != nil {
+		t.Fatalf("снять роль standard: %v", err)
+	}
+	if _, err := repo.ResolveModelForOperation(ctx, tx, TemplateCheckExtended); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("ошибка резолва = %v, ожидалась ErrNotConfigured", err)
+	}
+
+	if err := repo.UpsertModelRoute(ctx, tx, ModelRoute{Role: RoleComplex}); err != nil {
+		t.Fatalf("снять роль complex: %v", err)
+	}
+	if err := repo.DeleteModel(ctx, tx, complexModel.ID); err != nil {
+		t.Fatalf("удалить модель: %v", err)
+	}
+	if err := repo.DeleteModel(ctx, tx, model.ID); err != nil {
+		t.Fatalf("удалить модель: %v", err)
+	}
+	if err := repo.DeleteProvider(ctx, tx, provider.ID); err != nil {
+		t.Fatalf("удалить провайдера: %v", err)
 	}
 }

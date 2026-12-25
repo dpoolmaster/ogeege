@@ -38,13 +38,15 @@ func (f *theoryContent) GetTopic(context.Context, uuid.UUID) (*content.Topic, er
 }
 
 type theoryGenerator struct {
-	result *ai.GenerateTextResult
-	err    error
-	prompt string
-	userID uuid.UUID
+	result     *ai.GenerateTextResult
+	err        error
+	prompt     string
+	userID     uuid.UUID
+	operations []string
 }
 
-func (g *theoryGenerator) GenerateText(_ context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
+func (g *theoryGenerator) GenerateText(_ context.Context, operation, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
+	g.operations = append(g.operations, operation)
 	g.prompt = prompt
 	g.userID = userID
 	if g.err != nil {
@@ -141,6 +143,9 @@ func TestTheoryGenerationWritesAudit(t *testing.T) {
 	if generator.userID != actor.ID {
 		t.Fatalf("userID = %s, ожидался %s", generator.userID, actor.ID)
 	}
+	if len(generator.operations) != 1 || generator.operations[0] != ai.TemplateGenerateTheory {
+		t.Fatalf("операция = %v", generator.operations)
+	}
 	if len(repo.entries) != 2 {
 		t.Fatalf("записей аудита = %d, ожидалось 2", len(repo.entries))
 	}
@@ -190,14 +195,16 @@ func TestTheoryGenerationNormalizesLaTeX(t *testing.T) {
 }
 
 type sequenceTheoryGenerator struct {
-	responses []ai.GenerateTextResult
-	errs      []error
-	prompts   []string
-	userIDs   []uuid.UUID
+	responses  []ai.GenerateTextResult
+	errs       []error
+	prompts    []string
+	userIDs    []uuid.UUID
+	operations []string
 }
 
-func (g *sequenceTheoryGenerator) GenerateText(_ context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
+func (g *sequenceTheoryGenerator) GenerateText(_ context.Context, operation, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error) {
 	index := len(g.prompts)
+	g.operations = append(g.operations, operation)
 	g.prompts = append(g.prompts, prompt)
 	g.userIDs = append(g.userIDs, userID)
 	if index < len(g.errs) && g.errs[index] != nil {
@@ -422,6 +429,7 @@ func TestTheoryHandlerAIErrors(t *testing.T) {
 		want int
 	}{
 		{name: "AI отключён", err: ai.ErrDisabled, want: http.StatusServiceUnavailable},
+		{name: "AI не настроен", err: ai.ErrNotConfigured, want: http.StatusServiceUnavailable},
 		{name: "бюджет исчерпан", err: ai.ErrBudgetExhausted, want: http.StatusTooManyRequests},
 	}
 

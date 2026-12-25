@@ -44,28 +44,27 @@ func (e *ClientError) Error() string {
 	return fmt.Sprintf("AI-провайдер вернул код %d: %s", e.StatusCode, e.Message)
 }
 
-// ClientOptions содержит настройки HTTP-клиента провайдера.
+// ClientOptions содержит глобальные настройки HTTP-клиента провайдера.
 type ClientOptions struct {
+	Timeout    time.Duration
+	MaxRetries int
+	HTTPClient *http.Client
+}
+
+// ChatParams — параметры вызова выбранной модели и провайдера.
+type ChatParams struct {
 	BaseURL     string
 	APIKey      string
 	Model       string
 	Temperature float64
 	MaxTokens   int
-	Timeout     time.Duration
-	MaxRetries  int
-	HTTPClient  *http.Client
 }
 
 // Client обращается к OpenAI-совместимому провайдеру.
 type Client struct {
-	baseURL     string
-	apiKey      string
-	model       string
-	temperature float64
-	maxTokens   int
-	maxRetries  int
-	timeout     time.Duration
-	httpClient  *http.Client
+	maxRetries int
+	timeout    time.Duration
+	httpClient *http.Client
 }
 
 // NewClient создаёт клиент провайдера.
@@ -78,14 +77,9 @@ func NewClient(opts ClientOptions) *Client {
 	}
 
 	return &Client{
-		baseURL:     strings.TrimRight(opts.BaseURL, "/"),
-		apiKey:      opts.APIKey,
-		model:       opts.Model,
-		temperature: opts.Temperature,
-		maxTokens:   opts.MaxTokens,
-		maxRetries:  opts.MaxRetries,
-		timeout:     opts.Timeout,
-		httpClient:  httpClient,
+		maxRetries: opts.MaxRetries,
+		timeout:    opts.Timeout,
+		httpClient: httpClient,
 	}
 }
 
@@ -119,7 +113,7 @@ type chatResponse struct {
 // Таймаут из конфигурации ограничивает всё обращение целиком, включая повторы
 // и паузы между ними. Без этого бюджет из AI_MAX_RETRIES+1 попыток растягивал
 // ожидание ответа администратора в несколько раз.
-func (c *Client) Chat(ctx context.Context, messages []Message, jsonMode bool) (ChatResult, error) {
+func (c *Client) Chat(ctx context.Context, params ChatParams, messages []Message, jsonMode bool) (ChatResult, error) {
 	if c.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.timeout)
@@ -129,7 +123,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, jsonMode bool) (C
 	attempts := c.maxRetries + 1
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
-		result, err := c.do(ctx, messages, jsonMode)
+		result, err := c.do(ctx, params, messages, jsonMode)
 		if err == nil {
 			return result, nil
 		}
@@ -157,12 +151,12 @@ func (c *Client) Chat(ctx context.Context, messages []Message, jsonMode bool) (C
 	return ChatResult{}, lastErr
 }
 
-func (c *Client) do(ctx context.Context, messages []Message, jsonMode bool) (ChatResult, error) {
+func (c *Client) do(ctx context.Context, params ChatParams, messages []Message, jsonMode bool) (ChatResult, error) {
 	body := chatRequest{
-		Model:       c.model,
+		Model:       params.Model,
 		Messages:    messages,
-		Temperature: c.temperature,
-		MaxTokens:   c.maxTokens,
+		Temperature: params.Temperature,
+		MaxTokens:   params.MaxTokens,
 	}
 	if jsonMode {
 		body.ResponseFormat = &responseFormat{Type: "json_object"}
@@ -172,13 +166,14 @@ func (c *Client) do(ctx context.Context, messages []Message, jsonMode bool) (Cha
 		return ChatResult{}, fmt.Errorf("собрать запрос AI: %w", err)
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(payload))
+	baseURL := strings.TrimRight(params.BaseURL, "/")
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		return ChatResult{}, fmt.Errorf("создать запрос AI: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		request.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if params.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+params.APIKey)
 	}
 
 	response, err := c.httpClient.Do(request)

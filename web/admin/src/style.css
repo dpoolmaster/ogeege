@@ -192,6 +192,26 @@ body {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* Провайдер, отображаемое имя, имя модели, температура, лимит токенов, стоимость:
+   имя модели на 30% шире прежнего, стоимость на 30% уже. */
+.admin-form--ai-model {
+  grid-template-columns:
+    minmax(0, 2fr)
+    minmax(0, 4.13fr)
+    minmax(0, 2.6fr)
+    minmax(0, 0.93fr)
+    minmax(0, 0.93fr)
+    minmax(0, 1.4fr);
+}
+
+.admin-form--ai-model label {
+  min-width: 0;
+}
+
+.admin-form--ai-model .admin-actions {
+  grid-column: 1 / -1;
+}
+
 .admin-form--prompt textarea {
   width: 100%;
   min-height: 16rem;
@@ -208,6 +228,14 @@ body {
 
   .admin-form--prompt {
     grid-template-columns: 1fr;
+  }
+
+  .admin-form--ai-model {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-form--ai-model .ai-model-field--wide {
+    grid-column: 1 / -1;
   }
 }
 
@@ -360,6 +388,11 @@ body {
 
 .admin-error {
   color: var(--pico-del-color);
+}
+
+.admin-field-error {
+  color: var(--pico-del-color);
+  font-size: 0.8rem;
 }
 
 .admin-toast {

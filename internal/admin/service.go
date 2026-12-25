@@ -210,9 +210,32 @@ type LearningAdmin interface {
 	ApplyDecisionTx(ctx context.Context, q db.Querier, answerID uuid.UUID, points float64, comment string, criteria []learning.CriterionAward) error
 }
 
+// AICatalog описывает управление каталогом AI-провайдеров и моделей.
+// Интерфейс объявлен потребителем (admin); реализацию предоставляет модуль ai.
+type AICatalog interface {
+	ListProviders(ctx context.Context) ([]ai.Provider, error)
+	GetProvider(ctx context.Context, id uuid.UUID) (*ai.Provider, error)
+	CreateProvider(ctx context.Context, in ai.ProviderInput) (*ai.Provider, error)
+	UpdateProvider(ctx context.Context, id uuid.UUID, in ai.ProviderInput) (*ai.Provider, error)
+	SetProviderStatus(ctx context.Context, id uuid.UUID, status ai.Status) (*ai.Provider, error)
+	DeleteProvider(ctx context.Context, id uuid.UUID) error
+
+	ListModels(ctx context.Context) ([]ai.Model, error)
+	GetModel(ctx context.Context, id uuid.UUID) (*ai.Model, error)
+	CreateModel(ctx context.Context, in ai.ModelInput) (*ai.Model, error)
+	UpdateModel(ctx context.Context, id uuid.UUID, in ai.ModelInput) (*ai.Model, error)
+	SetModelStatus(ctx context.Context, id uuid.UUID, status ai.Status) (*ai.Model, error)
+	DeleteModel(ctx context.Context, id uuid.UUID) error
+
+	ListModelRoutes(ctx context.Context) ([]ai.ModelRoute, error)
+	SaveModelRoutes(ctx context.Context, routes []ai.ModelRoute) ([]ai.ModelRoute, error)
+	ListOperationRoutes(ctx context.Context) ([]ai.OperationRoute, error)
+	SetOperationRoute(ctx context.Context, operation string, role ai.RouteRole) (*ai.OperationRoute, error)
+}
+
 // TextGenerator описывает генерацию свободного текста по готовому промпту.
 type TextGenerator interface {
-	GenerateText(ctx context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
+	GenerateText(ctx context.Context, operation, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
 }
 
 // SessionInspector описывает read-only просмотр учебных сессий для поддержки.
@@ -229,6 +252,7 @@ type Service struct {
 	accounts      AccountDeleter
 	prompts       PromptAdmin
 	text          TextGenerator
+	catalog       AICatalog
 	reviews       ReviewAdmin
 	learning      LearningAdmin
 	sessions      SessionInspector
@@ -279,6 +303,11 @@ func (s *Service) SetSessionInspector(inspector SessionInspector) {
 // SetTextGenerator подключает генерацию текста по готовому промпту.
 func (s *Service) SetTextGenerator(generator TextGenerator) {
 	s.text = generator
+}
+
+// SetAICatalog подключает управление каталогом AI-провайдеров и моделей.
+func (s *Service) SetAICatalog(catalog AICatalog) {
+	s.catalog = catalog
 }
 
 // SetIllustrationGenerator подключает генерацию иллюстраций теории.
@@ -857,7 +886,7 @@ func (s *Service) GenerateSubtopics(ctx context.Context, actor Actor, topicID uu
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.text.GenerateText(ctx, prompt.Text, actor.ID)
+	result, err := s.text.GenerateText(ctx, ai.TemplateGenerateSubtopics, prompt.Text, actor.ID)
 	if err != nil {
 		return nil, err
 	}

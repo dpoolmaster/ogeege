@@ -22,6 +22,15 @@ type forecastRepo struct {
 	templateErr error
 	usage       *UsageDaily
 	requests    int
+	resolved    *ResolvedModel
+}
+
+func (r *forecastRepo) ResolveModelForOperation(context.Context, db.Querier, string) (*ResolvedModel, error) {
+	if r.resolved == nil {
+		return nil, ErrNotConfigured
+	}
+
+	return r.resolved, nil
 }
 
 func (r *forecastRepo) GetActiveTemplate(context.Context, db.Querier, string, string, string) (*Template, error) {
@@ -80,13 +89,13 @@ func TestForecastCommentDegradation(t *testing.T) {
 		{
 			name:   "нет активного шаблона",
 			cfg:    config.AIConfig{Enabled: true},
-			client: NewClient(ClientOptions{BaseURL: "http://127.0.0.1:1", MaxRetries: 0}),
+			client: NewClient(ClientOptions{MaxRetries: 0}),
 			repo:   &forecastRepo{templateErr: ErrNotFound},
 		},
 		{
 			name:   "бюджет исчерпан",
 			cfg:    config.AIConfig{Enabled: true, DailyBudget: 1},
-			client: NewClient(ClientOptions{BaseURL: "http://127.0.0.1:1", MaxRetries: 0}),
+			client: NewClient(ClientOptions{MaxRetries: 0}),
 			repo:   &forecastRepo{template: active, usage: &UsageDaily{Cost: 5}},
 		},
 		{
@@ -115,7 +124,12 @@ func TestForecastCommentDegradation(t *testing.T) {
 			if test.handler != nil {
 				server := httptest.NewServer(test.handler)
 				defer server.Close()
-				client = NewClient(ClientOptions{BaseURL: server.URL, MaxRetries: 0, Timeout: 2 * time.Second})
+				client = NewClient(ClientOptions{MaxRetries: 0, Timeout: 2 * time.Second})
+				test.repo.resolved = &ResolvedModel{
+					Role:     RoleStandard,
+					Model:    Model{ModelName: "test-model", MaxTokens: 1000, Status: StatusActive},
+					Provider: Provider{BaseURL: server.URL, HasAPIKey: true, Status: StatusActive},
+				}
 			}
 			service := NewService(test.repo, nil, nil, clock.New(), client, test.cfg, forecastTestLogger())
 			text, err := service.ForecastComment(context.Background(), ForecastCommentInput{
@@ -136,7 +150,7 @@ func TestForecastCommentDegradation(t *testing.T) {
 
 func TestForecastCommentNoActiveTemplateIsNotError(t *testing.T) {
 	repo := &forecastRepo{templateErr: ErrNotFound}
-	service := NewService(repo, nil, nil, clock.New(), NewClient(ClientOptions{BaseURL: "http://127.0.0.1:1"}), config.AIConfig{Enabled: true}, forecastTestLogger())
+	service := NewService(repo, nil, nil, clock.New(), NewClient(ClientOptions{}), config.AIConfig{Enabled: true}, forecastTestLogger())
 	text, err := service.ForecastComment(context.Background(), ForecastCommentInput{})
 	if err != nil || text != "" {
 		t.Fatalf("text = %q, err = %v", text, err)

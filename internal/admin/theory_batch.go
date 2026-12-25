@@ -246,7 +246,7 @@ func (s *Service) processTheoryBatchItem(ctx context.Context, actor Actor, item 
 }
 
 func isTheoryBatchSystemError(err error) bool {
-	return errors.Is(err, ai.ErrDisabled) || errors.Is(err, ai.ErrBudgetExhausted)
+	return errors.Is(err, ai.ErrDisabled) || errors.Is(err, ai.ErrNotConfigured) || errors.Is(err, ai.ErrBudgetExhausted)
 }
 
 func (s *Service) nextTheoryBatchItem(topicID uuid.UUID) *theoryBatchItemState {

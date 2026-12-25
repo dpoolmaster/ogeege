@@ -32,7 +32,7 @@ func TestSuggestShortAnswerSuccess(t *testing.T) {
 
 	repo := newFakeRepo()
 	repo.templates[TemplateSuggestAnswer] = suggestTemplate()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
 	answer, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestSuggestShortAnswerProviderErrorDegrades(t *testing.T) {
 
 	repo := newFakeRepo()
 	repo.templates[TemplateSuggestAnswer] = suggestTemplate()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
 	_, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
 	if err != nil {
@@ -129,7 +129,7 @@ func TestSuggestShortAnswerInvalidResponse(t *testing.T) {
 
 	repo := newFakeRepo()
 	repo.templates[TemplateSuggestAnswer] = suggestTemplate()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
 	answer, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
 	if err != nil {
@@ -157,7 +157,7 @@ func TestSuggestShortAnswerNumericAnswer(t *testing.T) {
 
 	repo := newFakeRepo()
 	repo.templates[TemplateSuggestAnswer] = suggestTemplate()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
 	answer, degraded, err := service.SuggestShortAnswer(context.Background(), "Вычислите")
 	if err != nil {

@@ -38,9 +38,9 @@ func TestGenerateTextSendsSingleUserMessage(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"[{\"code\":\"a\"}]"}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`)
 	}))
 	defer server.Close()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model", CostPer1KTokens: 1})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
-	result, err := service.GenerateText(context.Background(), "готовый промпт", mustUUID())
+	result, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "готовый промпт", mustUUID())
 	if err != nil {
 		t.Fatalf("ошибка: %v", err)
 	}
@@ -61,20 +61,24 @@ func TestGenerateTextJournalsRequest(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1000,"completion_tokens":500}}`)
 	}))
 	defer server.Close()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model", CostPer1KTokens: 2})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
+	repo.resolved.Model.CostPer1KTokens = 2
 
-	if _, err := service.GenerateText(context.Background(), "промпт", mustUUID()); err != nil {
+	if _, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "промпт", mustUUID()); err != nil {
 		t.Fatalf("ошибка: %v", err)
 	}
 	if len(repo.requests) != 1 {
 		t.Fatalf("запросов в журнале = %d", len(repo.requests))
 	}
 	request := repo.requests[0]
-	if request.Kind != KindGenerateText {
+	if request.Kind != TemplateGenerateTheory {
 		t.Fatalf("вид запроса = %q", request.Kind)
 	}
 	if request.TemplateID != nil {
 		t.Fatal("у генерации текста нет шаблона из БД")
+	}
+	if request.Model != "test-model" {
+		t.Fatalf("модель в журнале = %q", request.Model)
 	}
 	if request.TokensIn != 1000 || request.TokensOut != 500 {
 		t.Fatalf("токены = %d/%d", request.TokensIn, request.TokensOut)
@@ -91,7 +95,7 @@ func TestGenerateTextDisabled(t *testing.T) {
 	repo := newFakeRepo()
 	service := testService(t, repo, "http://127.0.0.1:1", config.AIConfig{Enabled: false})
 
-	_, err := service.GenerateText(context.Background(), "промпт", mustUUID())
+	_, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "промпт", mustUUID())
 	if !errors.Is(err, ErrDisabled) {
 		t.Fatalf("ошибка = %v, ожидалась ErrDisabled", err)
 	}
@@ -105,7 +109,7 @@ func TestGenerateTextBudgetExhausted(t *testing.T) {
 	repo.usage.Cost = 10
 	service := testService(t, repo, "http://127.0.0.1:1", config.AIConfig{Enabled: true, DailyBudget: 5})
 
-	_, err := service.GenerateText(context.Background(), "промпт", mustUUID())
+	_, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "промпт", mustUUID())
 	if !errors.Is(err, ErrBudgetExhausted) {
 		t.Fatalf("ошибка = %v, ожидалась ErrBudgetExhausted", err)
 	}
@@ -121,9 +125,9 @@ func TestGenerateTextProviderError(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":"boom"}`)
 	}))
 	defer server.Close()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
-	_, err := service.GenerateText(context.Background(), "промпт", mustUUID())
+	_, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "промпт", mustUUID())
 	if err == nil {
 		t.Fatal("ожидалась ошибка провайдера")
 	}
@@ -139,7 +143,7 @@ func TestGenerateTextEmptyPrompt(t *testing.T) {
 	repo := newFakeRepo()
 	service := testService(t, repo, "http://127.0.0.1:1", config.AIConfig{Enabled: true})
 
-	_, err := service.GenerateText(context.Background(), "   ", mustUUID())
+	_, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "   ", mustUUID())
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
 	}
@@ -151,9 +155,9 @@ func TestGenerateTextEmptyAnswer(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"   "}}],"usage":{"prompt_tokens":1000,"completion_tokens":2000}}`)
 	}))
 	defer server.Close()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
-	_, err := service.GenerateText(context.Background(), "промпт", mustUUID())
+	_, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "промпт", mustUUID())
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("ошибка = %v, ожидалась ErrInvalid", err)
 	}
@@ -171,11 +175,11 @@ func TestGenerateTextTimeout(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
 	}))
 	defer server.Close()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 	service.client.timeout = 40 * time.Millisecond
 
 	started := time.Now()
-	_, err := service.GenerateText(context.Background(), "промпт", mustUUID())
+	_, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "промпт", mustUUID())
 	elapsed := time.Since(started)
 
 	if !errors.Is(err, ErrTimeout) {
@@ -195,9 +199,9 @@ func TestGenerateTextJournalsNoSystemPrompt(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
 	}))
 	defer server.Close()
-	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true, Model: "test-model"})
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
 
-	if _, err := service.GenerateText(context.Background(), "только промпт", mustUUID()); err != nil {
+	if _, err := service.GenerateText(context.Background(), TemplateGenerateTheory, "только промпт", mustUUID()); err != nil {
 		t.Fatalf("ошибка: %v", err)
 	}
 	payload := string(repo.requests[0].Payload)

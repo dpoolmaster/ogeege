@@ -787,27 +787,32 @@ answer_spec.kind --> strategy
 | `ai.requests` | kind, user_id, prompt_template_id, model, payload_redacted, response_json, status, error, tokens_in, tokens_out, cost, latency_ms, created_at |
 | `ai.reviews` | answer_id, verdict, awarded_points, max_points, confidence, criteria_json, feedback_md, error_tags, needs_human, model, prompt_version, status |
 | `ai.usage_daily` | date, requests, tokens_in, tokens_out, cost, errors |
+| `ai.providers` | name, base_url, api_key, status, created_at, updated_at |
+| `ai.models` | provider_id, display_name, model_name, temperature, max_tokens, cost_per_1k_tokens, status, created_at, updated_at |
+| `ai.model_routes` | role (`standard`/`complex`/`image`), model_id |
+| `ai.operation_routes` | operation, role |
 
 ### Требования
 
 | ID | Требование | Критерии приёмки |
 |---|---|---|
-| FR-AI-01 | Единый клиент | все вызовы идут через один адаптер с базовым URL и ключом из конфига |
+| FR-AI-01 | Единый клиент | все вызовы идут через один адаптер с базовым URL и ключом выбранной модели каталога |
 | FR-AI-02 | Совместимость | поддерживается протокол `POST /chat/completions` с `messages` и `response_format` |
 | FR-AI-03 | Шаблоны | промпты хранятся в БД, версионируются, имеют статус `active`/`draft`/`archived` |
 | FR-AI-04 | Структурированный ответ | ответ проверяется по JSON-схеме; при несоответствии выполняется повтор |
-| FR-AI-05 | Журналирование | каждый запрос сохраняется с моделью, версией промпта, стоимостью и задержкой |
+| FR-AI-05 | Журналирование | каждый запрос сохраняется с фактической моделью, версией промпта, стоимостью и задержкой |
 | FR-AI-06 | Ретраи | до 2 повторов при сетевой ошибке, таймауте и невалидном JSON |
 | FR-AI-07 | Таймаут | таймаут запроса настраивается; при превышении — ошибка и попадание в очередь человека |
 | FR-AI-08 | Бюджет | дневной лимит стоимости; при превышении новые запросы ставятся в очередь до следующего дня |
 | FR-AI-09 | Объяснение ошибок | для неверного ответа формируется объяснение и рекомендация, что повторить |
 | FR-AI-10 | Разбор сессии | после пробника формируется сводка: сильные темы, слабые темы, план добора |
 | FR-AI-11 | Отсутствие PII | в промпты не передаются email, телефон, имя и другие прямые идентификаторы |
-| FR-AI-12 | Деградация | при недоступности провайдера учебный цикл продолжает работать без AI-комментариев |
+| FR-AI-12 | Деградация | при недоступности провайдера, выключенном AI или ненастроенной роли standard учебный цикл продолжает работать без AI-комментариев |
+| FR-AI-13 | Каталог моделей | провайдеры, модели, три роли и назначение операций задаются в админке и действуют без перезапуска |
 
 ### Правила
 
-- Провайдер, модель, температура и лимиты задаются только через конфиг.
+- Провайдеры и модели (базовый URL, ключ, имя модели, температура, лимит токенов и стоимость) задаются в админке в разделе «Модели AI»; глобальные таймаут, повторы, бюджет, пороги уверенности и доля аудита задаются переменными окружения.
 - Ответ модели не является итоговой оценкой для части 2 без прохождения правил уверенности.
 - Все промпты содержат явную инструкцию отвечать на русском языке.
 - Ответы модели сохраняются в исходном виде для аудита и воспроизводимости.
@@ -1491,7 +1496,42 @@ CREATE TABLE ai.reviews (
     status          text NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE ai.providers (
+    id         uuid PRIMARY KEY,
+    name       text NOT NULL,
+    base_url   text NOT NULL,
+    api_key    text NOT NULL,
+    status     text NOT NULL CHECK (status IN ('active', 'disabled')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE ai.models (
+    id                 uuid PRIMARY KEY,
+    provider_id        uuid NOT NULL REFERENCES ai.providers(id),
+    display_name       text NOT NULL,
+    model_name         text NOT NULL,
+    temperature        numeric(4, 2) NOT NULL DEFAULT 0,
+    max_tokens         integer NOT NULL,
+    cost_per_1k_tokens numeric(12, 6) NOT NULL DEFAULT 0,
+    status             text NOT NULL CHECK (status IN ('active', 'disabled')),
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE ai.model_routes (
+    role     text PRIMARY KEY CHECK (role IN ('standard', 'complex', 'image')),
+    model_id uuid REFERENCES ai.models(id)
+);
+
+CREATE TABLE ai.operation_routes (
+    operation text PRIMARY KEY,
+    role      text NOT NULL REFERENCES ai.model_routes(role)
+);
 ```
+
+Миграция `000052` заполняет три роли с пустой моделью и девять фиксированных операций: `check_extended_answer` → `complex`, `generate_illustration` → `image`, остальные (`explain_error`, `session_summary`, `plan_comment`, `forecast_comment`, `suggest_short_answer`, `generate_theory`, `generate_subtopics`) → `standard`.
 
 ## 7.6. Схема `review`
 
@@ -1748,6 +1788,22 @@ content.tasks.id
 | POST | `/api/admin/prompts` | создать версию |
 | POST | `/api/admin/prompts/{id}/activate` | активировать |
 | POST | `/api/admin/prompts/{id}/test` | тестовый запуск |
+| GET | `/api/admin/ai/providers` | AI-провайдеры без ключей (только администратор) |
+| POST | `/api/admin/ai/providers` | создать провайдера |
+| PATCH | `/api/admin/ai/providers/{id}` | изменить провайдера; пустой ключ сохраняет прежний |
+| POST | `/api/admin/ai/providers/{id}/status` | включить или отключить провайдера |
+| DELETE | `/api/admin/ai/providers/{id}` | удалить провайдера без моделей |
+| GET | `/api/admin/ai/models` | модели каталога |
+| POST | `/api/admin/ai/models` | создать модель |
+| PATCH | `/api/admin/ai/models/{id}` | изменить модель |
+| POST | `/api/admin/ai/models/{id}/status` | включить или отключить модель |
+| DELETE | `/api/admin/ai/models/{id}` | удалить модель не из роли |
+| GET | `/api/admin/ai/model-routes` | три роли маршрутов |
+| PUT | `/api/admin/ai/model-routes` | атомарно сохранить три роли |
+| GET | `/api/admin/ai/operation-routes` | операции и их роли |
+| PUT | `/api/admin/ai/operation-routes/{operation}` | назначить роль операции |
+| GET | `/api/admin/ai/requests` | журнал AI |
+| GET | `/api/admin/ai/usage` | суточная статистика AI |
 | GET | `/api/admin/reviews` | очередь review |
 | POST | `/api/admin/reviews/{id}/assign` | взять в работу |
 | POST | `/api/admin/reviews/{id}/decide` | принять решение |
@@ -1802,6 +1858,7 @@ ai.Service
       |
       +--> PromptRepository (БД)
       +--> RequestRepository (БД)
+      +--> CatalogRepository (БД: провайдеры, модели, роли, операции)
       +--> Provider (OpenAI-совместимый HTTP-клиент)
       +--> BudgetGuard
       +--> SchemaValidator
@@ -1809,31 +1866,33 @@ ai.Service
 
 ## 9.3. Конфигурация
 
+Провайдеры, модели и маршруты операций хранятся в БД и управляются в разделе админки «Модели AI» (только администратор). Переменные `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_TEMPERATURE`, `AI_MAX_TOKENS` и `AI_COST_PER_1K_TOKENS` удалены и не читаются. Первичного заполнения каталога из `.env` нет: после миграции AI остаётся ненастроенным, пока администратор не создаст активного провайдера, модель и не назначит её роли `standard`.
+
+Глобальные настройки конфигурации:
+
 | Переменная | Назначение | Обязательна |
 |---|---|---|
-| `AI_BASE_URL` | базовый URL провайдера | да |
-| `AI_API_KEY` | ключ доступа | да |
-| `AI_MODEL` | имя модели | да |
+| `AI_ENABLED` | глобальный выключатель | да |
 | `AI_TIMEOUT_SECONDS` | таймаут всего обращения к провайдеру, включая повторы | да |
 | `AI_MAX_RETRIES` | число повторов | да |
-| `AI_TEMPERATURE` | температура | да |
-| `AI_MAX_TOKENS` | лимит токенов ответа | да |
 | `AI_DAILY_BUDGET` | дневной лимит стоимости | да |
 | `AI_CONFIDENCE_AUTO_APPROVE` | порог автопринятия | да |
 | `AI_CONFIDENCE_HUMAN` | порог обязательной проверки | да |
-| `AI_ENABLED` | глобальный выключатель | да |
+| `AI_AUDIT_SHARE` | доля выборочного аудита | да |
+
+Маршрутизация: перед каждым обращением сервис определяет модель по цепочке «операция → роль → модель» отдельным запросом к БД (без кэша и перезапуска). Роли: `standard`, `complex`, `image`; операции по умолчанию: проверка части 2 (и тестовый запуск шаблона) → `complex`, генерация рисунка → `image`, остальные → `standard`. Если роль `complex` или `image` не задана, отключена или её провайдер отключён, используется активная модель `standard`. Если активной модели `standard` нет, AI считается ненастроенным и деградирует как выключенный.
 
 ## 9.4. Протокол
 
 Запрос:
 
 ```http
-POST {AI_BASE_URL}/chat/completions
-Authorization: Bearer {AI_API_KEY}
+POST {base_url}/chat/completions
+Authorization: Bearer {api_key}
 Content-Type: application/json
 
 {
-  "model": "{AI_MODEL}",
+  "model": "{model_name}",
   "temperature": 0.2,
   "max_tokens": 2000,
   "response_format": {"type": "json_object"},
@@ -1860,6 +1919,10 @@ Content-Type: application/json
 | `session_summary` | разбор сессии | результаты по номерам КИМ, темы | текст сводки |
 | `plan_comment` | комментарий к плану | карта пробелов, дата экзамена | текст комментария |
 | `forecast_comment` | комментарий к прогнозу | числа прогноза, слабые темы | текст комментария |
+| `suggest_short_answer` | предложение ответа при импорте | условие задания части 1 | JSON с ответом |
+| `generate_theory` | генерация теории | готовый промпт теории | текст теории |
+| `generate_subtopics` | генерация подтем | готовый промпт подтем | JSON с подтемами |
+| `generate_illustration` | генерация MetaPost-рисунка | готовый промпт иллюстрации | код MetaPost |
 
 Шаблоны — данные в БД. Каждый шаблон привязывается к предмету и/или типу ответа (`answer_spec.kind`) и версионируется; для нового предмета с новым типом развёрнутого ответа добавляется новый шаблон и рубрика, код `ai` не меняется.
 
@@ -1924,7 +1987,7 @@ confidence < AI_CONFIDENCE_HUMAN           -> обязательная очер�
 
 ## 9.9. Стоимость и лимиты
 
-- Стоимость считается по тарифу модели из конфига.
+- Стоимость считается по `cost_per_1k_tokens` фактически выбранной модели; в журнал `ai.requests.model` и `ai.reviews.model` пишется имя модели снимком, поэтому удаление или переименование модели не меняет историю.
 - Дневной бюджет проверяется перед запросом.
 - При превышении бюджета запросы не отправляются, работы попадают в очередь методиста.
 - Метрики: число запросов, доля ошибок, средняя задержка, стоимость за день.
@@ -1948,7 +2011,7 @@ confidence < AI_CONFIDENCE_HUMAN           -> обязательная очер�
         ученик видит: "ответ принят, проверка займёт больше времени"
 ```
 
-Учебный цикл без AI продолжает работать: автопроверка части 1, теория, практика и пробники доступны.
+Учебный цикл без AI продолжает работать: автопроверка части 1, теория, практика и пробники доступны. Ненастроенная роль `standard` (нет активной модели или её провайдер отключён) обрабатывается так же, как выключенный AI: развёрнутые ответы уходят в очередь методиста, необязательные комментарии и объяснения не ломают ответ, а административные вызовы генерации текста получают явную ошибку.
 
 ---
 
@@ -2395,16 +2458,12 @@ test_score или grade = scale[primary_score]
 | `S3_SECRET_KEY` | `minio123` | да |
 | `S3_REGION` | `us-east-1` | да |
 | `AI_ENABLED` | `true` | да |
-| `AI_BASE_URL` | `https://api.example.ru/v1` | да |
-| `AI_API_KEY` | секрет | да |
-| `AI_MODEL` | `model-name` | да |
 | `AI_TIMEOUT_SECONDS` | `60` | да |
 | `AI_MAX_RETRIES` | `2` | да |
-| `AI_TEMPERATURE` | `0.2` | да |
-| `AI_MAX_TOKENS` | `100000` | да |
 | `AI_DAILY_BUDGET` | `1000` | да |
 | `AI_CONFIDENCE_AUTO_APPROVE` | `0.85` | да |
 | `AI_CONFIDENCE_HUMAN` | `0.60` | да |
+| `AI_AUDIT_SHARE` | `0.1` | да |
 | `YOOKASSA_SHOP_ID` | `123456` | да |
 | `YOOKASSA_SECRET_KEY` | секрет | да |
 | `YOOKASSA_RETURN_URL` | `https://.../payment/return` | да |

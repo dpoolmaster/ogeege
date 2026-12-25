@@ -56,7 +56,7 @@ func (e *contentError) Unwrap() error { return e.err }
 // TextGenerator описывает генерацию свободного текста по готовому промпту.
 // Интерфейс объявляет потребитель, реализацию предоставляет модуль ai.
 type TextGenerator interface {
-	GenerateText(ctx context.Context, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
+	GenerateText(ctx context.Context, operation, prompt string, userID uuid.UUID) (*ai.GenerateTextResult, error)
 }
 
 // ObjectStore описывает операции объектного хранилища, нужные инструменту.
@@ -250,7 +250,7 @@ func (s *Service) GenerateDrawing(ctx context.Context, in GenerateInput, userID 
 // GenerateDrawing мог повторить попытку; ошибки AI и прерванная сборка
 // возвращаются как есть.
 func (s *Service) generateAttempt(ctx context.Context, promptText string, userID uuid.UUID) (string, []byte, error) {
-	generated, err := s.ai.GenerateText(ctx, promptText, userID)
+	generated, err := s.ai.GenerateText(ctx, ai.TemplateGenerateIllustration, promptText, userID)
 	if err != nil {
 		return "", nil, mapAIError(err)
 	}
@@ -588,6 +588,8 @@ func mapAIError(err error) error {
 	switch {
 	case errors.Is(err, ai.ErrDisabled):
 		return fmt.Errorf("%w: AI отключён в настройках сервера", ErrAIUnavailable)
+	case errors.Is(err, ai.ErrNotConfigured):
+		return fmt.Errorf("%w: AI не настроен: назначьте активную модель роли standard", ErrAIUnavailable)
 	case errors.Is(err, ai.ErrBudgetExhausted):
 		return fmt.Errorf("%w: исчерпан суточный бюджет AI", ErrAIBudget)
 	case errors.Is(err, ai.ErrTimeout):

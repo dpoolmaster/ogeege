@@ -6,6 +6,7 @@ import { illustrationKindLabel } from '../labels'
 import { markerSignature, parseDrawingImages, parseIllustrations, rewriteIllustrationBrief } from '../illustrations'
 import { orderTopicsForTree, topicOptionLabel } from '../topics'
 import Editor from '../components/Editor.vue'
+import ErrorToast from '../components/ErrorToast.vue'
 import TopicSelect from '../components/TopicSelect.vue'
 
 const route = useRoute()
@@ -13,6 +14,8 @@ const router = useRouter()
 
 const items = ref([])
 const error = ref('')
+const actionError = ref('')
+const actionDetails = ref([])
 const topicId = ref('')
 const content = ref('')
 const selectedId = ref('')
@@ -141,7 +144,19 @@ function toOptions(sorted) {
   }))
 }
 
+function clearActionError() {
+  actionError.value = ''
+  actionDetails.value = []
+}
+
+function setActionError(err, fallback = 'Ошибка запроса') {
+  const fields = err?.fields || {}
+  actionError.value = fields.content_md || err?.message || fallback
+  actionDetails.value = Array.isArray(err?.details) ? err.details : []
+}
+
 function resetGenerationState() {
+  clearActionError()
   generationError.value = { key: '', message: '', action: 'generate' }
   generationProgress.value = ''
 }
@@ -420,7 +435,7 @@ function selectVersion(item) {
 }
 
 async function create() {
-  error.value = ''
+  clearActionError()
   try {
     const created = await api('/admin/theory', {
       method: 'POST',
@@ -432,7 +447,7 @@ async function create() {
       content.value = created.content_md || ''
     }
   } catch (err) {
-    error.value = err.message
+    setActionError(err)
   }
 }
 
@@ -454,7 +469,7 @@ async function saveDraftEdits() {
     }
     return true
   } catch (err) {
-    error.value = err.message
+    setActionError(err)
     return false
   }
 }
@@ -463,7 +478,7 @@ async function updateVersion() {
   if (!selected.value || generating.value) {
     return
   }
-  error.value = ''
+  clearActionError()
   try {
     const updated = await api(`/admin/theory/${selected.value.id}`, {
       method: 'PATCH',
@@ -474,7 +489,7 @@ async function updateVersion() {
       content.value = updated.content_md || ''
     }
   } catch (err) {
-    error.value = err.message
+    setActionError(err)
   }
 }
 
@@ -502,7 +517,7 @@ async function generateIllustration(index) {
     if (!(await saveDraftEdits())) {
       generationError.value = {
         key: initialMarker?.key || '',
-        message: error.value || 'Не удалось сохранить черновик',
+        message: actionError.value || error.value || 'Не удалось сохранить черновик',
         action: 'generate'
       }
       return
@@ -565,7 +580,7 @@ async function generateDrawingIllustration(item) {
     if (!(await saveDraftEdits())) {
       generationError.value = {
         key: item.key,
-        message: error.value || 'Не удалось сохранить черновик',
+        message: actionError.value || error.value || 'Не удалось сохранить черновик',
         action: 'generate'
       }
       return
@@ -619,7 +634,7 @@ async function confirmIllustration(index) {
     if (!(await saveDraftEdits())) {
       generationError.value = {
         key: initialMarker?.key || '',
-        message: error.value || 'Не удалось сохранить черновик',
+        message: actionError.value || error.value || 'Не удалось сохранить черновик',
         action: 'confirm'
       }
       return
@@ -691,7 +706,7 @@ async function confirmDrawingIllustration(item) {
     if (!(await saveDraftEdits())) {
       generationError.value = {
         key: item.key,
-        message: error.value || 'Не удалось сохранить черновик',
+        message: actionError.value || error.value || 'Не удалось сохранить черновик',
         action: 'confirm'
       }
       return
@@ -748,7 +763,7 @@ async function generateAllIllustrations() {
     if (!(await saveDraftEdits())) {
       generationError.value = {
         key: '',
-        message: error.value || 'Не удалось сохранить черновик',
+        message: actionError.value || error.value || 'Не удалось сохранить черновик',
         action: 'generate'
       }
       return
@@ -820,12 +835,12 @@ async function publish(item) {
   if (generating.value) {
     return
   }
-  error.value = ''
+  clearActionError()
   try {
     await api(`/admin/theory/${item.id}/publish`, { method: 'POST' })
     await loadVersions()
   } catch (err) {
-    error.value = err.message
+    setActionError(err)
   }
 }
 
@@ -880,6 +895,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="theory-page" :style="{ '--theory-topic-bar-height': `${topicBarHeight}px` }">
     <h2>Теория</h2>
+    <ErrorToast :message="actionError" :details="actionDetails" @close="clearActionError" />
     <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
     <div ref="topicBar" class="theory-topic-bar">
       <p v-if="hasLateDraft" class="theory-late-draft" role="status">Есть поздний черновик!</p>

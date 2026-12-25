@@ -66,6 +66,7 @@ async function logout() {
           <li><router-link to="/score-scales">Шкалы</router-link></li>
           <li><router-link to="/prompts">Промпты</router-link></li>
           <li><router-link to="/ai-requests">Журнал AI</router-link></li>
+          <li v-if="user.role === 'admin'"><router-link to="/ai-models">Модели AI</router-link></li>
           <li><router-link to="/reviews">Очередь проверки</router-link></li>
           <li><router-link to="/metrics">Метрики</router-link></li>
           <li><router-link to="/tools">Инструменты</router-link></li>

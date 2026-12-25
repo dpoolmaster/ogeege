@@ -43,15 +43,43 @@ func (s *Service) Enabled() bool {
 	return s.cfg.Enabled && s.client != nil
 }
 
+// resolveModel выбирает активную модель по цепочке «операция → роль → модель»
+// на каждом обращении, поэтому изменения каталога действуют без перезапуска.
+func (s *Service) resolveModel(ctx context.Context, operation string) (*ResolvedModel, error) {
+	resolved, err := s.repo.ResolveModelForOperation(ctx, s.db, operation)
+	if err != nil {
+		if errors.Is(err, ErrNotConfigured) || errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("%w: назначьте активную модель роли standard в разделе «Модели AI»", ErrNotConfigured)
+		}
+		return nil, err
+	}
+
+	return resolved, nil
+}
+
+func chatParams(resolved *ResolvedModel) ChatParams {
+	return ChatParams{
+		BaseURL:     resolved.Provider.BaseURL,
+		APIKey:      resolved.APIKey,
+		Model:       resolved.Model.ModelName,
+		Temperature: resolved.Model.Temperature,
+		MaxTokens:   resolved.Model.MaxTokens,
+	}
+}
+
 // GenerateText отправляет готовый промпт в модель одним пользовательским
 // сообщением и возвращает текст ответа.
 //
 // Системное сообщение не добавляется, схема структурированного ответа не
-// используется. При отключённом AI или исчерпанном дневном бюджете возвращается
-// явная ошибка: администратор ожидает результат в интерфейсе.
-func (s *Service) GenerateText(ctx context.Context, prompt string, userID uuid.UUID) (*GenerateTextResult, error) {
+// используется. При отключённом AI, ненастроенном маршруте или исчерпанном
+// дневном бюджете возвращается явная ошибка: администратор ожидает результат
+// в интерфейсе.
+func (s *Service) GenerateText(ctx context.Context, operation, prompt string, userID uuid.UUID) (*GenerateTextResult, error) {
 	if !s.Enabled() {
 		return nil, fmt.Errorf("%w: генерация недоступна", ErrDisabled)
+	}
+	if !ValidOperation(operation) {
+		return nil, fmt.Errorf("%w: неизвестная операция AI %q", ErrInvalid, operation)
 	}
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
@@ -60,11 +88,15 @@ func (s *Service) GenerateText(ctx context.Context, prompt string, userID uuid.U
 	if s.overBudget(ctx) {
 		return nil, fmt.Errorf("%w: попробуйте позже", ErrBudgetExhausted)
 	}
+	resolved, err := s.resolveModel(ctx, operation)
+	if err != nil {
+		return nil, err
+	}
 
 	messages := []Message{{Role: "user", Content: prompt}}
 	payload := marshalMessages(messages)
 	started := s.clock.Now()
-	chat, callErr := s.client.Chat(ctx, messages, false)
+	chat, callErr := s.client.Chat(ctx, chatParams(resolved), messages, false)
 	latency := int(s.clock.Now().Sub(started).Milliseconds())
 	status := RequestSuccess
 	errorText := ""
@@ -79,7 +111,7 @@ func (s *Service) GenerateText(ctx context.Context, prompt string, userID uuid.U
 		status = RequestError
 		errorText = "модель вернула пустой ответ"
 	}
-	s.saveRequest(ctx, KindGenerateText, userID, nil, payload, chat.Content, status, errorText, chat, latency)
+	s.saveRequest(ctx, operation, resolved.Model, userID, nil, payload, chat.Content, status, errorText, chat, latency)
 	if callErr != nil {
 		var clientErr *ClientError
 		if errors.As(callErr, &clientErr) && clientErr.Timeout {
@@ -93,12 +125,12 @@ func (s *Service) GenerateText(ctx context.Context, prompt string, userID uuid.U
 		return nil, fmt.Errorf("%w: модель вернула пустой ответ", ErrInvalid)
 	}
 
-	return &GenerateTextResult{Content: content, Model: chat.Model}, nil
+	return &GenerateTextResult{Content: content, Model: resolved.Model.ModelName}, nil
 }
 
 // CheckExtended проверяет развёрнутый ответ и возвращает черновик или признак ручной проверки.
 func (s *Service) CheckExtended(ctx context.Context, in ExtendedCheckInput) (*ExtendedCheckResult, error) {
-	result := &ExtendedCheckResult{MaxPoints: in.MaxPoints, Model: s.cfg.Model}
+	result := &ExtendedCheckResult{MaxPoints: in.MaxPoints}
 	if !s.Enabled() {
 		return degraded(result, DegradeDisabled), nil
 	}
@@ -108,6 +140,14 @@ func (s *Service) CheckExtended(ctx context.Context, in ExtendedCheckInput) (*Ex
 	if s.overBudget(ctx) {
 		return degraded(result, DegradeBudget), nil
 	}
+	resolved, err := s.resolveModel(ctx, TemplateCheckExtended)
+	if err != nil {
+		if errors.Is(err, ErrNotConfigured) {
+			return degraded(result, DegradeDisabled), nil
+		}
+		return nil, err
+	}
+	result.Model = resolved.Model.ModelName
 	if existing, err := s.repo.GetReviewByAnswer(ctx, s.db, in.AnswerID); err == nil {
 		return reviewResult(existing), nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -125,7 +165,7 @@ func (s *Service) CheckExtended(ctx context.Context, in ExtendedCheckInput) (*Ex
 	result.TemplateVersion = template.Version
 
 	messages := checkMessages(*template, in)
-	parsed, chat, requestID, reason := s.runJSON(ctx, TemplateCheckExtended, in.UserID, *template, messages, in.MaxPoints, in.Criteria)
+	parsed, chat, requestID, reason := s.runJSON(ctx, TemplateCheckExtended, resolved, in.UserID, *template, messages, in.MaxPoints, in.Criteria)
 	if reason != "" {
 		return degraded(result, reason), nil
 	}
@@ -135,7 +175,7 @@ func (s *Service) CheckExtended(ctx context.Context, in ExtendedCheckInput) (*Ex
 		RequestID:       requestID,
 		TemplateID:      &template.ID,
 		TemplateVersion: template.Version,
-		Model:           chat.Model,
+		Model:           resolved.Model.ModelName,
 		Verdict:         parsed.Verdict,
 		AwardedPoints:   parsed.AwardedPoints,
 		MaxPoints:       in.MaxPoints,
@@ -214,6 +254,13 @@ func (s *Service) optionalText(ctx context.Context, code string, userID uuid.UUI
 	if !s.Enabled() || s.overBudget(ctx) {
 		return "", nil
 	}
+	resolved, err := s.resolveModel(ctx, code)
+	if err != nil {
+		if errors.Is(err, ErrNotConfigured) {
+			return "", nil
+		}
+		return "", err
+	}
 	for key, value := range values {
 		values[key] = redactPII(value)
 	}
@@ -234,7 +281,7 @@ func (s *Service) optionalText(ctx context.Context, code string, userID uuid.UUI
 	}
 
 	started := s.clock.Now()
-	chat, callErr := s.client.Chat(ctx, messages, false)
+	chat, callErr := s.client.Chat(ctx, chatParams(resolved), messages, false)
 	latency := int(s.clock.Now().Sub(started).Milliseconds())
 	status := RequestSuccess
 	errorText := ""
@@ -242,7 +289,7 @@ func (s *Service) optionalText(ctx context.Context, code string, userID uuid.UUI
 		status = RequestError
 		errorText = callErr.Error()
 	}
-	s.saveRequest(ctx, code, userID, template, payload, chat.Content, status, errorText, chat, latency)
+	s.saveRequest(ctx, code, resolved.Model, userID, template, payload, chat.Content, status, errorText, chat, latency)
 	if callErr != nil {
 		s.logger.Warn("AI-объяснение недоступно", "code", code, "error", callErr)
 		return "", nil
@@ -338,6 +385,10 @@ func (s *Service) TestTemplate(ctx context.Context, id uuid.UUID, in TestTemplat
 	if err != nil {
 		return nil, err
 	}
+	resolved, err := s.resolveModel(ctx, TemplateCheckExtended)
+	if err != nil {
+		return nil, err
+	}
 	messages := checkMessages(*template, ExtendedCheckInput{
 		StatementMD:         in.StatementMD,
 		ReferenceSolutionMD: in.ReferenceSolutionMD,
@@ -345,7 +396,7 @@ func (s *Service) TestTemplate(ctx context.Context, id uuid.UUID, in TestTemplat
 		MaxPoints:           in.MaxPoints,
 		Criteria:            in.Criteria,
 	})
-	parsed, chat, _, reason := s.runJSON(ctx, "test_"+template.Code, uuid.Nil, *template, messages, in.MaxPoints, in.Criteria)
+	parsed, _, _, reason := s.runJSON(ctx, TemplateCheckExtended, resolved, uuid.Nil, *template, messages, in.MaxPoints, in.Criteria)
 	if reason != "" {
 		return nil, fmt.Errorf("тестовый запуск не удался: %s", reason)
 	}
@@ -361,7 +412,7 @@ func (s *Service) TestTemplate(ctx context.Context, id uuid.UUID, in TestTemplat
 		Recommendations: parsed.Recommendations,
 		TemplateID:      &template.ID,
 		TemplateVersion: template.Version,
-		Model:           chat.Model,
+		Model:           resolved.Model.ModelName,
 	}, nil
 }
 
@@ -370,7 +421,7 @@ func (s *Service) Usage(ctx context.Context) (*UsageDaily, error) {
 	return s.repo.GetUsage(ctx, s.db, dayOf(s.clock.Now()))
 }
 
-func (s *Service) runJSON(ctx context.Context, kind string, userID uuid.UUID, template Template, messages []Message, maxPoints float64, criteria []RubricCriterion) (modelResponse, ChatResult, *uuid.UUID, DegradeReason) {
+func (s *Service) runJSON(ctx context.Context, kind string, resolved *ResolvedModel, userID uuid.UUID, template Template, messages []Message, maxPoints float64, criteria []RubricCriterion) (modelResponse, ChatResult, *uuid.UUID, DegradeReason) {
 	started := s.clock.Now()
 	jsonMode := true
 	fallbackTried := false
@@ -382,7 +433,7 @@ func (s *Service) runJSON(ctx context.Context, kind string, userID uuid.UUID, te
 	const attempts = 3
 
 	for attempt := 0; attempt < attempts; attempt++ {
-		chat, err := s.client.Chat(ctx, messages, jsonMode)
+		chat, err := s.client.Chat(ctx, chatParams(resolved), messages, jsonMode)
 		if err != nil {
 			var clientErr *ClientError
 			if errors.As(err, &clientErr) && clientErr.UnsupportedJSON && !fallbackTried {
@@ -400,7 +451,7 @@ func (s *Service) runJSON(ctx context.Context, kind string, userID uuid.UUID, te
 		parsed, parseErr := parseModelResponse(chat.Content, maxPoints, criteria)
 		if parseErr == nil {
 			payload := marshalMessages(messages)
-			requestID := s.saveRequest(ctx, kind, userID, &template, payload, chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()))
+			requestID := s.saveRequest(ctx, kind, resolved.Model, userID, &template, payload, chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()))
 			return parsed, chat, requestID, ""
 		}
 		lastErr = parseErr
@@ -419,12 +470,12 @@ func (s *Service) runJSON(ctx context.Context, kind string, userID uuid.UUID, te
 			reason = DegradeProvider
 		}
 	}
-	s.saveRequest(ctx, kind, userID, &template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
+	s.saveRequest(ctx, kind, resolved.Model, userID, &template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
 
 	return modelResponse{}, lastResult, nil, reason
 }
 
-func (s *Service) saveRequest(ctx context.Context, kind string, userID uuid.UUID, template *Template, payload []byte, response string, status RequestStatus, errorText string, chat ChatResult, latency int) *uuid.UUID {
+func (s *Service) saveRequest(ctx context.Context, kind string, model Model, userID uuid.UUID, template *Template, payload []byte, response string, status RequestStatus, errorText string, chat ChatResult, latency int) *uuid.UUID {
 	id, err := ids.New()
 	if err != nil {
 		s.logger.Error("не удалось создать идентификатор запроса AI", "error", err)
@@ -440,14 +491,14 @@ func (s *Service) saveRequest(ctx context.Context, kind string, userID uuid.UUID
 		templateID = &template.ID
 		version = template.Version
 	}
-	cost := float64(chat.TokensIn+chat.TokensOut) / 1000 * s.cfg.CostPer1KTokens
+	cost := float64(chat.TokensIn+chat.TokensOut) / 1000 * model.CostPer1KTokens
 	request := &Request{
 		ID:              id,
 		Kind:            kind,
 		UserID:          user,
 		TemplateID:      templateID,
 		TemplateVersion: version,
-		Model:           s.cfg.Model,
+		Model:           model.ModelName,
 		Payload:         payload,
 		Response:        response,
 		Status:          status,
@@ -553,6 +604,13 @@ func (s *Service) SuggestShortAnswer(ctx context.Context, statementMD string) (s
 	if s.overBudget(ctx) {
 		return "", true, nil
 	}
+	resolved, err := s.resolveModel(ctx, TemplateSuggestAnswer)
+	if err != nil {
+		if errors.Is(err, ErrNotConfigured) {
+			return "", true, nil
+		}
+		return "", false, err
+	}
 	template, err := s.repo.GetActiveTemplate(ctx, s.db, TemplateSuggestAnswer, "", "short")
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -577,7 +635,7 @@ func (s *Service) SuggestShortAnswer(ctx context.Context, statementMD string) (s
 		lastErr      error
 	)
 	for attempt := 0; attempt < attempts; attempt++ {
-		chat, callErr := s.client.Chat(ctx, messages, jsonMode)
+		chat, callErr := s.client.Chat(ctx, chatParams(resolved), messages, jsonMode)
 		if callErr != nil {
 			var clientErr *ClientError
 			if errors.As(callErr, &clientErr) && clientErr.UnsupportedJSON && !fallbackTried {
@@ -593,7 +651,7 @@ func (s *Service) SuggestShortAnswer(ctx context.Context, statementMD string) (s
 		lastResponse = chat.Content
 		answer, ok := parseSuggestedAnswer(chat.Content)
 		if ok {
-			s.saveRequest(ctx, TemplateSuggestAnswer, uuid.Nil, template, payload, chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()))
+			s.saveRequest(ctx, TemplateSuggestAnswer, resolved.Model, uuid.Nil, template, payload, chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()))
 			return answer, false, nil
 		}
 		lastErr = errInvalidResponse
@@ -603,7 +661,7 @@ func (s *Service) SuggestShortAnswer(ctx context.Context, statementMD string) (s
 	if lastErr != nil {
 		errorText = lastErr.Error()
 	}
-	s.saveRequest(ctx, TemplateSuggestAnswer, uuid.Nil, template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
+	s.saveRequest(ctx, TemplateSuggestAnswer, resolved.Model, uuid.Nil, template, payload, lastResponse, RequestError, errorText, lastResult, int(s.clock.Now().Sub(started).Milliseconds()))
 	s.logger.Warn("AI не предложил ответ", "error", lastErr)
 
 	// Некорректный ответ модели — не повод останавливать работу: элемент уйдёт

@@ -82,12 +82,14 @@ func (f *subtopicContent) GetExam(_ context.Context, id uuid.UUID) (*content.Exa
 
 // fakeGenerator — фиктивная генерация текста.
 type fakeGenerator struct {
-	result *ai.GenerateTextResult
-	err    error
-	prompt string
+	result     *ai.GenerateTextResult
+	err        error
+	prompt     string
+	operations []string
 }
 
-func (f *fakeGenerator) GenerateText(_ context.Context, prompt string, _ uuid.UUID) (*ai.GenerateTextResult, error) {
+func (f *fakeGenerator) GenerateText(_ context.Context, operation, prompt string, _ uuid.UUID) (*ai.GenerateTextResult, error) {
+	f.operations = append(f.operations, operation)
 	f.prompt = prompt
 	if f.err != nil {
 		return nil, f.err
@@ -180,6 +182,9 @@ func TestSubtopicGenerationPassesPromptToGenerator(t *testing.T) {
 	}
 	if generator.prompt != "готовый промпт" {
 		t.Fatalf("промпт = %q", generator.prompt)
+	}
+	if len(generator.operations) != 1 || generator.operations[0] != ai.TemplateGenerateSubtopics {
+		t.Fatalf("операция = %v", generator.operations)
 	}
 }
 

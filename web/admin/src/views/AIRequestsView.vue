@@ -40,7 +40,10 @@ const kindLabels = {
   explain_error: 'Объяснение ошибки',
   session_summary: 'Разбор сессии',
   plan_comment: 'Комментарий к плану',
-  forecast_comment: 'Комментарий к прогнозу'
+  forecast_comment: 'Комментарий к прогнозу',
+  generate_theory: 'Генерация теории',
+  generate_subtopics: 'Генерация подтем',
+  generate_illustration: 'Генерация рисунка MetaPost'
 }
 
 const statusLabels = { success: 'Успех', error: 'Ошибка' }

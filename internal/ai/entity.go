@@ -5,6 +5,7 @@ package ai
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,18 +33,76 @@ func (s RequestStatus) Valid() bool {
 	return s == RequestSuccess || s == RequestError
 }
 
-// Коды шаблонов промптов.
+// Коды операций AI и шаблонов промптов.
 const (
-	TemplateCheckExtended   = "check_extended_answer"
-	TemplateExplainError    = "explain_error"
-	TemplateSessionSummary  = "session_summary"
-	TemplatePlanComment     = "plan_comment"
-	TemplateForecastComment = "forecast_comment"
-	TemplateSuggestAnswer   = "suggest_short_answer"
+	TemplateCheckExtended        = "check_extended_answer"
+	TemplateExplainError         = "explain_error"
+	TemplateSessionSummary       = "session_summary"
+	TemplatePlanComment          = "plan_comment"
+	TemplateForecastComment      = "forecast_comment"
+	TemplateSuggestAnswer        = "suggest_short_answer"
+	TemplateGenerateTheory       = "generate_theory"
+	TemplateGenerateSubtopics    = "generate_subtopics"
+	TemplateGenerateIllustration = "generate_illustration"
 )
 
-// KindGenerateText — вид запроса журнала для генерации текста по готовому промпту.
-const KindGenerateText = "generate_text"
+// Operations возвращает фиксированный список операций AI в порядке объявления.
+func Operations() []string {
+	return []string{
+		TemplateCheckExtended,
+		TemplateExplainError,
+		TemplateSessionSummary,
+		TemplatePlanComment,
+		TemplateForecastComment,
+		TemplateSuggestAnswer,
+		TemplateGenerateTheory,
+		TemplateGenerateSubtopics,
+		TemplateGenerateIllustration,
+	}
+}
+
+// ValidOperation сообщает, входит ли код в фиксированный список операций.
+func ValidOperation(operation string) bool {
+	for _, item := range Operations() {
+		if item == operation {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Status — статус провайдера или модели каталога.
+type Status string
+
+const (
+	StatusActive   Status = "active"
+	StatusDisabled Status = "disabled"
+)
+
+// Valid сообщает, известен ли статус каталога.
+func (s Status) Valid() bool {
+	return s == StatusActive || s == StatusDisabled
+}
+
+// RouteRole — роль маршрутизации операций к моделям.
+type RouteRole string
+
+const (
+	RoleStandard RouteRole = "standard"
+	RoleComplex  RouteRole = "complex"
+	RoleImage    RouteRole = "image"
+)
+
+// Valid сообщает, известна ли роль маршрута.
+func (r RouteRole) Valid() bool {
+	return r == RoleStandard || r == RoleComplex || r == RoleImage
+}
+
+// RouteRoles возвращает три роли маршрутов в порядке объявления.
+func RouteRoles() []RouteRole {
+	return []RouteRole{RoleStandard, RoleComplex, RoleImage}
+}
 
 // DegradeReason — причина деградации без автоматической проверки.
 type DegradeReason string
@@ -68,7 +127,121 @@ var (
 	ErrBudgetExhausted = errors.New("дневной лимит стоимости AI исчерпан")
 	// ErrTimeout сообщает, что провайдер не ответил за отведённое время.
 	ErrTimeout = errors.New("истёк таймаут AI")
+	// ErrNotConfigured сообщает, что для роли standard нет активной модели.
+	ErrNotConfigured = errors.New("AI не настроен")
 )
+
+// ValidationError возвращает ошибку проверки поля ввода.
+type ValidationError struct {
+	Field   string
+	Message string
+}
+
+// Error возвращает текст ошибки.
+func (e *ValidationError) Error() string {
+	if e.Field == "" {
+		return e.Message
+	}
+
+	return fmt.Sprintf("%s: %s", e.Field, e.Message)
+}
+
+// Is сохраняет совместимость с errors.Is(err, ErrInvalid).
+func (e *ValidationError) Is(target error) bool {
+	return target == ErrInvalid
+}
+
+func invalidField(field, message string) error {
+	return &ValidationError{Field: field, Message: message}
+}
+
+// RelatedObject описывает связанные данные, мешающие изменению каталога.
+type RelatedObject struct {
+	Kind string
+	Name string
+	ID   uuid.UUID
+}
+
+// DeleteConflictError сообщает, что запись каталога используется связанными данными.
+type DeleteConflictError struct {
+	Message string
+	Related []RelatedObject
+}
+
+// Error возвращает текст ошибки.
+func (e *DeleteConflictError) Error() string {
+	return e.Message
+}
+
+// Is сохраняет совместимость с errors.Is(err, ErrConflict).
+func (e *DeleteConflictError) Is(target error) bool {
+	return target == ErrConflict
+}
+
+// Provider — провайдер OpenAI-совместимого endpoint. Ключ хранится только
+// внутри модуля ai и не попадает в это представление.
+type Provider struct {
+	ID        uuid.UUID
+	Name      string
+	BaseURL   string
+	HasAPIKey bool
+	Status    Status
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Model — модель AI-провайдера.
+type Model struct {
+	ID              uuid.UUID
+	ProviderID      uuid.UUID
+	DisplayName     string
+	ModelName       string
+	Temperature     float64
+	MaxTokens       int
+	CostPer1KTokens float64
+	Status          Status
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// ModelRoute — назначение модели роли маршрута.
+type ModelRoute struct {
+	Role    RouteRole
+	ModelID *uuid.UUID
+}
+
+// OperationRoute — роль маршрута операции AI.
+type OperationRoute struct {
+	Operation string
+	Role      RouteRole
+}
+
+// ResolvedModel — выбранная модель и провайдер для вызова AI.
+// APIKey не сериализуется и используется только при обращении к провайдеру.
+type ResolvedModel struct {
+	Role     RouteRole
+	Model    Model
+	Provider Provider
+	APIKey   string
+}
+
+// ProviderInput — данные создания или изменения провайдера.
+// При изменении пустой APIKey сохраняет прежний ключ.
+type ProviderInput struct {
+	Name    string
+	BaseURL string
+	APIKey  string
+}
+
+// ModelInput — данные создания или изменения модели.
+type ModelInput struct {
+	ProviderID      uuid.UUID
+	DisplayName     string
+	ModelName       string
+	Temperature     float64
+	MaxTokens       int
+	CostPer1KTokens float64
+}
 
 // Template — версия шаблона промпта.
 type Template struct {

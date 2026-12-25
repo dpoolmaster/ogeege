@@ -233,6 +233,25 @@ func (h *Handler) RegisterAdminOnly(group *gin.RouterGroup, searchLimit ...gin.H
 	group.PATCH("/users/:id", h.patchUser)
 	group.GET("/users/:id/sessions", h.listUserSessions)
 	group.GET("/audit", h.listAudit)
+
+	group.GET("/ai/providers", h.listAIProviders)
+	group.POST("/ai/providers", h.createAIProvider)
+	group.GET("/ai/providers/:id", h.getAIProvider)
+	group.PATCH("/ai/providers/:id", h.updateAIProvider)
+	group.POST("/ai/providers/:id/status", h.setAIProviderStatus)
+	group.DELETE("/ai/providers/:id", h.deleteAIProvider)
+
+	group.GET("/ai/models", h.listAIModels)
+	group.POST("/ai/models", h.createAIModel)
+	group.GET("/ai/models/:id", h.getAIModel)
+	group.PATCH("/ai/models/:id", h.updateAIModel)
+	group.POST("/ai/models/:id/status", h.setAIModelStatus)
+	group.DELETE("/ai/models/:id", h.deleteAIModel)
+
+	group.GET("/ai/model-routes", h.listAIModelRoutes)
+	group.PUT("/ai/model-routes", h.saveAIModelRoutes)
+	group.GET("/ai/operation-routes", h.listAIOperationRoutes)
+	group.PUT("/ai/operation-routes/:operation", h.setAIOperationRoute)
 }
 
 func (h *Handler) listSubjects(c *gin.Context) {
@@ -2776,9 +2795,15 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 	var deleteConflict *content.DeleteConflictError
 	var codeConflict *content.CodeConflictError
 	var fopLinkConflict *content.FopLinkConflictError
+	var aiValidationErr *ai.ValidationError
+	var aiDeleteConflict *ai.DeleteConflictError
 	switch {
+	case errors.As(err, &aiDeleteConflict):
+		httpserver.AbortWithDetails(c, http.StatusConflict, "conflict", aiDeleteConflict.Message, aiRelatedDetails(aiDeleteConflict.Related))
 	case errors.As(err, &deleteConflict):
 		httpserver.AbortWithDetails(c, http.StatusConflict, "conflict", deleteConflict.Message, relatedDetails(deleteConflict.Related))
+	case errors.As(err, &aiValidationErr):
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", aiValidationErr.Message, map[string]string{aiValidationErr.Field: aiValidationErr.Message})
 	case errors.As(err, &codeConflict):
 		httpserver.AbortWithFields(c, http.StatusConflict, "conflict", codeConflict.Message, map[string]string{codeConflict.Field: codeConflict.Message})
 	case errors.As(err, &fopLinkConflict):
@@ -2805,6 +2830,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта теории: задайте его в разделе «Треки»")
 	case errors.Is(err, ai.ErrDisabled):
 		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_disabled", err.Error())
+	case errors.Is(err, ai.ErrNotConfigured):
+		httpserver.AbortWithError(c, http.StatusServiceUnavailable, "ai_not_configured", err.Error())
 	case errors.Is(err, ai.ErrTimeout):
 		httpserver.AbortWithError(c, http.StatusGatewayTimeout, "ai_timeout", "Модель не ответила за отведённое время: уменьшите промпт или увеличьте AI_TIMEOUT_SECONDS")
 	case errors.Is(err, ai.ErrBudgetExhausted):
@@ -2819,6 +2846,23 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		h.logger.Error("ошибка административного запроса", "error", err)
 		httpserver.AbortWithError(c, http.StatusInternalServerError, "internal_error", "Внутренняя ошибка")
 	}
+}
+
+func aiRelatedDetails(items []ai.RelatedObject) []httpserver.ErrorDetail {
+	details := make([]httpserver.ErrorDetail, 0, len(items))
+	for _, item := range items {
+		detail := httpserver.ErrorDetail{
+			Kind:   item.Kind,
+			Filter: item.Name,
+			Count:  1,
+		}
+		if item.ID != uuid.Nil {
+			detail.ID = item.ID.String()
+		}
+		details = append(details, detail)
+	}
+
+	return details
 }
 
 func relatedDetails(items []content.RelatedObject) []httpserver.ErrorDetail {

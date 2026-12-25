@@ -10,6 +10,7 @@ import TheoryView from './views/TheoryView.vue'
 import TasksView from './views/TasksView.vue'
 import ImportView from './views/ImportView.vue'
 import AIRequestsView from './views/AIRequestsView.vue'
+import AiModelsView from './views/AiModelsView.vue'
 import VariantsView from './views/VariantsView.vue'
 import RubricsView from './views/RubricsView.vue'
 import ScoreScalesView from './views/ScoreScalesView.vue'
@@ -38,6 +39,7 @@ const routes = [
   { path: '/tasks', component: TasksView },
   { path: '/import', component: ImportView },
   { path: '/ai-requests', component: AIRequestsView },
+  { path: '/ai-models', component: AiModelsView },
   { path: '/variants', component: VariantsView },
   { path: '/rubrics', component: RubricsView },
   { path: '/score-scales', component: ScoreScalesView },
