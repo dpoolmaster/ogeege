@@ -263,6 +263,90 @@ VALUES ($1, $2, $3)
 ON CONFLICT (kim_number_id, topic_id) DO NOTHING
 `
 
+// Связь темы с КИМ восстанавливается по ФОП: абзацы темы поднимаются до
+// ближайшего предка с кодом элемента содержания, а коды сопоставляются со
+// снимком связей КИМ и ФОП выбранного учебного года. Если тему покрывают
+// несколько КИМ, выбирается покрывающий больше кодов темы, затем более узкий
+// по числу своих кодов, затем с меньшим номером.
+const resolveKimNumberForTopicQuery = `
+WITH RECURSIVE node_path AS (
+    SELECT
+        fnt.fop_document_id,
+        fnt.fop_node_id AS start_id,
+        n.id,
+        n.parent_id,
+        n.code,
+        0 AS depth
+    FROM content.fop_node_topics AS fnt
+    JOIN content.fop_nodes AS n
+      ON n.id = fnt.fop_node_id
+     AND n.document_id = fnt.fop_document_id
+    WHERE fnt.topic_id = $2
+    UNION ALL
+    SELECT
+        p.fop_document_id,
+        p.start_id,
+        parent.id,
+        parent.parent_id,
+        parent.code,
+        p.depth + 1
+    FROM node_path AS p
+    JOIN content.fop_nodes AS parent
+      ON parent.id = p.parent_id
+     AND parent.document_id = p.fop_document_id
+    WHERE p.code = ''
+      AND p.depth < 20
+),
+nearest_codes AS (
+    SELECT DISTINCT ON (fop_document_id, start_id)
+        fop_document_id,
+        code
+    FROM node_path
+    WHERE code <> ''
+    ORDER BY fop_document_id, start_id, depth
+),
+topic_codes AS (
+    SELECT DISTINCT
+        n.fop_document_id,
+        n.code AS content_code
+    FROM nearest_codes AS n
+    JOIN content.kim_content_elements AS kce
+      ON kce.exam_year_id = $1
+     AND kce.fop_document_id = n.fop_document_id
+     AND kce.content_code = n.code
+),
+kim_total AS (
+    SELECT
+        kim_number,
+        count(DISTINCT content_code) AS total_codes
+    FROM content.kim_content_elements
+    WHERE exam_year_id = $1
+    GROUP BY kim_number
+),
+matched AS (
+    SELECT
+        kce.kim_number,
+        count(DISTINCT tc.content_code) AS matched_codes
+    FROM content.kim_content_elements AS kce
+    JOIN topic_codes AS tc
+      ON tc.fop_document_id = kce.fop_document_id
+     AND tc.content_code = kce.content_code
+    WHERE kce.exam_year_id = $1
+    GROUP BY kce.kim_number
+)
+SELECT
+    kn.id,
+    kn.number
+FROM matched AS m
+JOIN kim_total AS t ON t.kim_number = m.kim_number
+JOIN content.kim_numbers AS kn
+  ON kn.exam_year_id = $1
+ AND kn.number = m.kim_number
+WHERE m.matched_codes = (SELECT max(matched_codes) FROM matched)
+ORDER BY t.total_codes ASC, kn.number ASC
+LIMIT 1
+`
+
 const listKimTopicsQuery = `
 SELECT kim_number_id, topic_id, weight::float8
 FROM content.kim_topics
@@ -468,6 +552,21 @@ func (r *PgRepository) ListKimTopics(ctx context.Context, q db.Querier, kimNumbe
 	}
 
 	return topics, nil
+}
+
+// ResolveKimNumberForTopic возвращает номер КИМ учебного года, связанный с
+// темой по снимку связей ФОП и КИМ.
+func (r *PgRepository) ResolveKimNumberForTopic(ctx context.Context, q db.Querier, examYearID, topicID uuid.UUID) (*TopicKimNumber, error) {
+	var result TopicKimNumber
+	err := q.QueryRow(ctx, resolveKimNumberForTopicQuery, examYearID, topicID).Scan(&result.KimNumberID, &result.Number)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("выбрать связанный КИМ темы: %w", err)
+	}
+
+	return &result, nil
 }
 
 // ListKimTopicsByExamYear возвращает все связи тем учебного года одним запросом.

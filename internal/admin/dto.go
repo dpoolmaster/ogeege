@@ -238,10 +238,12 @@ type taskTopicFormRequest struct {
 }
 
 type determineTaskTopicResponse struct {
-	TopicID uuid.UUID `json:"topic_id"`
-	Code    string    `json:"code"`
-	Title   string    `json:"title"`
-	Model   string    `json:"model"`
+	TopicID     uuid.UUID  `json:"topic_id"`
+	Code        string     `json:"code"`
+	Title       string     `json:"title"`
+	Model       string     `json:"model"`
+	KimNumberID *uuid.UUID `json:"kim_number_id,omitempty"`
+	KimNumber   int        `json:"kim_number,omitempty"`
 }
 
 type taskRequest struct {

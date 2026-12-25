@@ -830,6 +830,12 @@ func (s *Service) ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.U
 	return s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
 }
 
+// ResolveKimNumberForTopic возвращает номер КИМ учебного года, связанный с
+// темой по снимку связей ФОП и КИМ.
+func (s *Service) ResolveKimNumberForTopic(ctx context.Context, examYearID, topicID uuid.UUID) (*TopicKimNumber, error) {
+	return s.repo.ResolveKimNumberForTopic(ctx, s.db, examYearID, topicID)
+}
+
 // ListKimTopicCodes возвращает коды тем, связанных с номерами КИМ; пустой год означает все годы.
 func (s *Service) ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]KimTopicCode, error) {
 	return s.repo.ListKimTopicCodes(ctx, s.db, examYearID)

@@ -208,6 +208,12 @@ type KimTopic struct {
 	Weight      float64
 }
 
+// TopicKimNumber — номер КИМ учебного года, связанный с темой.
+type TopicKimNumber struct {
+	KimNumberID uuid.UUID
+	Number      int
+}
+
 // TheoryState — состояние действующей теории темы для связанного кода КИМ.
 type TheoryState string
 

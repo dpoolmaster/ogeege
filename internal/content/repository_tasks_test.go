@@ -109,6 +109,35 @@ func TestListTaskTopicCandidatesQueryFiltersSubtopicAndTrack(t *testing.T) {
 	}
 }
 
+func TestListExamTopicsQueryOrdersRubricator(t *testing.T) {
+	for _, fragment := range []string{
+		"FROM content.topics",
+		"WHERE exam_id = $1",
+		"ORDER BY order_index, code, id",
+	} {
+		if !strings.Contains(listExamTopicsQuery, fragment) {
+			t.Fatalf("запрос тем трека не содержит %q", fragment)
+		}
+	}
+}
+
+func TestResolveKimNumberForTopicQueryUsesFopLinks(t *testing.T) {
+	for _, fragment := range []string{
+		"FROM content.fop_node_topics AS fnt",
+		"JOIN content.fop_nodes AS n",
+		"WHERE fnt.topic_id = $2",
+		"JOIN content.kim_content_elements AS kce",
+		"WHERE kce.exam_year_id = $1",
+		"WHERE m.matched_codes = (SELECT max(matched_codes) FROM matched)",
+		"ORDER BY t.total_codes ASC, kn.number ASC",
+		"LIMIT 1",
+	} {
+		if !strings.Contains(resolveKimNumberForTopicQuery, fragment) {
+			t.Fatalf("запрос связанного КИМ не содержит %q", fragment)
+		}
+	}
+}
+
 func TestTaskTopicParentContext(t *testing.T) {
 	tests := []struct {
 		name                      string

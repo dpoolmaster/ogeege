@@ -73,6 +73,7 @@ type Repository interface {
 	ListKimTopicCodes(ctx context.Context, q db.Querier, examYearID *uuid.UUID) ([]KimTopicCode, error)
 	ListKimFopCodes(ctx context.Context, q db.Querier, examYearID *uuid.UUID) ([]KimFopCode, error)
 	GetKimTopic(ctx context.Context, q db.Querier, kimNumberID, topicID uuid.UUID) (*KimTopic, error)
+	ResolveKimNumberForTopic(ctx context.Context, q db.Querier, examYearID, topicID uuid.UUID) (*TopicKimNumber, error)
 
 	CreateTheory(ctx context.Context, q db.Querier, theory *Theory) error
 	UpdateTheory(ctx context.Context, q db.Querier, theory *Theory) error

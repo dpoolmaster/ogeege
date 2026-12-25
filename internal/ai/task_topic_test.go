@@ -56,15 +56,21 @@ func taskTopicInput() DetermineTaskTopicInput {
 }
 
 func TestOperationsIncludeDetermineTaskTopic(t *testing.T) {
-	found := false
-	for _, operation := range Operations() {
-		if operation == TemplateDetermineTaskTopic {
-			found = true
-			break
+	for _, operation := range []string{
+		TemplateDetermineTaskTopic,
+		TemplateDetermineTaskTopicBranch,
+		TemplateDetermineTaskTopicSubtopic,
+	} {
+		found := false
+		for _, item := range Operations() {
+			if item == operation {
+				found = true
+				break
+			}
 		}
-	}
-	if !found || !ValidOperation(TemplateDetermineTaskTopic) {
-		t.Fatalf("операция %q не зарегистрирована", TemplateDetermineTaskTopic)
+		if !found || !ValidOperation(operation) {
+			t.Fatalf("операция %q не зарегистрирована", operation)
+		}
 	}
 }
 
@@ -92,6 +98,25 @@ func TestSeedAddsDetermineTaskTopicTemplate(t *testing.T) {
 	}
 	_ = json.Valid(template.ResponseSchema)
 
+	branch := repo.templates[TemplateDetermineTaskTopicBranch]
+	if branch == nil || branch.Status != TemplateActive {
+		t.Fatalf("шаблон determine_task_topic_branch = %+v", branch)
+	}
+	for _, placeholder := range []string{"{{statement}}", "{{options}}", "{{answer}}", "{{reference}}", "{{candidates}}", "{{subject}}", "{{exam_year}}"} {
+		if !strings.Contains(branch.UserPrompt, placeholder) {
+			t.Fatalf("в промпте выбора темы нет %q", placeholder)
+		}
+	}
+	subtopic := repo.templates[TemplateDetermineTaskTopicSubtopic]
+	if subtopic == nil || subtopic.Status != TemplateActive {
+		t.Fatalf("шаблон determine_task_topic_subtopic = %+v", subtopic)
+	}
+	for _, placeholder := range []string{"{{statement}}", "{{candidates}}", "{{section_code}}", "{{section_title}}"} {
+		if !strings.Contains(subtopic.UserPrompt, placeholder) {
+			t.Fatalf("в промпте выбора подтемы нет %q", placeholder)
+		}
+	}
+
 	before := len(repo.templates)
 	if err := Seed(context.Background(), service, log); err != nil {
 		t.Fatalf("повторный seed: %v", err)
@@ -103,6 +128,93 @@ func TestSeedAddsDetermineTaskTopicTemplate(t *testing.T) {
 
 func discardTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestDetermineTaskTopicFormStagesRenderPromptAndJournal(t *testing.T) {
+	repo := newFakeRepo()
+	branchTemplate := taskTopicTemplate()
+	branchTemplate.Code = TemplateDetermineTaskTopicBranch
+	branchTemplate.UserPrompt = "Трек: {{track}} ({{subject}})\nГод: {{exam_year}}\nУсловие:\n{{statement}}\n\nРазделы:\n{{candidates}}"
+	subtopicTemplate := taskTopicTemplate()
+	subtopicTemplate.Code = TemplateDetermineTaskTopicSubtopic
+	subtopicTemplate.UserPrompt = "Трек: {{track}}\nГод: {{exam_year}}\nРаздел: {{section_code}} — {{section_title}}\n" +
+		"Условие:\n{{statement}}\n\nТемы раздела:\n{{candidates}}"
+	repo.templates[branchTemplate.Code] = branchTemplate
+	repo.templates[subtopicTemplate.Code] = subtopicTemplate
+
+	var received []recordedRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		var recorded recordedRequest
+		if err := json.Unmarshal(body, &recorded); err != nil {
+			t.Errorf("разобрать запрос: %v", err)
+		}
+		received = append(received, recorded)
+		code := "1"
+		if len(received) == 2 {
+			code = "1.2.3"
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"topic_code\":\"`+code+`\"}"}}],"usage":{"prompt_tokens":50,"completion_tokens":10}}`)
+	}))
+	defer server.Close()
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
+
+	input := taskTopicInput()
+	input.AnswerKind = ""
+	input.KimNumber = 0
+	input.KimAnswerType = ""
+	input.Difficulty = ""
+	input.Source = ""
+	input.Candidates = []TaskTopicCandidate{
+		{Code: "1", Title: "Числа и вычисления"},
+		{Code: "2", Title: "Алгебраические выражения"},
+	}
+	branch, err := service.DetermineTaskTopicBranch(context.Background(), input)
+	if err != nil {
+		t.Fatalf("первый шаг: %v", err)
+	}
+	if branch.TopicCode != "1" || branch.TemplateID != branchTemplate.ID {
+		t.Fatalf("результат первого шага = %+v", branch)
+	}
+
+	input.SectionCode = "1"
+	input.SectionTitle = "Числа и вычисления"
+	input.Candidates = []TaskTopicCandidate{
+		{Code: "1.2.3", Title: "Дроби", ParentContext: "1 Числа и вычисления / 1.2 Обыкновенные дроби"},
+		{Code: "1.2.4", Title: "Проценты", ParentContext: "1 Числа и вычисления / 1.2 Обыкновенные дроби"},
+	}
+	subtopic, err := service.DetermineTaskTopicSubtopic(context.Background(), input)
+	if err != nil {
+		t.Fatalf("второй шаг: %v", err)
+	}
+	if subtopic.TopicCode != "1.2.3" || subtopic.TemplateID != subtopicTemplate.ID {
+		t.Fatalf("результат второго шага = %+v", subtopic)
+	}
+
+	if len(received) != 2 {
+		t.Fatalf("запросов к провайдеру = %d", len(received))
+	}
+	firstUser := received[0].Messages[1].Content
+	if !strings.Contains(firstUser, "Год: 2026") || !strings.Contains(firstUser, "1 — Числа и вычисления") {
+		t.Fatalf("промпт первого шага = %q", firstUser)
+	}
+	secondUser := received[1].Messages[1].Content
+	for _, fragment := range []string{"Раздел: 1 — Числа и вычисления", "1.2.3 — Дроби", "Вычислите значение выражения"} {
+		if !strings.Contains(secondUser, fragment) {
+			t.Fatalf("в промпте второго шага нет %q: %s", fragment, secondUser)
+		}
+	}
+	if len(repo.requests) != 2 || repo.requests[0].Kind != TemplateDetermineTaskTopicBranch ||
+		repo.requests[1].Kind != TemplateDetermineTaskTopicSubtopic {
+		t.Fatalf("журнал запросов = %+v", repo.requests)
+	}
+	if repo.requests[0].TemplateID == nil || *repo.requests[0].TemplateID != branchTemplate.ID ||
+		repo.requests[1].TemplateID == nil || *repo.requests[1].TemplateID != subtopicTemplate.ID {
+		t.Fatalf("шаблоны в журнале = %+v", repo.requests)
+	}
+	if repo.usage.Requests != 2 || repo.usage.TokensIn != 100 || repo.usage.TokensOut != 20 {
+		t.Fatalf("статистика = %+v", repo.usage)
+	}
 }
 
 func TestDetermineTaskTopicRendersPromptAndJournals(t *testing.T) {
@@ -276,8 +388,12 @@ func TestParseTaskTopicCode(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "обычный JSON", raw: `{"topic_code":"1.2.3"}`, want: "1.2.3"},
+		{name: "числовой код раздела", raw: `{"topic_code":2}`, want: "2"},
+		{name: "числовой код с пробелами", raw: `{"topic_code": 7 }`, want: "7"},
 		{name: "в markdown", raw: "```json\n{\"topic_code\": \" 2.1.1 \"}\n```", want: "2.1.1"},
 		{name: "пустой код", raw: `{"topic_code":"   "}`, wantErr: true},
+		{name: "null", raw: `{"topic_code":null}`, wantErr: true},
+		{name: "неизвестный тип", raw: `{"topic_code":true}`, wantErr: true},
 		{name: "не JSON", raw: `topic_code=1.2.3`, wantErr: true},
 	}
 

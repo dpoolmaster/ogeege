@@ -29,14 +29,16 @@ type taskTopicAcceptAudit struct {
 }
 
 type taskTopicFormDetermineAudit struct {
-	Success    bool       `json:"success"`
-	ExamYearID uuid.UUID  `json:"exam_year_id"`
-	BranchCode string     `json:"branch_code,omitempty"`
-	TopicID    *uuid.UUID `json:"topic_id,omitempty"`
-	Code       string     `json:"code,omitempty"`
-	Title      string     `json:"title,omitempty"`
-	Model      string     `json:"model,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	Success     bool       `json:"success"`
+	ExamYearID  uuid.UUID  `json:"exam_year_id"`
+	SectionCode string     `json:"section_code,omitempty"`
+	TopicID     *uuid.UUID `json:"topic_id,omitempty"`
+	Code        string     `json:"code,omitempty"`
+	Title       string     `json:"title,omitempty"`
+	KimNumberID *uuid.UUID `json:"kim_number_id,omitempty"`
+	KimNumber   int        `json:"kim_number,omitempty"`
+	Model       string     `json:"model,omitempty"`
+	Error       string     `json:"error,omitempty"`
 }
 
 type taskTopicFormCandidate struct {
@@ -110,10 +112,43 @@ func findTaskTopicFormCandidate(candidates []taskTopicFormCandidate, code string
 	return taskTopicFormCandidate{}, false
 }
 
+// taskTopicFormSectionLeaves возвращает листовые темы раздела в порядке
+// иерархии: для подтемы родительский контекст содержит раздел и тему, для
+// темы без подтем — только раздел.
+func taskTopicFormSectionLeaves(section content.Topic, byID map[uuid.UUID]content.Topic, childrenByParent map[uuid.UUID][]content.Topic) []taskTopicFormCandidate {
+	leaves := make([]taskTopicFormCandidate, 0)
+	var visit func(parentID uuid.UUID)
+	visit = func(parentID uuid.UUID) {
+		for _, child := range childrenByParent[parentID] {
+			if child.NodeType == content.NodeSection {
+				continue
+			}
+			hasChildren := false
+			for _, descendant := range childrenByParent[child.ID] {
+				if descendant.NodeType != content.NodeSection {
+					hasChildren = true
+					break
+				}
+			}
+			if hasChildren {
+				visit(child.ID)
+				continue
+			}
+			leaves = append(leaves, taskTopicFormCandidate{
+				Topic: child, ParentContext: taskTopicFormParentContext(byID, child),
+			})
+		}
+	}
+	visit(section.ID)
+
+	return leaves
+}
+
 // DetermineTaskTopicForm определяет тему по данным формы задания без номера КИМ
-// в два шага: сначала крупная тема рубрикатора, затем подтема внутри неё.
-// Если у выбранной темы нет подтем, она сама считается листовой. Задание не
-// изменяется; возвращается только предложение темы.
+// в два шага: сначала раздел рубрикатора, затем листовая тема внутри него.
+// На втором шаге модели передаётся вся иерархия подразделов выбранного раздела
+// через родительский контекст кандидатов. Задание не изменяется; возвращается
+// только предложение темы.
 func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in TaskTopicFormInput) (suggestion *TaskTopicFormSuggestion, err error) {
 	if err := requireContent(actor); err != nil {
 		return nil, err
@@ -142,61 +177,56 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 	}
 
 	byID := make(map[uuid.UUID]content.Topic, len(data.Topics))
+	childrenByParent := make(map[uuid.UUID][]content.Topic, len(data.Topics))
 	for _, topic := range data.Topics {
 		byID[topic.ID] = topic
+		if topic.ParentID != nil {
+			childrenByParent[*topic.ParentID] = append(childrenByParent[*topic.ParentID], topic)
+		}
 	}
-	branches := make([]taskTopicFormCandidate, 0)
+	sections := make([]taskTopicFormCandidate, 0)
 	for _, topic := range data.Topics {
-		if topic.NodeType != content.NodeTopic {
+		if topic.NodeType != content.NodeSection {
 			continue
 		}
-		branches = append(branches, taskTopicFormCandidate{
+		sections = append(sections, taskTopicFormCandidate{
 			Topic: topic, ParentContext: taskTopicFormParentContext(byID, topic),
 		})
 	}
-	if len(branches) == 0 {
+	if len(sections) == 0 {
 		return nil, ErrEmptyTopicCatalog
 	}
 
 	aiInput := taskTopicFormAIInput(actor, data, in)
-	aiInput.Candidates = taskTopicFormAICandidates(branches)
-	branchResult, err := s.topicAI.DetermineTaskTopicBranch(ctx, aiInput)
+	aiInput.Candidates = taskTopicFormAICandidates(sections)
+	sectionResult, err := s.topicAI.DetermineTaskTopicBranch(ctx, aiInput)
 	if err != nil {
 		return nil, err
 	}
-	branchCode := strings.TrimSpace(branchResult.TopicCode)
-	audit.BranchCode = branchCode
-	audit.Model = branchResult.Model
-	branch, ok := findTaskTopicFormCandidate(branches, branchCode)
+	sectionCode := strings.TrimSpace(sectionResult.TopicCode)
+	audit.SectionCode = sectionCode
+	audit.Model = sectionResult.Model
+	section, ok := findTaskTopicFormCandidate(sections, sectionCode)
 	if !ok {
-		return nil, fmt.Errorf("%w: неизвестный код темы %q", ErrInvalidTopicSuggestion, branchCode)
+		return nil, fmt.Errorf("%w: неизвестный код раздела %q", ErrInvalidTopicSuggestion, sectionCode)
 	}
 
-	final := branch
-	children := make([]taskTopicFormCandidate, 0)
-	for _, topic := range data.Topics {
-		if topic.ParentID == nil || *topic.ParentID != branch.Topic.ID || topic.NodeType != content.NodeSubtopic {
-			continue
-		}
-		children = append(children, taskTopicFormCandidate{
-			Topic: topic, ParentContext: taskTopicFormParentContext(byID, topic),
-		})
+	leaves := taskTopicFormSectionLeaves(section.Topic, byID, childrenByParent)
+	if len(leaves) == 0 {
+		return nil, fmt.Errorf("%w: в разделе %q нет тем", ErrEmptyTopicCatalog, sectionCode)
 	}
-	if len(children) > 0 {
-		aiInput.BranchCode = branch.Topic.Code
-		aiInput.BranchTitle = branch.Topic.Title
-		aiInput.Candidates = taskTopicFormAICandidates(children)
-		childResult, childErr := s.topicAI.DetermineTaskTopicSubtopic(ctx, aiInput)
-		if childErr != nil {
-			return nil, childErr
-		}
-		childCode := strings.TrimSpace(childResult.TopicCode)
-		audit.Model = childResult.Model
-		child, found := findTaskTopicFormCandidate(children, childCode)
-		if !found {
-			return nil, fmt.Errorf("%w: неизвестный код темы %q", ErrInvalidTopicSuggestion, childCode)
-		}
-		final = child
+	aiInput.SectionCode = section.Topic.Code
+	aiInput.SectionTitle = section.Topic.Title
+	aiInput.Candidates = taskTopicFormAICandidates(leaves)
+	topicResult, topicErr := s.topicAI.DetermineTaskTopicSubtopic(ctx, aiInput)
+	if topicErr != nil {
+		return nil, topicErr
+	}
+	topicCode := strings.TrimSpace(topicResult.TopicCode)
+	audit.Model = topicResult.Model
+	final, found := findTaskTopicFormCandidate(leaves, topicCode)
+	if !found {
+		return nil, fmt.Errorf("%w: неизвестный код темы %q", ErrInvalidTopicSuggestion, topicCode)
 	}
 
 	topicID := final.Topic.ID
@@ -204,12 +234,24 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 	audit.Code = final.Topic.Code
 	audit.Title = final.Topic.Title
 
-	return &TaskTopicFormSuggestion{
+	suggestion = &TaskTopicFormSuggestion{
 		TopicID: final.Topic.ID,
 		Code:    final.Topic.Code,
 		Title:   final.Topic.Title,
 		Model:   audit.Model,
-	}, nil
+	}
+	kim, kimErr := s.content.ResolveKimNumberForTopic(ctx, in.ExamYearID, final.Topic.ID)
+	if kimErr != nil && !errors.Is(kimErr, content.ErrNotFound) {
+		return nil, kimErr
+	}
+	if kim != nil {
+		suggestion.KimNumberID = &kim.KimNumberID
+		suggestion.KimNumber = kim.Number
+		audit.KimNumberID = &kim.KimNumberID
+		audit.KimNumber = kim.Number
+	}
+
+	return suggestion, nil
 }
 
 // DetermineTaskTopic читает данные задания, вызывает AI и возвращает

@@ -61,10 +61,12 @@ type TaskTopicFormInput struct {
 
 // TaskTopicFormSuggestion — тема, предложенная моделью по форме задания.
 type TaskTopicFormSuggestion struct {
-	TopicID uuid.UUID
-	Code    string
-	Title   string
-	Model   string
+	TopicID     uuid.UUID
+	Code        string
+	Title       string
+	Model       string
+	KimNumberID *uuid.UUID
+	KimNumber   int
 }
 
 // IllustrationInput описывает запрос генерации иллюстрации для теории.

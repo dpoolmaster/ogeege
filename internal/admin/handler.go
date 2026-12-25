@@ -1424,6 +1424,7 @@ func (h *Handler) determineTaskTopicForm(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, determineTaskTopicResponse{
 		TopicID: suggestion.TopicID, Code: suggestion.Code, Title: suggestion.Title, Model: suggestion.Model,
+		KimNumberID: suggestion.KimNumberID, KimNumber: suggestion.KimNumber,
 	})
 }
 

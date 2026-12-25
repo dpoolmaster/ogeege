@@ -145,8 +145,8 @@ func taskTopicPromptValues(in DetermineTaskTopicInput) map[string]string {
 		"reference":       redactPII(in.ReferenceSolutionMD),
 		"difficulty":      in.Difficulty,
 		"source":          redactPII(in.Source),
-		"branch_code":     in.BranchCode,
-		"branch_title":    in.BranchTitle,
+		"section_code":    in.SectionCode,
+		"section_title":   in.SectionTitle,
 		"candidates":      taskTopicCandidatesPrompt(candidates),
 	}
 }
@@ -184,12 +184,29 @@ func taskTopicCandidatesPrompt(candidates []TaskTopicCandidate) string {
 func parseTaskTopicCode(raw string) (string, error) {
 	cleaned := stripCodeFence(raw)
 	var parsed struct {
-		TopicCode string `json:"topic_code"`
+		TopicCode json.RawMessage `json:"topic_code"`
 	}
 	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
 		return "", fmt.Errorf("%w: некорректный JSON", errInvalidResponse)
 	}
-	code := strings.TrimSpace(parsed.TopicCode)
+	value := strings.TrimSpace(string(parsed.TopicCode))
+	if value == "" || value == "null" {
+		return "", fmt.Errorf("%w: не указан topic_code", errInvalidResponse)
+	}
+
+	var code string
+	if err := json.Unmarshal(parsed.TopicCode, &code); err == nil {
+		code = strings.TrimSpace(code)
+	} else {
+		// Модель может вернуть числовой код раздела без кавычек: "topic_code": 2.
+		decoder := json.NewDecoder(strings.NewReader(value))
+		decoder.UseNumber()
+		var number json.Number
+		if err := decoder.Decode(&number); err != nil {
+			return "", fmt.Errorf("%w: некорректный тип topic_code", errInvalidResponse)
+		}
+		code = number.String()
+	}
 	if code == "" {
 		return "", fmt.Errorf("%w: не указан topic_code", errInvalidResponse)
 	}

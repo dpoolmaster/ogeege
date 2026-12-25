@@ -463,8 +463,8 @@ type DetermineTaskTopicInput struct {
 	ReferenceSolutionMD string
 	Difficulty          string
 	Source              string
-	BranchCode          string
-	BranchTitle         string
+	SectionCode         string
+	SectionTitle        string
 	Candidates          []TaskTopicCandidate
 }
 

@@ -97,6 +97,7 @@ const topicError = ref('')
 const formTopicBusy = ref(false)
 const formTopicError = ref('')
 const formTopicHint = ref('')
+let formTopicRequestSeq = 0
 
 const statusLabels = {
   draft: 'Черновик',
@@ -529,6 +530,7 @@ function onFormYearChange() {
 
 async function determineFormTopic() {
   if (formTopicBusy.value || !canDetermineFormTopic.value) return
+  const seq = ++formTopicRequestSeq
   const yearID = form.exam_year_id
   const statement = form.statement_md
   formTopicBusy.value = true
@@ -547,12 +549,17 @@ async function determineFormTopic() {
     })
     if (!dialog.value?.open || form.exam_year_id !== yearID || form.statement_md !== statement) return
     form.topic_id = data.topic_id
-    formTopicHint.value = `Определена тема: ${data.code}. ${data.title}`
+    if (data.kim_number_id) {
+      form.kim_number_id = data.kim_number_id
+      formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Назначен КИМ №${data.kim_number}.`
+    } else {
+      formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Связанный КИМ не найден — выберите номер КИМ вручную.`
+    }
   } catch (err) {
     if (!dialog.value?.open || form.exam_year_id !== yearID || form.statement_md !== statement) return
     formTopicError.value = err.message || 'Не удалось определить тему'
   } finally {
-    formTopicBusy.value = false
+    if (seq === formTopicRequestSeq) formTopicBusy.value = false
   }
 }
 
@@ -796,6 +803,7 @@ watch(() => form.reference_solution_md, () => nextTick(resizeReference), { flush
 
 function openDialog() {
   formError.value = ''
+  formTopicRequestSeq += 1
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
@@ -830,6 +838,7 @@ function onCancel(event) {
 function onDialogClose() {
   editorOpen.value = false
   formError.value = ''
+  formTopicRequestSeq += 1
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''

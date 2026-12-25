@@ -18,13 +18,20 @@ import (
 
 type taskTopicContent struct {
 	ContentAdmin
-	data       *content.TaskTopicData
-	dataErr    error
-	setTask    *content.Task
-	setErr     error
-	setCalls   int
-	setTaskID  uuid.UUID
-	setTopicID uuid.UUID
+	data          *content.TaskTopicData
+	dataErr       error
+	formData      *content.TaskTopicFormData
+	formDataErr   error
+	kimNumber     *content.TopicKimNumber
+	kimErr        error
+	kimCalls      int
+	kimExamYearID uuid.UUID
+	kimTopicID    uuid.UUID
+	setTask       *content.Task
+	setErr        error
+	setCalls      int
+	setTaskID     uuid.UUID
+	setTopicID    uuid.UUID
 }
 
 func (f *taskTopicContent) GetTaskTopicData(_ context.Context, taskID uuid.UUID) (*content.TaskTopicData, error) {
@@ -35,6 +42,29 @@ func (f *taskTopicContent) GetTaskTopicData(_ context.Context, taskID uuid.UUID)
 		return nil, content.ErrNotFound
 	}
 	return f.data, nil
+}
+
+func (f *taskTopicContent) GetTaskTopicFormData(_ context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error) {
+	if f.formDataErr != nil {
+		return nil, f.formDataErr
+	}
+	if f.formData == nil || f.formData.ExamYear.ID != examYearID {
+		return nil, content.ErrNotFound
+	}
+	return f.formData, nil
+}
+
+func (f *taskTopicContent) ResolveKimNumberForTopic(_ context.Context, examYearID, topicID uuid.UUID) (*content.TopicKimNumber, error) {
+	f.kimCalls++
+	f.kimExamYearID = examYearID
+	f.kimTopicID = topicID
+	if f.kimErr != nil {
+		return nil, f.kimErr
+	}
+	if f.kimNumber == nil {
+		return nil, content.ErrNotFound
+	}
+	return f.kimNumber, nil
 }
 
 func (f *taskTopicContent) SetTaskTopic(_ context.Context, taskID, topicID uuid.UUID) (*content.Task, error) {
@@ -51,10 +81,18 @@ func (f *taskTopicContent) SetTaskTopic(_ context.Context, taskID, topicID uuid.
 }
 
 type taskTopicAI struct {
-	result *ai.DetermineTaskTopicResult
-	err    error
-	calls  int
-	input  ai.DetermineTaskTopicInput
+	result         *ai.DetermineTaskTopicResult
+	err            error
+	calls          int
+	input          ai.DetermineTaskTopicInput
+	branchResult   *ai.DetermineTaskTopicResult
+	branchErr      error
+	branchCalls    int
+	branchInput    ai.DetermineTaskTopicInput
+	subtopicResult *ai.DetermineTaskTopicResult
+	subtopicErr    error
+	subtopicCalls  int
+	subtopicInput  ai.DetermineTaskTopicInput
 }
 
 func (f *taskTopicAI) DetermineTaskTopic(_ context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error) {
@@ -62,6 +100,30 @@ func (f *taskTopicAI) DetermineTaskTopic(_ context.Context, in ai.DetermineTaskT
 	f.input = in
 	if f.err != nil {
 		return nil, f.err
+	}
+	return f.result, nil
+}
+
+func (f *taskTopicAI) DetermineTaskTopicBranch(_ context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error) {
+	f.branchCalls++
+	f.branchInput = in
+	if f.branchErr != nil {
+		return nil, f.branchErr
+	}
+	if f.branchResult != nil {
+		return f.branchResult, nil
+	}
+	return f.result, nil
+}
+
+func (f *taskTopicAI) DetermineTaskTopicSubtopic(_ context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error) {
+	f.subtopicCalls++
+	f.subtopicInput = in
+	if f.subtopicErr != nil {
+		return nil, f.subtopicErr
+	}
+	if f.subtopicResult != nil {
+		return f.subtopicResult, nil
 	}
 	return f.result, nil
 }
@@ -300,6 +362,408 @@ func TestAcceptTaskTopicSuccessAndFailure(t *testing.T) {
 		}
 		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
 			t.Fatalf("аудит ошибки = %+v", auditRepo.entries)
+		}
+	})
+}
+
+type taskTopicFormFixture struct {
+	data               *content.TaskTopicFormData
+	sectionID          uuid.UUID
+	section2ID         uuid.UUID
+	branchID           uuid.UUID
+	sub1ID             uuid.UUID
+	sub2ID             uuid.UUID
+	branchNoChildrenID uuid.UUID
+}
+
+func newTaskTopicFormFixture(yearID uuid.UUID) taskTopicFormFixture {
+	examID := uuid.Must(uuid.NewV7())
+	sectionID := uuid.Must(uuid.NewV7())
+	section2ID := uuid.Must(uuid.NewV7())
+	branchID := uuid.Must(uuid.NewV7())
+	sub1ID := uuid.Must(uuid.NewV7())
+	sub2ID := uuid.Must(uuid.NewV7())
+	branchNoChildrenID := uuid.Must(uuid.NewV7())
+	return taskTopicFormFixture{
+		sectionID: sectionID, section2ID: section2ID, branchID: branchID, sub1ID: sub1ID, sub2ID: sub2ID,
+		branchNoChildrenID: branchNoChildrenID,
+		data: &content.TaskTopicFormData{
+			Exam:     content.Exam{ID: examID, Code: "oge_math", Title: "ОГЭ математика", Subject: "math"},
+			ExamYear: content.ExamYear{ID: yearID, ExamID: examID, Year: 2026},
+			Topics: []content.Topic{
+				{ID: sectionID, ExamID: examID, Code: "1", Title: "Числа", NodeType: content.NodeSection},
+				{ID: branchID, ExamID: examID, ParentID: &sectionID, Code: "1.2", Title: "Обыкновенные дроби", NodeType: content.NodeTopic},
+				{ID: sub1ID, ExamID: examID, ParentID: &branchID, Code: "1.2.1", Title: "Дроби", NodeType: content.NodeSubtopic},
+				{ID: sub2ID, ExamID: examID, ParentID: &branchID, Code: "1.2.2", Title: "Проценты", NodeType: content.NodeSubtopic},
+				{ID: section2ID, ExamID: examID, Code: "2", Title: "Алгебра", NodeType: content.NodeSection},
+				{ID: branchNoChildrenID, ExamID: examID, ParentID: &section2ID, Code: "2.1", Title: "Уравнения", NodeType: content.NodeTopic},
+			},
+		},
+	}
+}
+
+func TestDetermineTaskTopicFormTwoStep(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	kimID := uuid.Must(uuid.NewV7())
+	contentAdmin := &taskTopicContent{
+		formData:  fixture.data,
+		kimNumber: &content.TopicKimNumber{KimNumberID: kimID, Number: 18},
+	}
+	determiner := &taskTopicAI{
+		branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+		subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "sub-model"},
+	}
+	service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist, IP: "127.0.0.1"}
+
+	suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+		ExamYearID: yearID, StatementMD: "  Найдите 20% от числа 40  ",
+		Options: []string{"8", "10", "   "}, AnswerDisplay: "8", ReferenceSolutionMD: "40 * 0.2 = 8",
+	})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if suggestion.TopicID != fixture.sub2ID || suggestion.Code != "1.2.2" ||
+		suggestion.Title != "Проценты" || suggestion.Model != "sub-model" ||
+		suggestion.KimNumberID == nil || *suggestion.KimNumberID != kimID || suggestion.KimNumber != 18 {
+		t.Fatalf("предложение = %+v", suggestion)
+	}
+	if contentAdmin.kimCalls != 1 || contentAdmin.kimExamYearID != yearID || contentAdmin.kimTopicID != fixture.sub2ID {
+		t.Fatalf("вызов связанного КИМ = %+v", contentAdmin)
+	}
+	if determiner.branchCalls != 1 || determiner.subtopicCalls != 1 || determiner.calls != 0 {
+		t.Fatalf("вызовы AI: branch=%d subtopic=%d old=%d", determiner.branchCalls, determiner.subtopicCalls, determiner.calls)
+	}
+	branchInput := determiner.branchInput
+	if branchInput.Subject != "math" || branchInput.TrackTitle != "ОГЭ математика" ||
+		branchInput.ExamYear != 2026 || branchInput.StatementMD != "Найдите 20% от числа 40" ||
+		branchInput.AnswerKind != "" || branchInput.KimNumber != 0 || len(branchInput.Options) != 2 ||
+		branchInput.AnswerDisplay != "8" || branchInput.ReferenceSolutionMD != "40 * 0.2 = 8" {
+		t.Fatalf("вход первого шага = %+v", branchInput)
+	}
+	if len(branchInput.Candidates) != 2 || branchInput.Candidates[0].Code != "1" ||
+		branchInput.Candidates[0].Title != "Числа" || branchInput.Candidates[0].ParentContext != "" ||
+		branchInput.Candidates[1].Code != "2" || branchInput.Candidates[1].Title != "Алгебра" {
+		t.Fatalf("кандидаты первого шага = %+v", branchInput.Candidates)
+	}
+	subtopicInput := determiner.subtopicInput
+	if subtopicInput.SectionCode != "1" || subtopicInput.SectionTitle != "Числа" ||
+		len(subtopicInput.Candidates) != 2 || subtopicInput.Candidates[0].Code != "1.2.1" ||
+		subtopicInput.Candidates[0].ParentContext != "1 Числа / 1.2 Обыкновенные дроби" ||
+		subtopicInput.Candidates[1].Code != "1.2.2" {
+		t.Fatalf("вход второго шага = %+v", subtopicInput)
+	}
+	if len(auditRepo.entries) != 1 {
+		t.Fatalf("записей аудита = %d", len(auditRepo.entries))
+	}
+	entry := auditRepo.entries[0]
+	if entry.ActorID != actor.ID || entry.Action != "determine_task_topic_form" ||
+		entry.Entity != "task" || entry.EntityID != nil {
+		t.Fatalf("аудит = %+v", entry)
+	}
+	after := string(entry.After)
+	for _, fragment := range []string{
+		`"success":true`, `"section_code":"1"`, `"topic_id":"` + fixture.sub2ID.String() + `"`,
+		`"code":"1.2.2"`, `"title":"Проценты"`, `"model":"sub-model"`,
+		`"kim_number_id":"` + kimID.String() + `"`, `"kim_number":18`,
+	} {
+		if !strings.Contains(after, fragment) {
+			t.Fatalf("в аудите нет %q: %s", fragment, after)
+		}
+	}
+	if strings.Contains(after, "Найдите 20%") {
+		t.Fatalf("в аудит попал текст задания: %s", after)
+	}
+}
+
+func TestDetermineTaskTopicFormSectionWithLeafTopic(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	contentAdmin := &taskTopicContent{formData: fixture.data}
+	determiner := &taskTopicAI{
+		branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "2", Model: "section-model"},
+		subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "2.1", Model: "topic-model"},
+	}
+	service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+		ExamYearID: yearID, StatementMD: "Решите уравнение x + 1 = 3",
+	})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if suggestion.TopicID != fixture.branchNoChildrenID || suggestion.Code != "2.1" ||
+		suggestion.Title != "Уравнения" || suggestion.Model != "topic-model" ||
+		suggestion.KimNumberID != nil || suggestion.KimNumber != 0 {
+		t.Fatalf("предложение = %+v", suggestion)
+	}
+	if determiner.branchCalls != 1 || determiner.subtopicCalls != 1 {
+		t.Fatalf("вызовы AI: branch=%d subtopic=%d", determiner.branchCalls, determiner.subtopicCalls)
+	}
+	if determiner.subtopicInput.SectionCode != "2" || determiner.subtopicInput.SectionTitle != "Алгебра" ||
+		len(determiner.subtopicInput.Candidates) != 1 ||
+		determiner.subtopicInput.Candidates[0].Code != "2.1" ||
+		determiner.subtopicInput.Candidates[0].ParentContext != "2 Алгебра" {
+		t.Fatalf("вход второго шага = %+v", determiner.subtopicInput)
+	}
+	if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"section_code":"2"`) ||
+		!strings.Contains(string(auditRepo.entries[0].After), `"code":"2.1"`) {
+		t.Fatalf("аудит = %+v", auditRepo.entries)
+	}
+}
+
+func TestDetermineTaskTopicFormErrors(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+
+	t.Run("неизвестный раздел", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := &taskTopicAI{branchResult: &ai.DetermineTaskTopicResult{TopicCode: "9.9", Model: "m"}}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if !errors.Is(err, ErrInvalidTopicSuggestion) {
+			t.Fatalf("ошибка = %v, ожидалась ErrInvalidTopicSuggestion", err)
+		}
+		if determiner.subtopicCalls != 0 || len(auditRepo.entries) != 1 ||
+			!strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("вызовы=%d аудит=%+v", determiner.subtopicCalls, auditRepo.entries)
+		}
+	})
+
+	t.Run("неизвестная подтема", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "m1"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "9.9.9", Model: "m2"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if !errors.Is(err, ErrInvalidTopicSuggestion) {
+			t.Fatalf("ошибка = %v, ожидалась ErrInvalidTopicSuggestion", err)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("пустой каталог", func(t *testing.T) {
+		empty := *fixture.data
+		empty.Topics = nil
+		contentAdmin := &taskTopicContent{formData: &empty}
+		determiner := &taskTopicAI{}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if !errors.Is(err, ErrEmptyTopicCatalog) {
+			t.Fatalf("ошибка = %v, ожидалась ErrEmptyTopicCatalog", err)
+		}
+		if determiner.branchCalls != 0 || len(auditRepo.entries) != 1 {
+			t.Fatalf("вызовы=%d аудит=%+v", determiner.branchCalls, auditRepo.entries)
+		}
+	})
+
+	t.Run("в разделе нет тем", func(t *testing.T) {
+		empty := *fixture.data
+		empty.Topics = []content.Topic{{ID: fixture.sectionID, ExamID: empty.Exam.ID, Code: "1", Title: "Числа", NodeType: content.NodeSection}}
+		contentAdmin := &taskTopicContent{formData: &empty}
+		determiner := &taskTopicAI{branchResult: &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "m"}}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if !errors.Is(err, ErrEmptyTopicCatalog) {
+			t.Fatalf("ошибка = %v, ожидалась ErrEmptyTopicCatalog", err)
+		}
+		if determiner.branchCalls != 1 || determiner.subtopicCalls != 0 || len(auditRepo.entries) != 1 {
+			t.Fatalf("вызовы=%d/%d аудит=%+v", determiner.branchCalls, determiner.subtopicCalls, auditRepo.entries)
+		}
+	})
+
+	t.Run("пустое условие", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := &taskTopicAI{}
+		service, _ := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "   "})
+		var validationErr *content.ValidationError
+		if !errors.As(err, &validationErr) || validationErr.Field != "statement_md" {
+			t.Fatalf("ошибка = %v, ожидалась ошибка валидации statement_md", err)
+		}
+		if determiner.branchCalls != 0 {
+			t.Fatalf("AI вызван при пустом условии: %d", determiner.branchCalls)
+		}
+	})
+
+	t.Run("ошибка AI", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := &taskTopicAI{branchErr: ai.ErrDisabled}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if !errors.Is(err, ai.ErrDisabled) {
+			t.Fatalf("ошибка = %v, ожидалась ai.ErrDisabled", err)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("ошибка поиска связанного КИМ", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data, kimErr: errors.New("база недоступна")}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "m1"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "m2"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if err == nil || errors.Is(err, ErrInvalidTopicSuggestion) {
+			t.Fatalf("ошибка = %v, ожидалась ошибка поиска КИМ", err)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("роли без доступа", func(t *testing.T) {
+		for _, role := range []auth.Role{auth.RoleStudent, auth.RoleParent} {
+			contentAdmin := &taskTopicContent{formData: fixture.data}
+			determiner := &taskTopicAI{}
+			service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+			_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: role},
+				TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+			if !errors.Is(err, ErrForbidden) {
+				t.Fatalf("%s: ошибка = %v, ожидалась ErrForbidden", role, err)
+			}
+			if determiner.branchCalls != 0 || len(auditRepo.entries) != 0 {
+				t.Fatalf("%s: запрещённая операция оставила следы", role)
+			}
+		}
+	})
+}
+
+func TestDetermineTaskTopicFormHandler(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "m@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	student := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "s@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+	validBody := `{"exam_year_id":"` + yearID.String() + `","statement_md":"Найдите 20% от 40","options":["8","10"],"answer_display":"8","reference_solution_md":"40 * 0.2 = 8"}`
+
+	t.Run("успешное определение", func(t *testing.T) {
+		kimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{
+			formData:  fixture.data,
+			kimNumber: &content.TopicKimNumber{KimNumberID: kimID, Number: 18},
+		}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "sub-model"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", validBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var body determineTaskTopicResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if body.TopicID != fixture.sub2ID || body.Code != "1.2.2" || body.Title != "Проценты" || body.Model != "sub-model" ||
+			body.KimNumberID == nil || *body.KimNumberID != kimID || body.KimNumber != 18 {
+			t.Fatalf("ответ = %+v", body)
+		}
+		if len(auditRepo.entries) != 1 || auditRepo.entries[0].ActorID != methodist.ID {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("роль без доступа", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := &taskTopicAI{}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		router := newAdminRouter(student, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", validBody)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if determiner.branchCalls != 0 || len(auditRepo.entries) != 0 {
+			t.Fatal("запрещённый запрос оставил следы")
+		}
+	})
+
+	t.Run("валидация входа", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			body      string
+			wantField string
+		}{
+			{name: "нет года", body: `{"statement_md":"Условие"}`, wantField: "exam_year_id"},
+			{name: "некорректный год", body: `{"exam_year_id":"bad","statement_md":"Условие"}`, wantField: "exam_year_id"},
+			{name: "пустое условие", body: `{"exam_year_id":"` + yearID.String() + `","statement_md":"   "}`, wantField: "statement_md"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				contentAdmin := &taskTopicContent{formData: fixture.data}
+				determiner := &taskTopicAI{}
+				service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+				router := newAdminRouter(methodist, contentAdmin, service)
+
+				rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", tt.body)
+				if rec.Code != http.StatusUnprocessableEntity {
+					t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+				}
+				if !strings.Contains(rec.Body.String(), tt.wantField) {
+					t.Fatalf("нет ошибки поля %s: %s", tt.wantField, rec.Body.String())
+				}
+				if determiner.branchCalls != 0 || len(auditRepo.entries) != 0 {
+					t.Fatal("невалидный запрос оставил следы")
+				}
+			})
+		}
+	})
+
+	t.Run("ошибки определения", func(t *testing.T) {
+		empty := *fixture.data
+		empty.Topics = nil
+		tests := []struct {
+			name       string
+			content    *taskTopicContent
+			determiner *taskTopicAI
+			wantStatus int
+		}{
+			{
+				name: "пустой каталог", content: &taskTopicContent{formData: &empty},
+				determiner: &taskTopicAI{}, wantStatus: http.StatusUnprocessableEntity,
+			},
+			{
+				name: "AI отключён", content: &taskTopicContent{formData: fixture.data},
+				determiner: &taskTopicAI{branchErr: ai.ErrDisabled}, wantStatus: http.StatusServiceUnavailable,
+			},
+			{
+				name: "неизвестный код", content: &taskTopicContent{formData: fixture.data},
+				determiner: &taskTopicAI{branchResult: &ai.DetermineTaskTopicResult{TopicCode: "9.9"}},
+				wantStatus: http.StatusUnprocessableEntity,
+			},
+			{
+				name: "год не найден", content: &taskTopicContent{formDataErr: content.ErrNotFound},
+				determiner: &taskTopicAI{}, wantStatus: http.StatusNotFound,
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				service, _ := newTaskTopicService(tt.content, tt.determiner)
+				router := newAdminRouter(methodist, tt.content, service)
+				rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", validBody)
+				if rec.Code != tt.wantStatus {
+					t.Fatalf("статус = %d, ожидался %d, тело = %s", rec.Code, tt.wantStatus, rec.Body.String())
+				}
+			})
 		}
 	})
 }

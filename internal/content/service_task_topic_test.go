@@ -14,19 +14,25 @@ import (
 
 type taskTopicRepo struct {
 	Repository
-	task         *Task
-	options      []TaskOption
-	year         *ExamYear
-	exam         *Exam
-	kim          *KimNumber
-	topics       map[uuid.UUID]*Topic
-	kimLinks     map[string]bool
-	candidates   []TaskTopicCandidate
-	versions     []*TaskVersion
-	updateCalls  int
-	updatedTopic uuid.UUID
-	updatedVer   int
-	updatedAt    time.Time
+	task           *Task
+	options        []TaskOption
+	year           *ExamYear
+	exam           *Exam
+	kim            *KimNumber
+	topics         map[uuid.UUID]*Topic
+	kimLinks       map[string]bool
+	candidates     []TaskTopicCandidate
+	examTopics     []Topic
+	resolvedKim    *TopicKimNumber
+	resolveKimErr  error
+	resolveYearID  uuid.UUID
+	resolveTopicID uuid.UUID
+	resolveCalls   int
+	versions       []*TaskVersion
+	updateCalls    int
+	updatedTopic   uuid.UUID
+	updatedVer     int
+	updatedAt      time.Time
 }
 
 func newTaskTopicRepo() *taskTopicRepo {
@@ -82,6 +88,23 @@ func (r *taskTopicRepo) ListTaskTopicCandidates(_ context.Context, _ db.Querier,
 	return r.candidates, nil
 }
 
+func (r *taskTopicRepo) ListExamTopics(_ context.Context, _ db.Querier, _ uuid.UUID) ([]Topic, error) {
+	return r.examTopics, nil
+}
+
+func (r *taskTopicRepo) ResolveKimNumberForTopic(_ context.Context, _ db.Querier, examYearID, topicID uuid.UUID) (*TopicKimNumber, error) {
+	r.resolveCalls++
+	r.resolveYearID = examYearID
+	r.resolveTopicID = topicID
+	if r.resolveKimErr != nil {
+		return nil, r.resolveKimErr
+	}
+	if r.resolvedKim == nil {
+		return nil, ErrNotFound
+	}
+	return r.resolvedKim, nil
+}
+
 func (r *taskTopicRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) (*Topic, error) {
 	topic, ok := r.topics[id]
 	if !ok {
@@ -118,6 +141,68 @@ func (r *taskTopicRepo) UpdateTaskTopic(_ context.Context, _ db.Querier, _ uuid.
 	}
 
 	return nil
+}
+
+func TestGetTaskTopicFormDataReturnsYearExamAndTopics(t *testing.T) {
+	examID := uuid.Must(uuid.NewV7())
+	yearID := uuid.Must(uuid.NewV7())
+	sectionID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
+	repo := newTaskTopicRepo()
+	repo.exam = &Exam{ID: examID, Code: "oge_math", Title: "ОГЭ математика", Subject: "math"}
+	repo.year = &ExamYear{ID: yearID, ExamID: examID, Year: 2026}
+	repo.examTopics = []Topic{
+		{ID: sectionID, ExamID: examID, Code: "1", Title: "Числа", NodeType: NodeSection},
+		{ID: topicID, ExamID: examID, ParentID: &sectionID, Code: "1.2", Title: "Обыкновенные дроби", NodeType: NodeTopic},
+	}
+	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+	data, err := service.GetTaskTopicFormData(context.Background(), yearID)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if data.Exam.Subject != "math" || data.ExamYear.Year != 2026 || len(data.Topics) != 2 ||
+		data.Topics[1].Code != "1.2" || data.Topics[1].NodeType != NodeTopic {
+		t.Fatalf("данные формы = %+v", data)
+	}
+}
+
+func TestGetTaskTopicFormDataMissingYear(t *testing.T) {
+	service := NewService(newTaskTopicRepo(), nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+	_, err := service.GetTaskTopicFormData(context.Background(), uuid.Must(uuid.NewV7()))
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ошибка = %v, ожидалась ErrNotFound", err)
+	}
+}
+
+func TestResolveKimNumberForTopic(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
+	repo := newTaskTopicRepo()
+	repo.resolvedKim = &TopicKimNumber{KimNumberID: kimID, Number: 18}
+	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+	kim, err := service.ResolveKimNumberForTopic(context.Background(), yearID, topicID)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if kim.KimNumberID != kimID || kim.Number != 18 {
+		t.Fatalf("КИМ = %+v", kim)
+	}
+	if repo.resolveCalls != 1 || repo.resolveYearID != yearID || repo.resolveTopicID != topicID {
+		t.Fatalf("вызов репозитория = %+v", repo)
+	}
+}
+
+func TestResolveKimNumberForTopicNotFound(t *testing.T) {
+	service := NewService(newTaskTopicRepo(), nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+	_, err := service.ResolveKimNumberForTopic(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ошибка = %v, ожидалась ErrNotFound", err)
+	}
 }
 
 func TestGetTaskTopicDataCollectsTaskAndCandidates(t *testing.T) {

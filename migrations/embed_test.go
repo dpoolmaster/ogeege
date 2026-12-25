@@ -12,8 +12,54 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 53 {
-		t.Fatalf("версия = %d, ожидалась 53", version)
+	if version != 55 {
+		t.Fatalf("версия = %d, ожидалась 55", version)
+	}
+}
+
+func TestDetermineTaskTopicSectionsMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000055_ai_determine_task_topic_sections.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"determine_task_topic_branch", "determine_task_topic_subtopic",
+		"Каталог разделов рубрикатора", "{{section_code}}", "{{section_title}}",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция шаблонов не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000055_ai_determine_task_topic_sections.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.prompt_templates") {
+		t.Fatalf("DOWN-миграция не удаляет версии шаблонов: %s", down)
+	}
+}
+
+func TestDetermineTaskTopicFormMigrationRoutes(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000054_ai_determine_task_topic_form.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, operation := range []string{"determine_task_topic_branch", "determine_task_topic_subtopic"} {
+		if !strings.Contains(string(up), "'"+operation+"'") {
+			t.Fatalf("UP-миграция не добавляет операцию %s: %s", operation, up)
+		}
+	}
+	if !strings.Contains(string(up), "'standard'") {
+		t.Fatalf("UP-миграция не добавляет роль standard: %s", up)
+	}
+	down, err := fs.ReadFile(FS, "000054_ai_determine_task_topic_form.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.operation_routes") ||
+		!strings.Contains(string(down), "'determine_task_topic_branch'") ||
+		!strings.Contains(string(down), "'determine_task_topic_subtopic'") {
+		t.Fatalf("DOWN-миграция не удаляет маршруты: %s", down)
 	}
 }
 
