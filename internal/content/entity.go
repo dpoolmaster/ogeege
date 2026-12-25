@@ -214,6 +214,23 @@ type TopicKimNumber struct {
 	Number      int
 }
 
+// TopicFopBranchNode — узел ветки ФОП от целевого элемента содержания.
+type TopicFopBranchNode struct {
+	ContentCode   string
+	FopDocumentID uuid.UUID
+	Depth         int
+	NodeType      string
+	Code          string
+	Text          string
+}
+
+// TopicFopBranch — ветка ФОП от целевого элемента содержания и связанные с ней КИМ.
+type TopicFopBranch struct {
+	ContentCode string
+	KimNumbers  []TopicKimNumber
+	Nodes       []TopicFopBranchNode
+}
+
 // TheoryState — состояние действующей теории темы для связанного кода КИМ.
 type TheoryState string
 

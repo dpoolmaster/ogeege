@@ -121,10 +121,13 @@ func TestSeedAddsDetermineTaskTopicTemplate(t *testing.T) {
 	if kim == nil || kim.Status != TemplateActive {
 		t.Fatalf("шаблон determine_task_kim = %+v", kim)
 	}
-	for _, placeholder := range []string{"{{statement}}", "{{candidates}}", "{{topic_code}}", "{{topic_title}}", "{{exam_year}}"} {
+	for _, placeholder := range []string{"{{statement}}", "{{candidate_kims}}", "{{branches}}", "{{topic_code}}", "{{topic_title}}", "{{exam_year}}"} {
 		if !strings.Contains(kim.UserPrompt, placeholder) {
 			t.Fatalf("в промпте выбора КИМ нет %q", placeholder)
 		}
+	}
+	if !strings.Contains(string(kim.ResponseSchema), `"fop_code"`) {
+		t.Fatalf("схема ответа выбора КИМ = %s", kim.ResponseSchema)
 	}
 
 	before := len(repo.templates)

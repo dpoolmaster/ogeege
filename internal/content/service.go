@@ -830,10 +830,77 @@ func (s *Service) ListKimTopicsByExamYear(ctx context.Context, examYearID uuid.U
 	return s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
 }
 
-// ListTopicKimNumbers возвращает номера КИМ учебного года, связанные с темой
-// по снимку связей ФОП и КИМ, без ранжирования.
-func (s *Service) ListTopicKimNumbers(ctx context.Context, examYearID, topicID uuid.UUID) ([]TopicKimNumber, error) {
-	return s.repo.ListTopicKimNumbers(ctx, s.db, examYearID, topicID)
+// ListTopicFopBranches собирает ветки ФОП от целевых элементов содержания,
+// связанных с темой, и указывает для каждой ветки номера КИМ учебного года,
+// в которые она входит.
+func (s *Service) ListTopicFopBranches(ctx context.Context, examYearID, topicID uuid.UUID) ([]TopicFopBranch, error) {
+	nodes, err := s.repo.ListTopicFopBranchNodes(ctx, s.db, examYearID, topicID)
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 {
+		return []TopicFopBranch{}, nil
+	}
+	elements, err := s.repo.ListKimContentElements(ctx, s.db, examYearID)
+	if err != nil {
+		return nil, err
+	}
+	numbers, err := s.repo.ListKimNumbers(ctx, s.db, KimNumberFilter{ExamYearID: &examYearID, Limit: 200})
+	if err != nil {
+		return nil, err
+	}
+	kimByNumber := make(map[int]TopicKimNumber, len(numbers))
+	for _, number := range numbers {
+		kimByNumber[number.Number] = TopicKimNumber{KimNumberID: number.ID, Number: number.Number}
+	}
+	type branchKey struct {
+		documentID  uuid.UUID
+		contentCode string
+	}
+	linksByBranch := make(map[branchKey]map[int]TopicKimNumber)
+	for _, element := range elements {
+		key := branchKey{documentID: element.FopDocumentID, contentCode: element.ContentCode}
+		if linksByBranch[key] == nil {
+			linksByBranch[key] = make(map[int]TopicKimNumber)
+		}
+		if kim, ok := kimByNumber[element.KimNumber]; ok {
+			linksByBranch[key][element.KimNumber] = kim
+		}
+	}
+
+	branches := make([]TopicFopBranch, 0)
+	indexByKey := make(map[branchKey]int)
+	for _, node := range nodes {
+		key := branchKey{documentID: node.FopDocumentID, contentCode: node.ContentCode}
+		index, ok := indexByKey[key]
+		if !ok {
+			index = len(branches)
+			indexByKey[key] = index
+			branches = append(branches, TopicFopBranch{
+				ContentCode: node.ContentCode,
+				Nodes:       make([]TopicFopBranchNode, 0),
+			})
+		}
+		branches[index].Nodes = append(branches[index].Nodes, node)
+	}
+
+	result := make([]TopicFopBranch, 0, len(branches))
+	for _, branch := range branches {
+		key := branchKey{documentID: branch.Nodes[0].FopDocumentID, contentCode: branch.ContentCode}
+		links := linksByBranch[key]
+		if len(links) == 0 {
+			continue
+		}
+		numbers := make([]TopicKimNumber, 0, len(links))
+		for _, link := range links {
+			numbers = append(numbers, link)
+		}
+		sort.Slice(numbers, func(i, j int) bool { return numbers[i].Number < numbers[j].Number })
+		branch.KimNumbers = numbers
+		result = append(result, branch)
+	}
+
+	return result, nil
 }
 
 // ListKimTopicCodes возвращает коды тем, связанных с номерами КИМ; пустой год означает все годы.

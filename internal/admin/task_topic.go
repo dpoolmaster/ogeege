@@ -240,16 +240,34 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 		Title:   final.Topic.Title,
 		Model:   audit.Model,
 	}
-	kimCandidates, kimErr := s.content.ListTopicKimNumbers(ctx, in.ExamYearID, final.Topic.ID)
-	if kimErr != nil {
-		return nil, kimErr
+	branches, branchErr := s.content.ListTopicFopBranches(ctx, in.ExamYearID, final.Topic.ID)
+	if branchErr != nil {
+		return nil, branchErr
 	}
-	if len(kimCandidates) > 0 {
-		chosen := kimCandidates[0]
-		if len(kimCandidates) > 1 {
-			numbers := make([]int, 0, len(kimCandidates))
-			for _, candidate := range kimCandidates {
-				numbers = append(numbers, candidate.Number)
+	kimByNumber := make(map[int]content.TopicKimNumber)
+	for _, branch := range branches {
+		for _, kim := range branch.KimNumbers {
+			kimByNumber[kim.Number] = kim
+		}
+	}
+	if len(kimByNumber) > 0 {
+		var chosen content.TopicKimNumber
+		if len(branches) == 1 && len(kimByNumber) == 1 {
+			chosen = branches[0].KimNumbers[0]
+		} else {
+			aiBranches := make([]ai.DetermineTaskKimBranch, 0, len(branches))
+			for _, branch := range branches {
+				numbers := make([]int, 0, len(branch.KimNumbers))
+				for _, kim := range branch.KimNumbers {
+					numbers = append(numbers, kim.Number)
+				}
+				nodes := make([]ai.DetermineTaskKimBranchNode, 0, len(branch.Nodes))
+				for _, node := range branch.Nodes {
+					nodes = append(nodes, ai.DetermineTaskKimBranchNode{Depth: node.Depth, Text: node.Text})
+				}
+				aiBranches = append(aiBranches, ai.DetermineTaskKimBranch{
+					ContentCode: branch.ContentCode, KimNumbers: numbers, Nodes: nodes,
+				})
 			}
 			kimResult, kimCallErr := s.topicAI.DetermineTaskKim(ctx, ai.DetermineTaskKimInput{
 				UserID:              actor.ID,
@@ -264,23 +282,33 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 				SectionTitle:        section.Topic.Title,
 				TopicCode:           final.Topic.Code,
 				TopicTitle:          final.Topic.Title,
-				CandidateKimNumbers: numbers,
+				Branches:            aiBranches,
 			})
 			if kimCallErr != nil {
 				return nil, kimCallErr
 			}
 			audit.Model = kimResult.Model
 			suggestion.Model = kimResult.Model
+			var branch *content.TopicFopBranch
+			for index := range branches {
+				if branches[index].ContentCode == kimResult.FopCode {
+					branch = &branches[index]
+					break
+				}
+			}
+			if branch == nil {
+				return nil, fmt.Errorf("%w: ветка ФОП %q не входит в список кандидатов", ErrInvalidKimSuggestion, kimResult.FopCode)
+			}
 			found := false
-			for _, candidate := range kimCandidates {
-				if candidate.Number == kimResult.KimNumber {
-					chosen = candidate
+			for _, kim := range branch.KimNumbers {
+				if kim.Number == kimResult.KimNumber {
+					chosen = kim
 					found = true
 					break
 				}
 			}
 			if !found {
-				return nil, fmt.Errorf("%w: КИМ %d не входит в список кандидатов", ErrInvalidKimSuggestion, kimResult.KimNumber)
+				return nil, fmt.Errorf("%w: КИМ %d не входит в ветку %q", ErrInvalidKimSuggestion, kimResult.KimNumber, kimResult.FopCode)
 			}
 		}
 		suggestion.KimNumberID = &chosen.KimNumberID

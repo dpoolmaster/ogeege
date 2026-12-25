@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -60,13 +61,14 @@ func (s *Service) DetermineTaskKim(ctx context.Context, in DetermineTaskKimInput
 		}
 		lastResult = chat
 		lastResponse = chat.Content
-		number, parseErr := parseTaskKimNumber(chat.Content)
+		fopCode, number, parseErr := parseTaskKimAnswer(chat.Content)
 		if parseErr == nil {
 			s.saveRequest(
 				ctx, TemplateDetermineTaskKim, resolved.Model, in.UserID, template, payload,
 				chat.Content, RequestSuccess, "", chat, int(s.clock.Now().Sub(started).Milliseconds()),
 			)
 			return &DetermineTaskKimResult{
+				FopCode:         fopCode,
 				KimNumber:       number,
 				Model:           resolved.Model.ModelName,
 				TemplateID:      template.ID,
@@ -112,51 +114,108 @@ func taskKimPromptValues(in DetermineTaskKimInput) map[string]string {
 	}
 
 	return map[string]string{
-		"track":         in.TrackTitle,
-		"subject":       in.Subject,
-		"exam_year":     fmt.Sprintf("%d", in.ExamYear),
-		"statement":     redactPII(in.StatementMD),
-		"options":       taskOptionsPrompt(options),
-		"answer":        redactPII(in.AnswerDisplay),
-		"reference":     redactPII(in.ReferenceSolutionMD),
-		"section_code":  in.SectionCode,
-		"section_title": in.SectionTitle,
-		"topic_code":    in.TopicCode,
-		"topic_title":   in.TopicTitle,
-		"candidates":    taskKimCandidatesPrompt(in.CandidateKimNumbers),
+		"track":          in.TrackTitle,
+		"subject":        in.Subject,
+		"exam_year":      fmt.Sprintf("%d", in.ExamYear),
+		"statement":      redactPII(in.StatementMD),
+		"options":        taskOptionsPrompt(options),
+		"answer":         redactPII(in.AnswerDisplay),
+		"reference":      redactPII(in.ReferenceSolutionMD),
+		"section_code":   in.SectionCode,
+		"section_title":  in.SectionTitle,
+		"topic_code":     in.TopicCode,
+		"topic_title":    in.TopicTitle,
+		"candidate_kims": taskKimNumbersPrompt(kimNumbersFromBranches(in.Branches)),
+		"branches":       taskKimBranchesPrompt(in.Branches),
 	}
 }
 
-func taskKimCandidatesPrompt(numbers []int) string {
+func kimNumbersFromBranches(branches []DetermineTaskKimBranch) []int {
+	seen := make(map[int]struct{})
+	numbers := make([]int, 0)
+	for _, branch := range branches {
+		for _, number := range branch.KimNumbers {
+			if _, ok := seen[number]; ok {
+				continue
+			}
+			seen[number] = struct{}{}
+			numbers = append(numbers, number)
+		}
+	}
+	sort.Ints(numbers)
+
+	return numbers
+}
+
+func taskKimNumbersPrompt(numbers []int) string {
 	if len(numbers) == 0 {
+		return "нет"
+	}
+	parts := make([]string, 0, len(numbers))
+	for _, number := range numbers {
+		parts = append(parts, fmt.Sprintf("%d", number))
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+func taskKimBranchesPrompt(branches []DetermineTaskKimBranch) string {
+	if len(branches) == 0 {
 		return "нет"
 	}
 
 	var builder strings.Builder
-	for _, number := range numbers {
-		fmt.Fprintf(&builder, "- КИМ %d\n", number)
+	for index, branch := range branches {
+		if index > 0 {
+			builder.WriteString("\n\n")
+		}
+		fmt.Fprintf(&builder, "Ветка %s (КИМ: %s)\n", branch.ContentCode, taskKimNumbersPrompt(branch.KimNumbers))
+		for _, node := range branch.Nodes {
+			text := strings.TrimSpace(redactPII(node.Text))
+			if text == "" {
+				continue
+			}
+			builder.WriteString(strings.Repeat("  ", node.Depth))
+			builder.WriteString("- ")
+			builder.WriteString(text)
+			builder.WriteByte('\n')
+		}
 	}
 
 	return strings.TrimRight(builder.String(), "\n")
 }
 
-func parseTaskKimNumber(raw string) (int, error) {
+func parseTaskKimAnswer(raw string) (string, int, error) {
 	cleaned := stripCodeFence(raw)
 	var parsed struct {
+		FopCode   string          `json:"fop_code"`
 		KimNumber json.RawMessage `json:"kim_number"`
 	}
 	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
-		return 0, fmt.Errorf("%w: некорректный JSON", errInvalidResponse)
+		return "", 0, fmt.Errorf("%w: некорректный JSON", errInvalidResponse)
 	}
-	value := strings.TrimSpace(string(parsed.KimNumber))
+	fopCode := strings.TrimSpace(parsed.FopCode)
+	if fopCode == "" {
+		return "", 0, fmt.Errorf("%w: не указан fop_code", errInvalidResponse)
+	}
+	number, err := parseTaskKimNumberRaw(parsed.KimNumber)
+	if err != nil {
+		return "", 0, err
+	}
+
+	return fopCode, number, nil
+}
+
+func parseTaskKimNumberRaw(raw json.RawMessage) (int, error) {
+	value := strings.TrimSpace(string(raw))
 	if value == "" || value == "null" {
 		return 0, fmt.Errorf("%w: не указан kim_number", errInvalidResponse)
 	}
 
 	var number int
-	if err := json.Unmarshal(parsed.KimNumber, &number); err != nil {
+	if err := json.Unmarshal(raw, &number); err != nil {
 		var text string
-		if err := json.Unmarshal(parsed.KimNumber, &text); err != nil {
+		if err := json.Unmarshal(raw, &text); err != nil {
 			return 0, fmt.Errorf("%w: некорректный тип kim_number", errInvalidResponse)
 		}
 		text = strings.TrimSpace(text)

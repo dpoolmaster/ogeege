@@ -14,25 +14,29 @@ import (
 
 type taskTopicRepo struct {
 	Repository
-	task          *Task
-	options       []TaskOption
-	year          *ExamYear
-	exam          *Exam
-	kim           *KimNumber
-	topics        map[uuid.UUID]*Topic
-	kimLinks      map[string]bool
-	candidates    []TaskTopicCandidate
-	examTopics    []Topic
-	kimNumbers    []TopicKimNumber
-	kimNumbersErr error
-	kimYearID     uuid.UUID
-	kimTopicID    uuid.UUID
-	kimCalls      int
-	versions      []*TaskVersion
-	updateCalls   int
-	updatedTopic  uuid.UUID
-	updatedVer    int
-	updatedAt     time.Time
+	task            *Task
+	options         []TaskOption
+	year            *ExamYear
+	exam            *Exam
+	kim             *KimNumber
+	topics          map[uuid.UUID]*Topic
+	kimLinks        map[string]bool
+	candidates      []TaskTopicCandidate
+	examTopics      []Topic
+	branchNodes     []TopicFopBranchNode
+	branchNodesErr  error
+	branchYearID    uuid.UUID
+	branchTopicID   uuid.UUID
+	branchNodeCalls int
+	kimElements     []KimContentElement
+	kimElementsErr  error
+	examKimNumbers  []KimNumber
+	examNumbersErr  error
+	versions        []*TaskVersion
+	updateCalls     int
+	updatedTopic    uuid.UUID
+	updatedVer      int
+	updatedAt       time.Time
 }
 
 func newTaskTopicRepo() *taskTopicRepo {
@@ -92,14 +96,28 @@ func (r *taskTopicRepo) ListExamTopics(_ context.Context, _ db.Querier, _ uuid.U
 	return r.examTopics, nil
 }
 
-func (r *taskTopicRepo) ListTopicKimNumbers(_ context.Context, _ db.Querier, examYearID, topicID uuid.UUID) ([]TopicKimNumber, error) {
-	r.kimCalls++
-	r.kimYearID = examYearID
-	r.kimTopicID = topicID
-	if r.kimNumbersErr != nil {
-		return nil, r.kimNumbersErr
+func (r *taskTopicRepo) ListTopicFopBranchNodes(_ context.Context, _ db.Querier, examYearID, topicID uuid.UUID) ([]TopicFopBranchNode, error) {
+	r.branchNodeCalls++
+	r.branchYearID = examYearID
+	r.branchTopicID = topicID
+	if r.branchNodesErr != nil {
+		return nil, r.branchNodesErr
 	}
-	return r.kimNumbers, nil
+	return r.branchNodes, nil
+}
+
+func (r *taskTopicRepo) ListKimContentElements(_ context.Context, _ db.Querier, _ uuid.UUID) ([]KimContentElement, error) {
+	if r.kimElementsErr != nil {
+		return nil, r.kimElementsErr
+	}
+	return r.kimElements, nil
+}
+
+func (r *taskTopicRepo) ListKimNumbers(_ context.Context, _ db.Querier, _ KimNumberFilter) ([]KimNumber, error) {
+	if r.examNumbersErr != nil {
+		return nil, r.examNumbersErr
+	}
+	return r.examKimNumbers, nil
 }
 
 func (r *taskTopicRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) (*Topic, error) {
@@ -173,35 +191,58 @@ func TestGetTaskTopicFormDataMissingYear(t *testing.T) {
 	}
 }
 
-func TestListTopicKimNumbers(t *testing.T) {
+func TestListTopicFopBranches(t *testing.T) {
 	yearID := uuid.Must(uuid.NewV7())
 	topicID := uuid.Must(uuid.NewV7())
-	kimID := uuid.Must(uuid.NewV7())
+	docID := uuid.Must(uuid.NewV7())
+	kim12ID := uuid.Must(uuid.NewV7())
+	kim20ID := uuid.Must(uuid.NewV7())
 	repo := newTaskTopicRepo()
-	repo.kimNumbers = []TopicKimNumber{{KimNumberID: kimID, Number: 12}, {KimNumberID: uuid.Must(uuid.NewV7()), Number: 20}}
+	repo.branchNodes = []TopicFopBranchNode{
+		{ContentCode: "146.5.2.2", FopDocumentID: docID, Depth: 0, NodeType: "section", Code: "146.5.2.2", Text: "Алгебраические выражения"},
+		{ContentCode: "146.5.2.2", FopDocumentID: docID, Depth: 1, NodeType: "paragraph", Text: "Вычисления по формулам"},
+		{ContentCode: "146.9.9", FopDocumentID: docID, Depth: 0, NodeType: "section", Code: "146.9.9", Text: "Без связей КИМ"},
+	}
+	repo.examKimNumbers = []KimNumber{
+		{ID: kim20ID, Number: 20},
+		{ID: kim12ID, Number: 12},
+	}
+	repo.kimElements = []KimContentElement{
+		{FopDocumentID: docID, ContentCode: "146.5.2.2", KimNumber: 20},
+		{FopDocumentID: docID, ContentCode: "146.5.2.2", KimNumber: 12},
+		{FopDocumentID: docID, ContentCode: "146.9.9", KimNumber: 99},
+	}
 	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	items, err := service.ListTopicKimNumbers(context.Background(), yearID, topicID)
+	branches, err := service.ListTopicFopBranches(context.Background(), yearID, topicID)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if len(items) != 2 || items[0].KimNumberID != kimID || items[0].Number != 12 || items[1].Number != 20 {
-		t.Fatalf("КИМ = %+v", items)
+	if len(branches) != 1 {
+		t.Fatalf("веток = %d, ожидалась 1: %+v", len(branches), branches)
 	}
-	if repo.kimCalls != 1 || repo.kimYearID != yearID || repo.kimTopicID != topicID {
+	branch := branches[0]
+	if branch.ContentCode != "146.5.2.2" || len(branch.Nodes) != 2 ||
+		branch.Nodes[0].Text != "Алгебраические выражения" || branch.Nodes[1].Depth != 1 ||
+		len(branch.KimNumbers) != 2 || branch.KimNumbers[0].Number != 12 ||
+		branch.KimNumbers[0].KimNumberID != kim12ID || branch.KimNumbers[1].Number != 20 ||
+		branch.KimNumbers[1].KimNumberID != kim20ID {
+		t.Fatalf("ветка = %+v", branch)
+	}
+	if repo.branchNodeCalls != 1 || repo.branchYearID != yearID || repo.branchTopicID != topicID {
 		t.Fatalf("вызов репозитория = %+v", repo)
 	}
 }
 
-func TestListTopicKimNumbersEmpty(t *testing.T) {
+func TestListTopicFopBranchesEmpty(t *testing.T) {
 	service := NewService(newTaskTopicRepo(), nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	items, err := service.ListTopicKimNumbers(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
+	branches, err := service.ListTopicFopBranches(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if len(items) != 0 {
-		t.Fatalf("ожидался пустой список, получено %+v", items)
+	if len(branches) != 0 {
+		t.Fatalf("ожидался пустой список, получено %+v", branches)
 	}
 }
 

@@ -12,8 +12,29 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 56 {
-		t.Fatalf("версия = %d, ожидалась 56", version)
+	if version != 57 {
+		t.Fatalf("версия = %d, ожидалась 57", version)
+	}
+}
+
+func TestDetermineTaskKimBranchesMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000057_ai_determine_task_kim_branches.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"determine_task_kim", "fop_code", "{{branches}}", "{{candidate_kims}}",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция шаблона выбора КИМ не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000057_ai_determine_task_kim_branches.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.prompt_templates") {
+		t.Fatalf("DOWN-миграция не удаляет версию шаблона: %s", down)
 	}
 }
 

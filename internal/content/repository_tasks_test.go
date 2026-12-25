@@ -121,22 +121,24 @@ func TestListExamTopicsQueryOrdersRubricator(t *testing.T) {
 	}
 }
 
-func TestListTopicKimNumbersQueryUsesFopLinksWithoutRanking(t *testing.T) {
+func TestListTopicFopBranchNodesQueryBuildsTargetSubtrees(t *testing.T) {
 	for _, fragment := range []string{
 		"FROM content.fop_node_topics AS fnt",
-		"JOIN content.fop_nodes AS n",
 		"WHERE fnt.topic_id = $2",
+		"target_codes AS",
+		"target_nodes AS",
+		"branch_nodes AS",
 		"JOIN content.kim_content_elements AS kce",
-		"JOIN content.kim_numbers AS kn",
-		"ORDER BY kn.number",
+		"ORDER BY tc.code, tc.fop_document_id, f.order_index, f.id",
+		"ORDER BY content_code, fop_document_id, path",
 	} {
-		if !strings.Contains(listTopicKimNumbersQuery, fragment) {
-			t.Fatalf("запрос кандидатов КИМ не содержит %q", fragment)
+		if !strings.Contains(listTopicFopBranchNodesQuery, fragment) {
+			t.Fatalf("запрос веток ФОП не содержит %q", fragment)
 		}
 	}
-	for _, forbidden := range []string{"coverage_weight", "count(", "DESC"} {
-		if strings.Contains(listTopicKimNumbersQuery, forbidden) {
-			t.Fatalf("запрос кандидатов КИМ не должен содержать %q", forbidden)
+	for _, forbidden := range []string{"coverage_weight", "count("} {
+		if strings.Contains(listTopicFopBranchNodesQuery, forbidden) {
+			t.Fatalf("запрос веток ФОП не должен содержать %q", forbidden)
 		}
 	}
 }

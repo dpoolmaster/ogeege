@@ -263,11 +263,10 @@ VALUES ($1, $2, $3)
 ON CONFLICT (kim_number_id, topic_id) DO NOTHING
 `
 
-// Кандидаты номеров КИМ для темы восстанавливаются по ФОП: абзацы темы
-// поднимаются до ближайшего предка с кодом элемента содержания, а коды
-// сопоставляются со снимком связей КИМ и ФОП выбранного учебного года. Явный
-// выбор среди кандидатов делает LLM, поэтому здесь нет весов и приоритетов.
-const listTopicKimNumbersQuery = `
+// Ветки ФОП для темы: связанные с темой абзацы поднимаются до ближайшего
+// предка с кодом элемента содержания, для каждого целевого кода выбирается
+// первый узел редакции ФОП и собирается всё его поддерево с сохранением пути.
+const listTopicFopBranchNodesQuery = `
 WITH RECURSIVE node_path AS (
     SELECT
         fnt.fop_document_id,
@@ -303,19 +302,79 @@ nearest_codes AS (
     FROM node_path
     WHERE code <> ''
     ORDER BY fop_document_id, start_id, depth
+),
+target_codes AS (
+    SELECT DISTINCT
+        n.fop_document_id,
+        n.code
+    FROM nearest_codes AS n
+    JOIN content.kim_content_elements AS kce
+      ON kce.exam_year_id = $1
+     AND kce.fop_document_id = n.fop_document_id
+     AND kce.content_code = n.code
+),
+target_nodes AS (
+    SELECT DISTINCT ON (tc.code, tc.fop_document_id)
+        tc.code AS content_code,
+        tc.fop_document_id,
+        f.id AS node_id
+    FROM target_codes AS tc
+    JOIN content.fop_nodes AS f
+      ON f.document_id = tc.fop_document_id
+     AND f.code = tc.code
+    ORDER BY tc.code, tc.fop_document_id, f.order_index, f.id
+),
+branch_nodes AS (
+    SELECT
+        tn.content_code,
+        tn.fop_document_id,
+        f.id,
+        f.parent_id,
+        f.node_type,
+        f.code,
+        f.heading,
+        f.title,
+        f.text,
+        f.caption,
+        0 AS depth,
+        ARRAY[lpad(f.order_index::text, 10, '0') || ':' || f.id::text] AS path
+    FROM target_nodes AS tn
+    JOIN content.fop_nodes AS f ON f.id = tn.node_id
+    UNION ALL
+    SELECT
+        b.content_code,
+        b.fop_document_id,
+        c.id,
+        c.parent_id,
+        c.node_type,
+        c.code,
+        c.heading,
+        c.title,
+        c.text,
+        c.caption,
+        b.depth + 1,
+        b.path || ARRAY[lpad(c.order_index::text, 10, '0') || ':' || c.id::text]
+    FROM branch_nodes AS b
+    JOIN content.fop_nodes AS c
+      ON c.parent_id = b.id
+     AND c.document_id = b.fop_document_id
+    WHERE b.depth < 20
 )
-SELECT DISTINCT
-    kn.id,
-    kn.number
-FROM nearest_codes AS n
-JOIN content.kim_content_elements AS kce
-  ON kce.exam_year_id = $1
- AND kce.fop_document_id = n.fop_document_id
- AND kce.content_code = n.code
-JOIN content.kim_numbers AS kn
-  ON kn.exam_year_id = $1
- AND kn.number = kce.kim_number
-ORDER BY kn.number
+SELECT
+    content_code,
+    fop_document_id,
+    depth,
+    node_type,
+    code,
+    COALESCE(
+        NULLIF(btrim(heading), ''),
+        NULLIF(btrim(title), ''),
+        NULLIF(btrim(text), ''),
+        NULLIF(btrim(caption), ''),
+        ''
+    )
+FROM branch_nodes
+ORDER BY content_code, fop_document_id, path
 `
 
 const listKimTopicsQuery = `
@@ -525,25 +584,28 @@ func (r *PgRepository) ListKimTopics(ctx context.Context, q db.Querier, kimNumbe
 	return topics, nil
 }
 
-// ListTopicKimNumbers возвращает номера КИМ учебного года, связанные с темой
-// по снимку связей ФОП и КИМ, без ранжирования.
-func (r *PgRepository) ListTopicKimNumbers(ctx context.Context, q db.Querier, examYearID, topicID uuid.UUID) ([]TopicKimNumber, error) {
-	rows, err := q.Query(ctx, listTopicKimNumbersQuery, examYearID, topicID)
+// ListTopicFopBranchNodes возвращает узлы веток ФОП от целевых элементов
+// содержания, связанных с темой.
+func (r *PgRepository) ListTopicFopBranchNodes(ctx context.Context, q db.Querier, examYearID, topicID uuid.UUID) ([]TopicFopBranchNode, error) {
+	rows, err := q.Query(ctx, listTopicFopBranchNodesQuery, examYearID, topicID)
 	if err != nil {
-		return nil, fmt.Errorf("выбрать связанные КИМ темы: %w", err)
+		return nil, fmt.Errorf("выбрать ветки ФОП темы: %w", err)
 	}
 	defer rows.Close()
 
-	result := make([]TopicKimNumber, 0)
+	result := make([]TopicFopBranchNode, 0)
 	for rows.Next() {
-		var item TopicKimNumber
-		if err := rows.Scan(&item.KimNumberID, &item.Number); err != nil {
-			return nil, fmt.Errorf("прочитать связанный КИМ темы: %w", err)
+		var item TopicFopBranchNode
+		if err := rows.Scan(
+			&item.ContentCode, &item.FopDocumentID, &item.Depth,
+			&item.NodeType, &item.Code, &item.Text,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать ветку ФОП темы: %w", err)
 		}
 		result = append(result, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("прочитать связанные КИМ темы: %w", err)
+		return nil, fmt.Errorf("прочитать ветки ФОП темы: %w", err)
 	}
 
 	return result, nil

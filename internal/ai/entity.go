@@ -478,7 +478,21 @@ type DetermineTaskTopicResult struct {
 	TemplateVersion int
 }
 
-// DetermineTaskKimInput — данные задания и кандидаты номеров КИМ по связям ФОП.
+// DetermineTaskKimBranchNode — узел ветки ФОП для выбора КИМ моделью.
+type DetermineTaskKimBranchNode struct {
+	Depth int
+	Text  string
+}
+
+// DetermineTaskKimBranch — ветка ФОП от целевого элемента и номера КИМ,
+// в которые эта ветка входит.
+type DetermineTaskKimBranch struct {
+	ContentCode string
+	KimNumbers  []int
+	Nodes       []DetermineTaskKimBranchNode
+}
+
+// DetermineTaskKimInput — данные задания и ветки ФОП с кандидатами КИМ.
 type DetermineTaskKimInput struct {
 	UserID              uuid.UUID
 	Subject             string
@@ -492,11 +506,12 @@ type DetermineTaskKimInput struct {
 	SectionTitle        string
 	TopicCode           string
 	TopicTitle          string
-	CandidateKimNumbers []int
+	Branches            []DetermineTaskKimBranch
 }
 
-// DetermineTaskKimResult — выбранный моделью номер КИМ.
+// DetermineTaskKimResult — выбранные моделью ветка ФОП и номер КИМ.
 type DetermineTaskKimResult struct {
+	FopCode         string
 	KimNumber       int
 	Model           string
 	TemplateID      uuid.UUID
