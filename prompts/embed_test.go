@@ -240,3 +240,98 @@ func TestEmbeddedIllustrationPromptsHaveDescriptionPlaceholder(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddedIllustrationPromptsUsePaletteAndEmphasis(t *testing.T) {
+	palette := []string{
+		"#1f2937", "(0.122, 0.161, 0.216)",
+		"#6b7280", "(0.420, 0.447, 0.502)",
+		"#1d4ed8", "(0.114, 0.306, 0.847)",
+		"#c2410c", "(0.761, 0.255, 0.047)",
+		"#dbeafe", "(0.859, 0.918, 0.996)",
+		"#ffedd5", "(1.000, 0.929, 0.835)",
+	}
+	rules := []string{
+		"Визуальное оформление",
+		"литеральными RGB-тройками",
+		"не более двух акцентных цветов и двух заливок",
+		"заливку рисуй до линий и подписей",
+		"подписи остаются тёмными",
+		"цвет не является единственным носителем смысла",
+		"градиенты, прозрачность и тени",
+	}
+	tests := []struct {
+		path    string
+		example []string
+	}{
+		{
+			path: "prompts/illustration-chart.md",
+			example: []string{
+				"fill (2.5u,0)", "withcolor (0.859, 0.918, 0.996)",
+				"withcolor (1.000, 0.929, 0.835)", "withcolor (0.761, 0.255, 0.047)",
+			},
+		},
+		{
+			path: "prompts/illustration-graph.md",
+			example: []string{
+				"fill (-2u,0)", "withcolor (0.859, 0.918, 0.996)",
+				"withcolor (0.114, 0.306, 0.847)",
+			},
+		},
+		{
+			path: "prompts/illustration-scheme.md",
+			example: []string{
+				"fill (-2u,-0.2u)", "def odot(expr p)", "odot((-2u,0))",
+				"dot((0,0))", "fill fullcircle", "withcolor (1.000, 0.929, 0.835)",
+			},
+		},
+		{
+			path: "prompts/geometric_picture.md",
+			example: []string{
+				"dashed evenly", "withcolor (0.420, 0.447, 0.502)",
+				"draw z.C -- z.H withcolor (0.761, 0.255, 0.047)",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			content, err := Resolve(tt.path)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+
+			text := string(content)
+			for _, want := range append(append([]string{}, palette...), rules...) {
+				if !strings.Contains(text, want) {
+					t.Fatalf("в промпте нет палитры или правила %q", want)
+				}
+			}
+			for _, want := range tt.example {
+				if !strings.Contains(text, want) {
+					t.Fatalf("в примере рисунка нет заливки или акцента %q", want)
+				}
+			}
+		})
+	}
+}
+
+func TestEmbeddedTheoryPromptRequiresIllustrationAccents(t *testing.T) {
+	content, err := Resolve("prompts/theory-generator.md")
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	text := string(content)
+	for _, want := range []string{
+		"для всех видов иллюстраций",
+		"искомый или выделяемый объект",
+		"какую область, долю или промежуток нужно закрасить",
+		"какие элементы вспомогательные",
+		"не задавай конкретные цвета и код MetaPost",
+		"смысловой акцент",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("в промпте теории нет требования к смысловому акценту %q", want)
+		}
+	}
+}
