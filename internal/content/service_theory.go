@@ -85,6 +85,19 @@ func (s *Service) UpdateTheory(ctx context.Context, id uuid.UUID, in TheoryInput
 	return theory, nil
 }
 
+// DeleteTheoryVersion удаляет черновую или архивную версию теории.
+func (s *Service) DeleteTheoryVersion(ctx context.Context, id uuid.UUID) error {
+	theory, err := s.repo.GetTheory(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	if theory.Status == StatusPublished {
+		return fmt.Errorf("удалить опубликованную версию теории: %w", ErrConflict)
+	}
+
+	return s.repo.DeleteTheory(ctx, s.db, id)
+}
+
 // PublishTheory публикует версию теории.
 func (s *Service) PublishTheory(ctx context.Context, id uuid.UUID) (*Theory, error) {
 	theory, err := s.repo.GetTheory(ctx, s.db, id)

@@ -844,6 +844,30 @@ async function publish(item) {
   }
 }
 
+async function removeVersion(item) {
+  if (generating.value) {
+    return
+  }
+  if (!window.confirm(`Удалить версию ${item.version}? Это действие необратимо.`)) {
+    return
+  }
+  clearActionError()
+  const wasSelected = selectedId.value === item.id
+  try {
+    await api(`/admin/theory/${item.id}`, { method: 'DELETE' })
+    await loadVersions()
+    if (wasSelected) {
+      clearPreviews()
+      clearDrawingMeta()
+      resetGenerationState()
+      selectedId.value = ''
+      await loadActive()
+    }
+  } catch (err) {
+    setActionError(err)
+  }
+}
+
 function updateTopicBarHeight() {
   topicBarHeight.value = topicBar.value?.offsetHeight || 0
 }
@@ -1017,6 +1041,15 @@ onBeforeUnmount(() => {
           <td>
             <button v-if="item.status !== 'published'" :disabled="generating" @click.stop="publish(item)">
               Опубликовать
+            </button>
+            <button
+              v-if="item.status === 'draft' || item.status === 'archived'"
+              type="button"
+              class="secondary"
+              :disabled="generating"
+              @click.stop="removeVersion(item)"
+            >
+              Удалить
             </button>
           </td>
         </tr>

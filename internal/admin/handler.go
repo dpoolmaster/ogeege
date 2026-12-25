@@ -80,6 +80,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/theory/active", h.getActiveTheory)
 	group.POST("/theory", h.createTheory)
 	group.PATCH("/theory/:id", h.updateTheory)
+	group.DELETE("/theory/:id", h.deleteTheory)
 	group.POST("/theory/:id/publish", h.publishTheory)
 	group.POST("/theory/:id/illustrations", h.generateTheoryIllustration)
 	group.POST("/theory/:id/illustrations/confirm", h.confirmTheoryIllustration)
@@ -982,6 +983,22 @@ func (h *Handler) updateTheory(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toTheoryResponse(theory))
+}
+
+func (h *Handler) deleteTheory(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteTheoryVersion(c.Request.Context(), actor, id); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *Handler) publishTheory(c *gin.Context) {

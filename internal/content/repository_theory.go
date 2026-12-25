@@ -40,6 +40,11 @@ SET content_md = $2, updated_by = $3, updated_at = $4
 WHERE id = $1
 `
 
+const deleteTheoryQuery = `
+DELETE FROM content.theory
+WHERE id = $1
+`
+
 const getActiveTheoryQuery = `
 SELECT ` + theoryColumns + `
 FROM content.theory
@@ -165,6 +170,15 @@ func (r *PgRepository) UpdateTheory(ctx context.Context, q db.Querier, theory *T
 		theory.ID, theory.ContentMD, theory.UpdatedBy, theory.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить версию теории", err)
+	}
+
+	return nil
+}
+
+// DeleteTheory удаляет версию теории по идентификатору.
+func (r *PgRepository) DeleteTheory(ctx context.Context, q db.Querier, id uuid.UUID) error {
+	if _, err := q.Exec(ctx, deleteTheoryQuery, id); err != nil {
+		return wrapWriteError("удалить версию теории", err)
 	}
 
 	return nil

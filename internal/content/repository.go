@@ -74,6 +74,7 @@ type Repository interface {
 
 	CreateTheory(ctx context.Context, q db.Querier, theory *Theory) error
 	UpdateTheory(ctx context.Context, q db.Querier, theory *Theory) error
+	DeleteTheory(ctx context.Context, q db.Querier, id uuid.UUID) error
 	GetTheory(ctx context.Context, q db.Querier, id uuid.UUID) (*Theory, error)
 	GetActiveTheory(ctx context.Context, q db.Querier, topicID uuid.UUID) (*Theory, error)
 	GetLatestTheoryVersion(ctx context.Context, q db.Querier, topicID uuid.UUID) (int, error)

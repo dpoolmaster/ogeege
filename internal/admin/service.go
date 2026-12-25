@@ -71,6 +71,7 @@ type ContentAdmin interface {
 	GetActiveTheory(ctx context.Context, topicID uuid.UUID) (*content.Theory, error)
 	CreateTheoryVersion(ctx context.Context, in content.TheoryInput) (*content.Theory, error)
 	UpdateTheory(ctx context.Context, id uuid.UUID, in content.TheoryInput) (*content.Theory, error)
+	DeleteTheoryVersion(ctx context.Context, id uuid.UUID) error
 	PublishTheory(ctx context.Context, id uuid.UUID) (*content.Theory, error)
 
 	ListTasks(ctx context.Context, filter content.TaskFilter) ([]content.Task, error)
@@ -988,6 +989,24 @@ func (s *Service) UpdateTheory(ctx context.Context, actor Actor, id uuid.UUID, i
 	s.recordAudit(ctx, actor, "update", "theory", &id, before, theory)
 
 	return theory, nil
+}
+
+// DeleteTheoryVersion удаляет черновую или архивную версию теории и пишет аудит.
+func (s *Service) DeleteTheoryVersion(ctx context.Context, actor Actor, id uuid.UUID) error {
+	if err := requireContent(actor); err != nil {
+		return err
+	}
+
+	before, err := s.content.GetTheory(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.content.DeleteTheoryVersion(ctx, id); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actor, "delete", "theory", &id, before, nil)
+
+	return nil
 }
 
 // PublishTheory публикует теорию и пишет аудит.
