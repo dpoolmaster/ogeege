@@ -63,6 +63,7 @@ type Repository interface {
 	ListDeleteBlockers(ctx context.Context, q db.Querier, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error)
 	ListImageReferences(ctx context.Context, q db.Querier, key string) ([]ImageReference, error)
 	ListDrawingReferences(ctx context.Context, q db.Querier, url string) ([]ImageReference, error)
+	ListDrawingUsages(ctx context.Context, q db.Querier, urls []string) (map[string][]DrawingUsage, error)
 	ReplaceKimTopics(ctx context.Context, q db.Querier, kimNumberID uuid.UUID, topics []KimTopic) error
 	EnsureKimTopic(ctx context.Context, q db.Querier, kimNumberID, topicID uuid.UUID, weight float64) error
 	AttachKimTopicsFromFop(ctx context.Context, q db.Querier, kimNumberID uuid.UUID) (KimFopTopicsResult, error)

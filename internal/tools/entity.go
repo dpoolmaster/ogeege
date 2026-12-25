@@ -119,6 +119,32 @@ type ReferenceChecker interface {
 	DrawingReferences(ctx context.Context, url string) ([]Reference, error)
 }
 
+// DrawingUsage описывает одно место использования рисунка в материале
+// контента: версию теории, задание или старую версию задания.
+type DrawingUsage struct {
+	Kind    string
+	ID      uuid.UUID
+	Title   string
+	Version int
+	Status  string
+	Fields  []string
+}
+
+// DrawingUsageLister возвращает детальные сведения об использовании рисунков
+// пачкой по списку адресов /drawings/<uuid>.svg.
+// Интерфейс объявлен потребителем (tools); реализацию предоставляет content
+// через адаптер, собранный в cmd/server/main.go.
+type DrawingUsageLister interface {
+	DrawingUsages(ctx context.Context, urls []string) (map[string][]DrawingUsage, error)
+}
+
+// DrawingSessionUsageChecker сообщает, сколько снимков сессий обучения
+// ссылаются на рисунок. Интерфейс объявлен потребителем (tools); реализацию
+// предоставляет learning.
+type DrawingSessionUsageChecker interface {
+	DrawingUsage(ctx context.Context, url string) (int, error)
+}
+
 // ReferenceConflictError возвращает конфликт удаления с перечнем связанных данных.
 type ReferenceConflictError struct {
 	References []Reference
@@ -139,15 +165,17 @@ func (e *ReferenceConflictError) Is(target error) bool {
 // CreatedBy — логическая ссылка на пользователя без Foreign Key: проверку
 // существования пользователя выполняет модуль auth.
 type Drawing struct {
-	ID         uuid.UUID
-	StorageKey string
-	TaskText   string
-	Kind       string
-	Caption    string
-	Source     string
-	SourceMP   string
-	SVGSize    int64
-	CreatedBy  *uuid.UUID
-	CreatedAt  time.Time
-	Scene      *Scene
+	ID           uuid.UUID
+	StorageKey   string
+	TaskText     string
+	Kind         string
+	Caption      string
+	Source       string
+	SourceMP     string
+	SVGSize      int64
+	CreatedBy    *uuid.UUID
+	CreatedAt    time.Time
+	Scene        *Scene
+	Usage        []DrawingUsage
+	SessionUsage int
 }

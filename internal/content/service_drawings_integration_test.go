@@ -47,8 +47,22 @@ func TestDrawingReferencesIntegration(t *testing.T) {
 	drawingURL := "/drawings/" + drawingID.String() + ".svg"
 	markdown := "![Рисунок](" + drawingURL + ")"
 
-	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: topic.ID, ContentMD: "Теория " + markdown}); err != nil {
+	firstTheory, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: topic.ID, ContentMD: "Теория " + markdown})
+	if err != nil {
 		t.Fatalf("создать теорию: %v", err)
+	}
+	if _, err := service.PublishTheory(ctx, firstTheory.ID); err != nil {
+		t.Fatalf("опубликовать теорию: %v", err)
+	}
+	if _, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: topic.ID, ContentMD: "Черновик " + markdown}); err != nil {
+		t.Fatalf("создать черновик теории: %v", err)
+	}
+	archivedTheory, err := service.CreateTheoryVersion(ctx, TheoryInput{TopicID: topic.ID, ContentMD: "Архив " + markdown})
+	if err != nil {
+		t.Fatalf("создать архивную теорию: %v", err)
+	}
+	if err := service.repo.SetTheoryStatus(ctx, service.db, archivedTheory.ID, StatusArchived, service.clock.Now()); err != nil {
+		t.Fatalf("перевести теорию в архив: %v", err)
 	}
 
 	optionID := uuid.Must(uuid.NewV7())
@@ -85,7 +99,7 @@ func TestDrawingReferencesIntegration(t *testing.T) {
 	}
 
 	secondOptionID := uuid.Must(uuid.NewV7())
-	if _, err := service.CreateTask(ctx, TaskInput{
+	secondTask, err := service.CreateTask(ctx, TaskInput{
 		ExamYearID: year.ID, KimNumberID: kim.ID, TopicID: &topic.ID,
 		Difficulty: DifficultyEasy, StatementMD: "Текущее условие " + markdown,
 		ReferenceSolutionMD: "Текущее решение " + markdown,
@@ -95,7 +109,8 @@ func TestDrawingReferencesIntegration(t *testing.T) {
 			{ID: secondOptionID, Position: 1, ContentMD: "Текущий вариант " + markdown, IsCorrect: true},
 			{ID: uuid.Must(uuid.NewV7()), Position: 2, ContentMD: "Другой вариант"},
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("создать второе задание: %v", err)
 	}
 
@@ -127,5 +142,93 @@ func TestDrawingReferencesIntegration(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf("ожидалось пусто, получено %+v", empty)
+	}
+
+	usages, err := service.DrawingUsages(ctx, []string{drawingURL, otherURL})
+	if err != nil {
+		t.Fatalf("получить использование: %v", err)
+	}
+	if len(usages[otherURL]) != 0 {
+		t.Fatalf("для неиспользуемого адреса ожидалось пусто, получено %+v", usages[otherURL])
+	}
+
+	items := usages[drawingURL]
+	var (
+		theoryEntries []DrawingUsage
+		taskEntry     *DrawingUsage
+		versionEntry  *DrawingUsage
+	)
+	for index := range items {
+		item := &items[index]
+		switch {
+		case item.Kind == RelatedTheory:
+			theoryEntries = append(theoryEntries, *item)
+		case item.Kind == RelatedTasks && item.ID == secondTask.ID:
+			taskEntry = item
+		case item.Kind == RelatedTaskVersions && item.ID == task.ID:
+			versionEntry = item
+		}
+	}
+
+	if len(theoryEntries) != 3 {
+		t.Fatalf("ожидались три версии теории, получено %+v", theoryEntries)
+	}
+	wantTheoryStatus := map[int]Status{1: StatusPublished, 2: StatusDraft, 3: StatusArchived}
+	for _, entry := range theoryEntries {
+		if entry.ID != topic.ID || entry.Title != topic.Title {
+			t.Fatalf("запись теории = %+v", entry)
+		}
+		if entry.Status != wantTheoryStatus[entry.Version] {
+			t.Fatalf("статус версии %d = %q, ожидался %q", entry.Version, entry.Status, wantTheoryStatus[entry.Version])
+		}
+		if !containsField(entry.Fields, DrawingFieldTheoryContent) {
+			t.Fatalf("поля теории = %v", entry.Fields)
+		}
+	}
+
+	if taskEntry == nil {
+		t.Fatalf("нет записи использования текущего задания: %+v", items)
+	}
+	if taskEntry.Version != secondTask.Version || taskEntry.Status != secondTask.Status || taskEntry.Title == "" {
+		t.Fatalf("запись задания = %+v", taskEntry)
+	}
+	for _, field := range []string{DrawingFieldStatement, DrawingFieldReferenceSolution, DrawingFieldOptionContent} {
+		if !containsField(taskEntry.Fields, field) {
+			t.Fatalf("в полях задания нет %q: %v", field, taskEntry.Fields)
+		}
+	}
+
+	if versionEntry == nil {
+		t.Fatalf("нет записи использования старой версии задания: %+v", items)
+	}
+	if versionEntry.Version != 1 || versionEntry.Status != StatusPublished {
+		t.Fatalf("запись старой версии = %+v", versionEntry)
+	}
+	for _, field := range []string{DrawingFieldStatement, DrawingFieldReferenceSolution} {
+		if !containsField(versionEntry.Fields, field) {
+			t.Fatalf("в полях старой версии нет %q: %v", field, versionEntry.Fields)
+		}
+	}
+
+	detailCounts := make(map[string]int)
+	for _, item := range items {
+		for _, field := range item.Fields {
+			kind := item.Kind
+			if kind == RelatedTasks && field == DrawingFieldOptionContent {
+				kind = RelatedTaskOptions
+				field = "content_md"
+			}
+			detailCounts[kind+":"+field]++
+		}
+	}
+	for key, want := range got {
+		if detailCounts[key] != want {
+			t.Fatalf("материалов для %s: детально %d, агрегированно %d", key, detailCounts[key], want)
+		}
+	}
+	for key, count := range detailCounts {
+		if got[key] != count {
+			t.Fatalf("согласованность %s: детально %d, агрегированно %d", key, count, got[key])
+		}
 	}
 }

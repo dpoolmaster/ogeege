@@ -868,6 +868,80 @@ func TestHandlerServeDrawing(t *testing.T) {
 	})
 }
 
+func TestHandlerDrawingUsage(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+
+	t.Run("использование в списке и деталях", func(t *testing.T) {
+		repo := newFakeRepository()
+		usedID := uuid.Must(uuid.NewV7())
+		unusedID := uuid.Must(uuid.NewV7())
+		base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		repo.drawings[usedID] = &Drawing{ID: usedID, StorageKey: DrawingKey(usedID), Source: SourceTheory, CreatedAt: base.Add(time.Minute)}
+		repo.drawings[unusedID] = &Drawing{ID: unusedID, StorageKey: DrawingKey(unusedID), Source: SourceManual, CreatedAt: base}
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		topicID := uuid.Must(uuid.NewV7())
+		taskID := uuid.Must(uuid.NewV7())
+		service.usages = &fakeUsageLister{usages: map[string][]DrawingUsage{
+			DrawingURL(usedID): {
+				{Kind: "theory", ID: topicID, Title: "Тема", Version: 2, Status: "published", Fields: []string{"content_md"}},
+				{Kind: "task_versions", ID: taskID, Title: "Старое условие", Version: 1, Status: "archived", Fields: []string{"statement_md", "reference_solution_md"}},
+			},
+		}}
+		service.sessionUsage = &fakeSessionUsage{counts: map[string]int{DrawingURL(usedID): 3}}
+		router := newTestRouter(t, service, methodist)
+
+		rec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var list drawingListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("разобрать список: %v", err)
+		}
+		if len(list.Items) != 2 {
+			t.Fatalf("элементов = %d", len(list.Items))
+		}
+		var used, unused drawingListItem
+		for _, item := range list.Items {
+			switch item.ID {
+			case usedID.String():
+				used = item
+			case unusedID.String():
+				unused = item
+			}
+		}
+		if len(used.Usage) != 2 || used.SessionUsage != 3 {
+			t.Fatalf("использование в списке = %+v", used)
+		}
+		if used.Usage[0].Kind != "theory" || used.Usage[0].ID != topicID.String() || used.Usage[0].Version != 2 ||
+			used.Usage[0].Status != "published" || len(used.Usage[0].Fields) != 1 {
+			t.Fatalf("запись использования в списке = %+v", used.Usage[0])
+		}
+		if used.Usage[1].Kind != "task_versions" || used.Usage[1].ID != taskID.String() ||
+			used.Usage[1].Status != "archived" || len(used.Usage[1].Fields) != 2 {
+			t.Fatalf("старая версия в списке = %+v", used.Usage[1])
+		}
+		if unused.Usage == nil || len(unused.Usage) != 0 || unused.SessionUsage != 0 {
+			t.Fatalf("неиспользуемый рисунок = %+v", unused)
+		}
+		if !strings.Contains(rec.Body.String(), `"usage":[]`) {
+			t.Fatalf("пустое использование не сериализовано как массив: %s", rec.Body.String())
+		}
+
+		detailRec := performRequest(t, router, http.MethodGet, "/api/admin/tools/drawings/"+usedID.String(), "")
+		if detailRec.Code != http.StatusOK {
+			t.Fatalf("статус деталей = %d, тело = %s", detailRec.Code, detailRec.Body.String())
+		}
+		var detail drawingDetailResponse
+		if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil {
+			t.Fatalf("разобрать детали: %v", err)
+		}
+		if len(detail.Usage) != 2 || detail.SessionUsage != 3 {
+			t.Fatalf("использование в деталях = %+v", detail)
+		}
+	})
+}
+
 func TestOpenDrawing(t *testing.T) {
 	id := uuid.Must(uuid.NewV7())
 

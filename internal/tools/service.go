@@ -72,28 +72,32 @@ type PromptLoader func(path string) ([]byte, error)
 
 // Options содержит зависимости сервиса инструмента рисунков.
 type Options struct {
-	Repository DrawingRepository
-	DB         db.Querier
-	Store      ObjectStore
-	AI         TextGenerator
-	Renderer   Renderer
-	Clock      clock.Clock
-	Prompts    PromptLoader
-	References ReferenceChecker
-	Logger     *slog.Logger
+	Repository   DrawingRepository
+	DB           db.Querier
+	Store        ObjectStore
+	AI           TextGenerator
+	Renderer     Renderer
+	Clock        clock.Clock
+	Prompts      PromptLoader
+	References   ReferenceChecker
+	Usages       DrawingUsageLister
+	SessionUsage DrawingSessionUsageChecker
+	Logger       *slog.Logger
 }
 
 // Service содержит сценарии инструмента рисунков.
 type Service struct {
-	repo       DrawingRepository
-	db         db.Querier
-	store      ObjectStore
-	ai         TextGenerator
-	renderer   Renderer
-	clock      clock.Clock
-	prompts    PromptLoader
-	references ReferenceChecker
-	logger     *slog.Logger
+	repo         DrawingRepository
+	db           db.Querier
+	store        ObjectStore
+	ai           TextGenerator
+	renderer     Renderer
+	clock        clock.Clock
+	prompts      PromptLoader
+	references   ReferenceChecker
+	usages       DrawingUsageLister
+	sessionUsage DrawingSessionUsageChecker
+	logger       *slog.Logger
 }
 
 // NewService создаёт сервис инструмента рисунков.
@@ -104,28 +108,32 @@ func NewService(opts Options) *Service {
 	}
 
 	return &Service{
-		repo:       opts.Repository,
-		db:         opts.DB,
-		store:      opts.Store,
-		ai:         opts.AI,
-		renderer:   opts.Renderer,
-		clock:      opts.Clock,
-		prompts:    loader,
-		references: opts.References,
-		logger:     opts.Logger,
+		repo:         opts.Repository,
+		db:           opts.DB,
+		store:        opts.Store,
+		ai:           opts.AI,
+		renderer:     opts.Renderer,
+		clock:        opts.Clock,
+		prompts:      loader,
+		references:   opts.References,
+		usages:       opts.Usages,
+		sessionUsage: opts.SessionUsage,
+		logger:       opts.Logger,
 	}
 }
 
 // DrawingResult описывает готовый рисунок для интерфейса администратора.
 type DrawingResult struct {
-	ID       uuid.UUID
-	URL      string
-	Markdown string
-	Brief    string
-	Kind     string
-	Caption  string
-	Source   string
-	Scene    *Scene
+	ID           uuid.UUID
+	URL          string
+	Markdown     string
+	Brief        string
+	Kind         string
+	Caption      string
+	Source       string
+	Scene        *Scene
+	Usage        []DrawingUsage
+	SessionUsage int
 }
 
 // GenerateInput описывает структурированный запрос генерации рисунка.
@@ -387,6 +395,13 @@ func (s *Service) GetDrawing(ctx context.Context, id uuid.UUID) (*DrawingResult,
 	result := resultFor(drawing.ID, drawing.Kind, drawing.Caption, drawing.TaskText, drawing.Source)
 	result.Scene = drawing.Scene
 
+	usage, sessionUsage, err := s.drawingUsage(ctx, result.URL)
+	if err != nil {
+		return nil, err
+	}
+	result.Usage = usage
+	result.SessionUsage = sessionUsage
+
 	return result, nil
 }
 
@@ -489,7 +504,78 @@ func (s *Service) ListDrawings(ctx context.Context, page, pageSize int, source s
 		return nil, err
 	}
 
+	if err := s.attachDrawingsUsage(ctx, items); err != nil {
+		return nil, err
+	}
+
 	return &DrawingPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// attachDrawingsUsage загружает использование страницы одним батч-запросом к
+// контенту и счётчики снимков сессий по каждому рисунку.
+func (s *Service) attachDrawingsUsage(ctx context.Context, items []Drawing) error {
+	if len(items) == 0 {
+		return nil
+	}
+
+	urls := make([]string, len(items))
+	for index := range items {
+		urls[index] = DrawingURL(items[index].ID)
+	}
+
+	var usages map[string][]DrawingUsage
+	if s.usages != nil {
+		loaded, err := s.usages.DrawingUsages(ctx, urls)
+		if err != nil {
+			return fmt.Errorf("получить использование рисунков: %w", err)
+		}
+		usages = loaded
+	}
+
+	for index := range items {
+		url := urls[index]
+		items[index].Usage = nonNilUsage(usages[url])
+		if s.sessionUsage == nil {
+			continue
+		}
+		count, err := s.sessionUsage.DrawingUsage(ctx, url)
+		if err != nil {
+			return fmt.Errorf("проверить рисунок в снимках сессий: %w", err)
+		}
+		items[index].SessionUsage = count
+	}
+
+	return nil
+}
+
+func (s *Service) drawingUsage(ctx context.Context, url string) ([]DrawingUsage, int, error) {
+	usage := []DrawingUsage{}
+	if s.usages != nil {
+		usages, err := s.usages.DrawingUsages(ctx, []string{url})
+		if err != nil {
+			return nil, 0, fmt.Errorf("получить использование рисунка: %w", err)
+		}
+		usage = nonNilUsage(usages[url])
+	}
+
+	sessionUsage := 0
+	if s.sessionUsage != nil {
+		count, err := s.sessionUsage.DrawingUsage(ctx, url)
+		if err != nil {
+			return nil, 0, fmt.Errorf("проверить рисунок в снимках сессий: %w", err)
+		}
+		sessionUsage = count
+	}
+
+	return usage, sessionUsage, nil
+}
+
+func nonNilUsage(items []DrawingUsage) []DrawingUsage {
+	if items == nil {
+		return []DrawingUsage{}
+	}
+
+	return items
 }
 
 // NormalizePageSize приводит размер страницы списка рисунков к допустимому.

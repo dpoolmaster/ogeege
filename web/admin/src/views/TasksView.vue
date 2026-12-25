@@ -35,6 +35,8 @@ const actionError = ref('')
 const actionDetails = ref([])
 const formError = ref('')
 const editingId = ref('')
+const requestedTaskId = ref('')
+const openedTaskId = ref('')
 const editorOpen = ref(false)
 const dialog = ref(null)
 const referenceInput = ref(null)
@@ -583,6 +585,13 @@ function onPageSizeChange() {
   router.push({ query: buildQuery() })
 }
 
+function clearTaskIdQuery() {
+  if (!route.query.task_id) return
+  const query = { ...route.query }
+  delete query.task_id
+  router.replace({ query })
+}
+
 async function load() {
   listError.value = ''
   loading.value = true
@@ -672,6 +681,7 @@ function onDialogClose() {
   editorOpen.value = false
   formError.value = ''
   resetOptionState()
+  clearTaskIdQuery()
 }
 
 function edit(item) {
@@ -690,6 +700,27 @@ function edit(item) {
   form.status = item.status
   form.options = (item.options || []).map((option) => ({ ...option }))
   openDialog()
+}
+
+async function openRequestedTask() {
+  const taskId = requestedTaskId.value
+  if (!taskId) {
+    openedTaskId.value = ''
+    return
+  }
+  if (taskId === openedTaskId.value) return
+  openedTaskId.value = taskId
+  error.value = ''
+  try {
+    const task = await api(`/admin/tasks/${encodeURIComponent(taskId)}`)
+    if (requestedTaskId.value !== taskId) return
+    edit(task)
+  } catch (err) {
+    if (requestedTaskId.value !== taskId) return
+    openedTaskId.value = ''
+    error.value = err.message || 'Не удалось загрузить задание'
+    clearTaskIdQuery()
+  }
 }
 
 function openCreate() {
@@ -990,20 +1021,23 @@ function applyRouteQuery() {
   filter.incomplete = route.query.incomplete === 'true'
   filter.page = normalizePage(route.query.page)
   filter.page_size = normalizePageSize(route.query.page_size)
+  requestedTaskId.value = route.query.task_id ? String(route.query.task_id) : ''
 }
 
 watch(
   () => route.query,
-  () => {
+  async () => {
     applyRouteQuery()
     load()
+    await openRequestedTask()
   },
 )
 
-onMounted(() => {
+onMounted(async () => {
   applyRouteQuery()
   load()
-  loadRefs()
+  await loadRefs()
+  await openRequestedTask()
 })
 </script>
 

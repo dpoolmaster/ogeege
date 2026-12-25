@@ -43,6 +43,45 @@ func (s *Service) DrawingReferences(ctx context.Context, url string) ([]ImageRef
 	return references, nil
 }
 
+// DrawingUsages возвращает детальные сведения об использовании рисунков
+// пачкой по списку адресов /drawings/<uuid>.svg. Адреса проверяются и
+// дедуплицируются; для адресов без ссылок возвращается пустой список.
+func (s *Service) DrawingUsages(ctx context.Context, urls []string) (map[string][]DrawingUsage, error) {
+	if len(urls) == 0 {
+		return map[string][]DrawingUsage{}, nil
+	}
+
+	unique := make([]string, 0, len(urls))
+	seen := make(map[string]struct{}, len(urls))
+	for _, raw := range urls {
+		url := strings.TrimSpace(raw)
+		if !validDrawingURL(url) {
+			return nil, invalid("drawing_url", "некорректный адрес рисунка")
+		}
+		if _, ok := seen[url]; ok {
+			continue
+		}
+		seen[url] = struct{}{}
+		unique = append(unique, url)
+	}
+
+	usages, err := s.repo.ListDrawingUsages(ctx, s.db, unique)
+	if err != nil {
+		return nil, fmt.Errorf("получить использование рисунков: %w", err)
+	}
+
+	result := make(map[string][]DrawingUsage, len(unique))
+	for _, url := range unique {
+		items := usages[url]
+		if items == nil {
+			items = []DrawingUsage{}
+		}
+		result[url] = items
+	}
+
+	return result, nil
+}
+
 // validDrawingURL проверяет строгий формат адреса рисунка, чтобы пустая или
 // произвольная строка не совпала со всеми текстами контента.
 func validDrawingURL(url string) bool {

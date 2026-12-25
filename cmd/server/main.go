@@ -201,20 +201,6 @@ func run() error {
 	maintenanceHandler := maintenance.NewHandler(maintenanceService, logger)
 	maintenanceWorker := maintenance.NewWorker(maintenanceService, cfg.Backup.WorkerInterval, logger)
 
-	toolsService := tools.NewService(tools.Options{
-		Repository: tools.NewPgDrawingRepository(),
-		DB:         pool,
-		Store:      storageStore,
-		AI:         aiService,
-		Renderer:   tools.NewMPost(tools.MPostOptions{Path: cfg.MPost.Path, Timeout: cfg.MPost.Timeout}),
-		Clock:      clk,
-		References: drawingReferencesAdapter{content: contentService},
-		Logger:     logger,
-	})
-	adminService.SetIllustrationGenerator(theoryIllustrationAdapter{tools: toolsService})
-	adminService.SetDrawingLibrary(theoryIllustrationAdapter{tools: toolsService})
-	toolsHandler := tools.NewHandler(toolsService, logger)
-
 	helpService := help.NewService()
 	helpHandler := help.NewHandler(helpService)
 
@@ -242,6 +228,21 @@ func run() error {
 	contentService.SetBillingUsageChecker(billingService)
 	contentService.SetImageUsageChecker(learningService)
 	contentService.SetDrawingUsageChecker(learningService)
+	toolsService := tools.NewService(tools.Options{
+		Repository:   tools.NewPgDrawingRepository(),
+		DB:           pool,
+		Store:        storageStore,
+		AI:           aiService,
+		Renderer:     tools.NewMPost(tools.MPostOptions{Path: cfg.MPost.Path, Timeout: cfg.MPost.Timeout}),
+		Clock:        clk,
+		References:   drawingReferencesAdapter{content: contentService},
+		Usages:       drawingUsageAdapter{content: contentService},
+		SessionUsage: learningService,
+		Logger:       logger,
+	})
+	adminService.SetIllustrationGenerator(theoryIllustrationAdapter{tools: toolsService})
+	adminService.SetDrawingLibrary(theoryIllustrationAdapter{tools: toolsService})
+	toolsHandler := tools.NewHandler(toolsService, logger)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	var adminAIUsage admin.AIUsageCounter
 	if cfg.AI.Enabled {
@@ -675,6 +676,40 @@ func (a theoryProviderAdapter) TopicsWithPublishedTheory(ctx context.Context, ex
 // модулю tools импортировать content.
 type drawingReferencesAdapter struct {
 	content *content.Service
+}
+
+// drawingUsageAdapter переводит детальное использование рисунков content в
+// типы tools, не позволяя модулю tools импортировать content.
+type drawingUsageAdapter struct {
+	content *content.Service
+}
+
+// DrawingUsages возвращает использование рисунков, сгруппированное по адресам.
+func (a drawingUsageAdapter) DrawingUsages(ctx context.Context, urls []string) (map[string][]tools.DrawingUsage, error) {
+	usages, err := a.content.DrawingUsages(ctx, urls)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make(map[string][]tools.DrawingUsage, len(usages))
+	for url, items := range usages {
+		mapped := make([]tools.DrawingUsage, 0, len(items))
+		for _, item := range items {
+			fields := make([]string, len(item.Fields))
+			copy(fields, item.Fields)
+			mapped = append(mapped, tools.DrawingUsage{
+				Kind:    item.Kind,
+				ID:      item.ID,
+				Title:   item.Title,
+				Version: item.Version,
+				Status:  string(item.Status),
+				Fields:  fields,
+			})
+		}
+		result[url] = mapped
+	}
+
+	return result, nil
 }
 
 // theoryIllustrationAdapter связывает генерацию иллюстраций admin с

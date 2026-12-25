@@ -831,6 +831,26 @@ type ImageReference struct {
 	Count int
 }
 
+// Поля материалов контента, в которых может встречаться адрес рисунка.
+const (
+	DrawingFieldTheoryContent     = "content_md"
+	DrawingFieldStatement         = "statement_md"
+	DrawingFieldReferenceSolution = "reference_solution_md"
+	DrawingFieldOptionContent     = "option_content_md"
+)
+
+// DrawingUsage описывает одно место использования рисунка в материале
+// контента: версию теории или задание (включая старые версии задания).
+// Fields содержит дедуплицированные поля материала, где встречается рисунок.
+type DrawingUsage struct {
+	Kind    string
+	ID      uuid.UUID
+	Title   string
+	Version int
+	Status  Status
+	Fields  []string
+}
+
 // ImageUsageChecker сообщает, сколько снимков сессий ссылаются на изображение.
 // Интерфейс объявлен потребителем (content); реализуется learning.
 type ImageUsageChecker interface {

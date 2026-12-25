@@ -1708,6 +1708,63 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Использование выводится целиком с переносом строк: длинный список
+   материалов не должен создавать горизонтальную прокрутку страницы. */
+.drawings-usage-cell {
+  min-width: 18rem;
+  max-width: 26rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.drawings-usage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drawings-usage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+}
+
+.drawings-usage-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--pico-primary);
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.drawings-usage-link:hover {
+  text-decoration: underline;
+}
+
+.drawings-usage-link:focus-visible {
+  outline: 2px solid var(--pico-primary);
+  outline-offset: 2px;
+}
+
+.drawings-usage-meta,
+.drawings-usage-fields,
+.drawings-usage-sessions,
+.drawings-usage-empty {
+  display: block;
+  margin: 0;
+  color: var(--pico-muted-color);
+  font-size: 0.85rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 /* Условие в списке показывается целиком: текст переносится, а кнопка
    открывает тот же рисунок в диалоге с увеличенным изображением. */
 .drawings-text-button {

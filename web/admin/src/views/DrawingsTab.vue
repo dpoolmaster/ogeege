@@ -70,6 +70,54 @@ function formatDate(value) {
   return value ? new Date(value).toLocaleString('ru-RU') : '—'
 }
 
+const usageStatusLabels = {
+  draft: 'Черновик',
+  published: 'Опубликовано',
+  archived: 'Архив'
+}
+
+const usageKindLabels = {
+  theory: 'Теория',
+  tasks: 'Задание',
+  task_versions: 'Старая версия задания'
+}
+
+const usageFieldLabels = {
+  content_md: 'текст теории',
+  statement_md: 'условие',
+  reference_solution_md: 'эталонное решение',
+  option_content_md: 'варианты ответов'
+}
+
+function usageStatusLabel(status) {
+  return usageStatusLabels[status] || status || '—'
+}
+
+function usageLink(usage) {
+  if (usage.kind === 'theory') {
+    return { path: '/theory', query: { topic_id: usage.id } }
+  }
+  return { path: '/tasks', query: { task_id: usage.id } }
+}
+
+function usageLinkLabel(usage) {
+  const kind = usageKindLabels[usage.kind] || usage.kind || 'Материал'
+  const title = (usage.title || '').trim()
+  return title ? `${kind}: ${title}` : kind
+}
+
+function usageFieldsLabel(fields) {
+  return (fields || []).map((field) => usageFieldLabels[field] || field).join(', ')
+}
+
+function hasUsage(item) {
+  return (item.usage?.length || 0) > 0 || (item.session_usage || 0) > 0
+}
+
+function usageKey(usage, index) {
+  return `${usage.kind}:${usage.id}:${usage.version}:${index}`
+}
+
 // Просмотр рисунка целиком: сетка картинок не ограничивает ширину текста,
 // поэтому в диалоге доступно и полное условие задачи, и кнопка копирования кода.
 const viewer = reactive({ item: null })
@@ -403,6 +451,7 @@ onMounted(() => {
             <th scope="col">Рисунок</th>
             <th scope="col">Вид и подпись</th>
             <th scope="col">Описание</th>
+            <th scope="col">Используется в</th>
             <th scope="col">Создан</th>
             <th scope="col">Действия</th>
           </tr>
@@ -430,6 +479,25 @@ onMounted(() => {
               <button type="button" class="drawings-text-button" @click="openViewer(item)">
                 {{ item.task_text || '—' }}
               </button>
+            </td>
+            <td class="drawings-usage-cell">
+              <ul v-if="item.usage && item.usage.length" class="drawings-usage-list">
+                <li v-for="(usage, index) in item.usage" :key="usageKey(usage, index)" class="drawings-usage-item">
+                  <RouterLink class="drawings-usage-link" :to="usageLink(usage)">
+                    {{ usageLinkLabel(usage) }}
+                  </RouterLink>
+                  <span class="drawings-usage-meta">
+                    Версия {{ usage.version }} · {{ usageStatusLabel(usage.status) }}
+                  </span>
+                  <span v-if="usage.fields && usage.fields.length" class="drawings-usage-fields">
+                    Поля: {{ usageFieldsLabel(usage.fields) }}
+                  </span>
+                </li>
+              </ul>
+              <p v-if="item.session_usage" class="drawings-usage-sessions">
+                Снимки сессий обучения: {{ item.session_usage }}
+              </p>
+              <p v-if="!hasUsage(item)" class="drawings-usage-empty">Не используется</p>
             </td>
             <td>{{ formatDate(item.created_at) }}</td>
             <td>

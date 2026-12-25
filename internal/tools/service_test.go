@@ -1114,6 +1114,34 @@ func (f *fakeReferenceChecker) DrawingReferences(_ context.Context, url string) 
 	return f.references, f.err
 }
 
+type fakeUsageLister struct {
+	calls  int
+	urls   [][]string
+	usages map[string][]DrawingUsage
+	err    error
+}
+
+func (f *fakeUsageLister) DrawingUsages(_ context.Context, urls []string) (map[string][]DrawingUsage, error) {
+	f.calls++
+	f.urls = append(f.urls, append([]string(nil), urls...))
+	return f.usages, f.err
+}
+
+type fakeSessionUsage struct {
+	counts map[string]int
+	err    error
+	urls   []string
+}
+
+func (f *fakeSessionUsage) DrawingUsage(_ context.Context, url string) (int, error) {
+	f.urls = append(f.urls, url)
+	if f.err != nil {
+		return 0, f.err
+	}
+
+	return f.counts[url], nil
+}
+
 func TestDeleteWithReferences(t *testing.T) {
 	t.Run("есть ссылки — конфликт, объект и запись не тронуты", func(t *testing.T) {
 		store := newFakeStore()
@@ -1560,6 +1588,166 @@ func TestDrawingKeyFormat(t *testing.T) {
 	if !ValidDrawingKey(DrawingKey(id)) {
 		t.Fatal("сформированный ключ не проходит проверку")
 	}
+}
+
+func TestListDrawingsUsage(t *testing.T) {
+	newPage := func(t *testing.T, count int) (*fakeRepository, []uuid.UUID) {
+		t.Helper()
+		repo := newFakeRepository()
+		base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		ids := make([]uuid.UUID, 0, count)
+		for i := 0; i < count; i++ {
+			id := uuid.Must(uuid.NewV7())
+			repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id), CreatedAt: base.Add(time.Duration(i) * time.Minute)}
+			ids = append(ids, id)
+		}
+
+		return repo, ids
+	}
+
+	t.Run("один батч-вызов на страницу", func(t *testing.T) {
+		repo, ids := newPage(t, 3)
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		firstURL := DrawingURL(ids[0])
+		lister := &fakeUsageLister{usages: map[string][]DrawingUsage{
+			firstURL: {{
+				Kind: "theory", ID: uuid.Must(uuid.NewV7()), Title: "Тема",
+				Version: 2, Status: "published", Fields: []string{"content_md"},
+			}},
+		}}
+		sessionUsage := &fakeSessionUsage{counts: map[string]int{firstURL: 4}}
+		service.usages = lister
+		service.sessionUsage = sessionUsage
+
+		page, err := service.ListDrawings(context.Background(), 1, 20, "")
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if lister.calls != 1 {
+			t.Fatalf("батч-метод вызван %d раз, ожидался один", lister.calls)
+		}
+		if len(lister.urls[0]) != len(ids) {
+			t.Fatalf("в батч передано адресов %d, ожидалось %d", len(lister.urls[0]), len(ids))
+		}
+		if len(sessionUsage.urls) != len(ids) {
+			t.Fatalf("счётчик снимков вызван %d раз, ожидалось %d", len(sessionUsage.urls), len(ids))
+		}
+
+		got := make(map[string]Drawing, len(page.Items))
+		for _, item := range page.Items {
+			got[DrawingURL(item.ID)] = item
+		}
+		if len(got[firstURL].Usage) != 1 || got[firstURL].SessionUsage != 4 {
+			t.Fatalf("использование первого рисунка = %+v", got[firstURL])
+		}
+		otherURL := DrawingURL(ids[1])
+		if got[otherURL].Usage == nil || len(got[otherURL].Usage) != 0 || got[otherURL].SessionUsage != 0 {
+			t.Fatalf("использование без ссылок = %+v", got[otherURL])
+		}
+	})
+
+	t.Run("интерфейсы не подключены", func(t *testing.T) {
+		repo, _ := newPage(t, 2)
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		page, err := service.ListDrawings(context.Background(), 1, 20, "")
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		for _, item := range page.Items {
+			if len(item.Usage) != 0 || item.Usage == nil || item.SessionUsage != 0 {
+				t.Fatalf("использование без интерфейса = %+v", item)
+			}
+		}
+	})
+
+	t.Run("ошибка батч-метода", func(t *testing.T) {
+		repo, _ := newPage(t, 1)
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		service.usages = &fakeUsageLister{err: errors.New("база недоступна")}
+
+		if _, err := service.ListDrawings(context.Background(), 1, 20, ""); err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+	})
+
+	t.Run("ошибка счётчика снимков", func(t *testing.T) {
+		repo, _ := newPage(t, 1)
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		service.sessionUsage = &fakeSessionUsage{err: errors.New("learning недоступен")}
+
+		if _, err := service.ListDrawings(context.Background(), 1, 20, ""); err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+	})
+
+	t.Run("пустая страница не вызывает батч-метод", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), newFakeRepository(), defaultLoader(t))
+		lister := &fakeUsageLister{}
+		service.usages = lister
+
+		if _, err := service.ListDrawings(context.Background(), 1, 20, ""); err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if lister.calls != 0 {
+			t.Fatalf("батч-метод вызван %d раз для пустой страницы", lister.calls)
+		}
+	})
+}
+
+func TestGetDrawingUsage(t *testing.T) {
+	repo := newFakeRepository()
+	id := uuid.Must(uuid.NewV7())
+	repo.drawings[id] = &Drawing{ID: id, StorageKey: DrawingKey(id)}
+
+	t.Run("использование подключено", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		taskID := uuid.Must(uuid.NewV7())
+		lister := &fakeUsageLister{usages: map[string][]DrawingUsage{
+			DrawingURL(id): {{
+				Kind: "tasks", ID: taskID, Title: "Условие", Version: 3,
+				Status: "archived", Fields: []string{"statement_md", "reference_solution_md"},
+			}},
+		}}
+		sessionUsage := &fakeSessionUsage{counts: map[string]int{DrawingURL(id): 2}}
+		service.usages = lister
+		service.sessionUsage = sessionUsage
+
+		result, err := service.GetDrawing(context.Background(), id)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if lister.calls != 1 || len(lister.urls[0]) != 1 || lister.urls[0][0] != DrawingURL(id) {
+			t.Fatalf("батч-метод вызван с %v", lister.urls)
+		}
+		if len(result.Usage) != 1 || result.Usage[0].ID != taskID || len(result.Usage[0].Fields) != 2 {
+			t.Fatalf("использование = %+v", result.Usage)
+		}
+		if result.SessionUsage != 2 {
+			t.Fatalf("снимки сессий = %d", result.SessionUsage)
+		}
+	})
+
+	t.Run("интерфейсы не подключены", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+
+		result, err := service.GetDrawing(context.Background(), id)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if result.Usage == nil || len(result.Usage) != 0 || result.SessionUsage != 0 {
+			t.Fatalf("использование без интерфейса = %+v", result)
+		}
+	})
+
+	t.Run("ошибка батч-метода", func(t *testing.T) {
+		service := newTestService(t, &fakeGenerator{}, &fakeRenderer{}, newFakeStore(), repo, defaultLoader(t))
+		service.usages = &fakeUsageLister{err: errors.New("база недоступна")}
+
+		if _, err := service.GetDrawing(context.Background(), id); err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+	})
 }
 
 var _ clock.Clock = fakeClock{}

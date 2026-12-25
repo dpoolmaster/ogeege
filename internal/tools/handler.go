@@ -68,15 +68,26 @@ type drawingResponse struct {
 	Source   string `json:"source"`
 }
 
+type drawingUsageResponse struct {
+	Kind    string   `json:"kind"`
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Version int      `json:"version"`
+	Status  string   `json:"status"`
+	Fields  []string `json:"fields"`
+}
+
 type drawingListItem struct {
-	ID        string    `json:"id"`
-	URL       string    `json:"url"`
-	Markdown  string    `json:"markdown"`
-	TaskText  string    `json:"task_text"`
-	Kind      string    `json:"kind"`
-	Caption   string    `json:"caption"`
-	Source    string    `json:"source"`
-	CreatedAt time.Time `json:"created_at"`
+	ID           string                 `json:"id"`
+	URL          string                 `json:"url"`
+	Markdown     string                 `json:"markdown"`
+	TaskText     string                 `json:"task_text"`
+	Kind         string                 `json:"kind"`
+	Caption      string                 `json:"caption"`
+	Source       string                 `json:"source"`
+	CreatedAt    time.Time              `json:"created_at"`
+	Usage        []drawingUsageResponse `json:"usage"`
+	SessionUsage int                    `json:"session_usage"`
 }
 
 type drawingListResponse struct {
@@ -87,14 +98,16 @@ type drawingListResponse struct {
 }
 
 type drawingDetailResponse struct {
-	ID       string `json:"id"`
-	URL      string `json:"url"`
-	Markdown string `json:"markdown"`
-	TaskText string `json:"task_text"`
-	Kind     string `json:"kind"`
-	Caption  string `json:"caption"`
-	Source   string `json:"source"`
-	Scene    *Scene `json:"scene,omitempty"`
+	ID           string                 `json:"id"`
+	URL          string                 `json:"url"`
+	Markdown     string                 `json:"markdown"`
+	TaskText     string                 `json:"task_text"`
+	Kind         string                 `json:"kind"`
+	Caption      string                 `json:"caption"`
+	Source       string                 `json:"source"`
+	Scene        *Scene                 `json:"scene,omitempty"`
+	Usage        []drawingUsageResponse `json:"usage"`
+	SessionUsage int                    `json:"session_usage"`
 }
 
 func (h *Handler) get(c *gin.Context) {
@@ -114,14 +127,16 @@ func (h *Handler) get(c *gin.Context) {
 
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, drawingDetailResponse{
-		ID:       result.ID.String(),
-		URL:      result.URL,
-		Markdown: result.Markdown,
-		TaskText: result.Brief,
-		Kind:     result.Kind,
-		Caption:  result.Caption,
-		Source:   result.Source,
-		Scene:    result.Scene,
+		ID:           result.ID.String(),
+		URL:          result.URL,
+		Markdown:     result.Markdown,
+		TaskText:     result.Brief,
+		Kind:         result.Kind,
+		Caption:      result.Caption,
+		Source:       result.Source,
+		Scene:        result.Scene,
+		Usage:        usageResponses(result.Usage),
+		SessionUsage: result.SessionUsage,
 	})
 }
 
@@ -154,14 +169,16 @@ func (h *Handler) list(c *gin.Context) {
 	items := make([]drawingListItem, 0, len(result.Items))
 	for _, drawing := range result.Items {
 		items = append(items, drawingListItem{
-			ID:        drawing.ID.String(),
-			URL:       DrawingURL(drawing.ID),
-			Markdown:  DrawingMarkdownFor(drawing.ID, drawing.Caption),
-			TaskText:  drawing.TaskText,
-			Kind:      drawing.Kind,
-			Caption:   drawing.Caption,
-			Source:    drawing.Source,
-			CreatedAt: drawing.CreatedAt,
+			ID:           drawing.ID.String(),
+			URL:          DrawingURL(drawing.ID),
+			Markdown:     DrawingMarkdownFor(drawing.ID, drawing.Caption),
+			TaskText:     drawing.TaskText,
+			Kind:         drawing.Kind,
+			Caption:      drawing.Caption,
+			Source:       drawing.Source,
+			CreatedAt:    drawing.CreatedAt,
+			Usage:        usageResponses(drawing.Usage),
+			SessionUsage: drawing.SessionUsage,
 		})
 	}
 
@@ -172,6 +189,24 @@ func (h *Handler) list(c *gin.Context) {
 		Page:     result.Page,
 		PageSize: result.PageSize,
 	})
+}
+
+func usageResponses(items []DrawingUsage) []drawingUsageResponse {
+	result := make([]drawingUsageResponse, 0, len(items))
+	for _, item := range items {
+		fields := make([]string, len(item.Fields))
+		copy(fields, item.Fields)
+		result = append(result, drawingUsageResponse{
+			Kind:    item.Kind,
+			ID:      item.ID.String(),
+			Title:   item.Title,
+			Version: item.Version,
+			Status:  item.Status,
+			Fields:  fields,
+		})
+	}
+
+	return result
 }
 
 func parseIntQuery(c *gin.Context, key string, fallback int) (int, bool) {
