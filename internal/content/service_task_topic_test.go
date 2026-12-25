@@ -21,6 +21,7 @@ type taskTopicRepo struct {
 	kim             *KimNumber
 	topics          map[uuid.UUID]*Topic
 	kimLinks        map[string]bool
+	kimLinkErr      error
 	candidates      []TaskTopicCandidate
 	examTopics      []Topic
 	branchNodes     []TopicFopBranchNode
@@ -130,6 +131,9 @@ func (r *taskTopicRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) 
 }
 
 func (r *taskTopicRepo) GetKimTopic(_ context.Context, _ db.Querier, kimNumberID, topicID uuid.UUID) (*KimTopic, error) {
+	if r.kimLinkErr != nil {
+		return nil, r.kimLinkErr
+	}
 	if !r.kimLinks[kimNumberID.String()+"|"+topicID.String()] {
 		return nil, ErrNotFound
 	}
@@ -244,6 +248,44 @@ func TestListTopicFopBranchesEmpty(t *testing.T) {
 	if len(branches) != 0 {
 		t.Fatalf("ожидался пустой список, получено %+v", branches)
 	}
+}
+
+func TestIsTopicLinkedToKim(t *testing.T) {
+	kimID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
+	otherTopicID := uuid.Must(uuid.NewV7())
+	repo := newTaskTopicRepo()
+	repo.addKimLink(kimID, topicID)
+	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+
+	tests := []struct {
+		name    string
+		topicID uuid.UUID
+		want    bool
+	}{
+		{name: "связана", topicID: topicID, want: true},
+		{name: "не связана", topicID: otherTopicID, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := service.IsTopicLinkedToKim(context.Background(), kimID, tt.topicID)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("связь = %v, ожидалось %v", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("ошибка репозитория", func(t *testing.T) {
+		repo := newTaskTopicRepo()
+		repo.kimLinkErr = errors.New("база недоступна")
+		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+		if _, err := service.IsTopicLinkedToKim(context.Background(), kimID, topicID); err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+	})
 }
 
 func TestGetTaskTopicDataCollectsTaskAndCandidates(t *testing.T) {

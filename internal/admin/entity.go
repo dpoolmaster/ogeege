@@ -44,6 +44,9 @@ var ErrEmptyTopicCatalog = errors.New("в рубрикаторе трека не
 // ErrInvalidKimSuggestion возвращается, когда модель предложила номер КИМ вне списка кандидатов.
 var ErrInvalidKimSuggestion = errors.New("модель предложила недопустимый номер КИМ")
 
+// ErrTopicNotLinkedToKim возвращается, когда после всех попыток выбранная тема не связана с КИМ.
+var ErrTopicNotLinkedToKim = errors.New("тема не связана с выбранным номером КИМ")
+
 // TaskTopicSuggestion — предложенная моделью тема задания.
 type TaskTopicSuggestion struct {
 	TaskID  uuid.UUID
@@ -53,9 +56,12 @@ type TaskTopicSuggestion struct {
 	Model   string
 }
 
-// TaskTopicFormInput содержит данные формы задания для определения темы без КИМ.
+// TaskTopicFormInput содержит данные формы задания для определения темы.
+// KimNumberID — уже выбранный в форме номер КИМ; он используется только для
+// проверки связи, если ветки ФОП не дали собственного номера КИМ.
 type TaskTopicFormInput struct {
 	ExamYearID          uuid.UUID
+	KimNumberID         *uuid.UUID
 	StatementMD         string
 	Options             []string
 	AnswerDisplay       string

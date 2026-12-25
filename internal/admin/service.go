@@ -83,6 +83,7 @@ type ContentAdmin interface {
 	GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*content.TaskTopicData, error)
 	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error)
 	ListTopicFopBranches(ctx context.Context, examYearID, topicID uuid.UUID) ([]content.TopicFopBranch, error)
+	IsTopicLinkedToKim(ctx context.Context, kimNumberID, topicID uuid.UUID) (bool, error)
 	SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (*content.Task, error)
 	ReassignTasksTopic(ctx context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error)
 	PublishTask(ctx context.Context, id uuid.UUID) (*content.Task, error)

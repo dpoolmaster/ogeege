@@ -37,8 +37,16 @@ type taskTopicFormDetermineAudit struct {
 	Title       string     `json:"title,omitempty"`
 	KimNumberID *uuid.UUID `json:"kim_number_id,omitempty"`
 	KimNumber   int        `json:"kim_number,omitempty"`
+	Retries     int        `json:"retries,omitempty"`
 	Model       string     `json:"model,omitempty"`
 	Error       string     `json:"error,omitempty"`
+}
+
+const taskTopicFormMaxRetries = 2
+
+type taskTopicFormSectionEntry struct {
+	candidate taskTopicFormCandidate
+	leaves    []taskTopicFormCandidate
 }
 
 type taskTopicFormCandidate struct {
@@ -148,7 +156,8 @@ func taskTopicFormSectionLeaves(section content.Topic, byID map[uuid.UUID]conten
 // в два шага: сначала раздел рубрикатора, затем листовая тема внутри него.
 // На втором шаге модели передаётся вся иерархия подразделов выбранного раздела
 // через родительский контекст кандидатов. Задание не изменяется; возвращается
-// только предложение темы.
+// только предложение темы. Если выбранная тема не связана с выбранным КИМ,
+// поиск повторяется с исключением этой темы, но не более двух раз.
 func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in TaskTopicFormInput) (suggestion *TaskTopicFormSuggestion, err error) {
 	if err := requireContent(actor); err != nil {
 		return nil, err
@@ -184,140 +193,227 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 			childrenByParent[*topic.ParentID] = append(childrenByParent[*topic.ParentID], topic)
 		}
 	}
-	sections := make([]taskTopicFormCandidate, 0)
+	sectionEntries := make([]taskTopicFormSectionEntry, 0)
 	for _, topic := range data.Topics {
 		if topic.NodeType != content.NodeSection {
 			continue
 		}
-		sections = append(sections, taskTopicFormCandidate{
-			Topic: topic, ParentContext: taskTopicFormParentContext(byID, topic),
+		sectionEntries = append(sectionEntries, taskTopicFormSectionEntry{
+			candidate: taskTopicFormCandidate{
+				Topic: topic, ParentContext: taskTopicFormParentContext(byID, topic),
+			},
+			leaves: taskTopicFormSectionLeaves(topic, byID, childrenByParent),
 		})
 	}
-	if len(sections) == 0 {
+	if len(sectionEntries) == 0 {
 		return nil, ErrEmptyTopicCatalog
 	}
 
 	aiInput := taskTopicFormAIInput(actor, data, in)
-	aiInput.Candidates = taskTopicFormAICandidates(sections)
-	sectionResult, err := s.topicAI.DetermineTaskTopicBranch(ctx, aiInput)
-	if err != nil {
-		return nil, err
+	excluded := make(map[uuid.UUID]struct{})
+	for {
+		audit.SectionCode = ""
+		audit.TopicID = nil
+		audit.Code = ""
+		audit.Title = ""
+		audit.KimNumberID = nil
+		audit.KimNumber = 0
+		audit.Model = ""
+
+		sections := make([]taskTopicFormCandidate, 0, len(sectionEntries))
+		for _, entry := range sectionEntries {
+			if len(excluded) > 0 && len(taskTopicFormFilterCandidates(entry.leaves, excluded)) == 0 {
+				continue
+			}
+			sections = append(sections, entry.candidate)
+		}
+		if len(sections) == 0 {
+			return nil, fmt.Errorf("%w: не осталось тем-кандидатов", ErrTopicNotLinkedToKim)
+		}
+
+		aiInput.Candidates = taskTopicFormAICandidates(sections)
+		sectionResult, sectionErr := s.topicAI.DetermineTaskTopicBranch(ctx, aiInput)
+		if sectionErr != nil {
+			return nil, sectionErr
+		}
+		sectionCode := strings.TrimSpace(sectionResult.TopicCode)
+		audit.SectionCode = sectionCode
+		audit.Model = sectionResult.Model
+		section, ok := findTaskTopicFormCandidate(sections, sectionCode)
+		if !ok {
+			return nil, fmt.Errorf("%w: неизвестный код раздела %q", ErrInvalidTopicSuggestion, sectionCode)
+		}
+
+		var leaves []taskTopicFormCandidate
+		for _, entry := range sectionEntries {
+			if entry.candidate.Topic.ID == section.Topic.ID {
+				leaves = taskTopicFormFilterCandidates(entry.leaves, excluded)
+				break
+			}
+		}
+		if len(leaves) == 0 {
+			return nil, fmt.Errorf("%w: в разделе %q нет тем", ErrEmptyTopicCatalog, sectionCode)
+		}
+		aiInput.SectionCode = section.Topic.Code
+		aiInput.SectionTitle = section.Topic.Title
+		aiInput.Candidates = taskTopicFormAICandidates(leaves)
+		topicResult, topicErr := s.topicAI.DetermineTaskTopicSubtopic(ctx, aiInput)
+		if topicErr != nil {
+			return nil, topicErr
+		}
+		topicCode := strings.TrimSpace(topicResult.TopicCode)
+		audit.Model = topicResult.Model
+		final, found := findTaskTopicFormCandidate(leaves, topicCode)
+		if !found {
+			return nil, fmt.Errorf("%w: неизвестный код темы %q", ErrInvalidTopicSuggestion, topicCode)
+		}
+
+		topicID := final.Topic.ID
+		audit.TopicID = &topicID
+		audit.Code = final.Topic.Code
+		audit.Title = final.Topic.Title
+
+		suggestion = &TaskTopicFormSuggestion{
+			TopicID: final.Topic.ID,
+			Code:    final.Topic.Code,
+			Title:   final.Topic.Title,
+			Model:   audit.Model,
+		}
+		branches, branchErr := s.content.ListTopicFopBranches(ctx, in.ExamYearID, final.Topic.ID)
+		if branchErr != nil {
+			return nil, branchErr
+		}
+		chosen, kimModel, kimErr := s.determineTaskTopicFormKim(ctx, actor, data, aiInput, section, final, branches)
+		if kimErr != nil {
+			return nil, kimErr
+		}
+		if kimModel != "" {
+			audit.Model = kimModel
+			suggestion.Model = kimModel
+		}
+		var linkKimID *uuid.UUID
+		if chosen != nil {
+			suggestion.KimNumberID = &chosen.KimNumberID
+			suggestion.KimNumber = chosen.Number
+			audit.KimNumberID = &chosen.KimNumberID
+			audit.KimNumber = chosen.Number
+			linkKimID = &chosen.KimNumberID
+		} else if in.KimNumberID != nil {
+			// Ветки ФОП не дали КИМ: в форме останется уже выбранный номер,
+			// поэтому проверяем связь именно с ним.
+			linkKimID = in.KimNumberID
+		}
+		if linkKimID != nil {
+			linked, linkErr := s.content.IsTopicLinkedToKim(ctx, *linkKimID, final.Topic.ID)
+			if linkErr != nil {
+				return nil, linkErr
+			}
+			if !linked {
+				if len(excluded) >= taskTopicFormMaxRetries {
+					if chosen != nil {
+						return nil, fmt.Errorf("%w: тема %q не связана с КИМ %d, попытки исчерпаны",
+							ErrTopicNotLinkedToKim, final.Topic.Code, chosen.Number)
+					}
+					return nil, fmt.Errorf("%w: тема %q не связана с выбранным номером КИМ, попытки исчерпаны",
+						ErrTopicNotLinkedToKim, final.Topic.Code)
+				}
+				excluded[final.Topic.ID] = struct{}{}
+				audit.Retries = len(excluded)
+				suggestion = nil
+				continue
+			}
+		}
+
+		return suggestion, nil
 	}
-	sectionCode := strings.TrimSpace(sectionResult.TopicCode)
-	audit.SectionCode = sectionCode
-	audit.Model = sectionResult.Model
-	section, ok := findTaskTopicFormCandidate(sections, sectionCode)
-	if !ok {
-		return nil, fmt.Errorf("%w: неизвестный код раздела %q", ErrInvalidTopicSuggestion, sectionCode)
+}
+
+func taskTopicFormFilterCandidates(candidates []taskTopicFormCandidate, excluded map[uuid.UUID]struct{}) []taskTopicFormCandidate {
+	if len(excluded) == 0 {
+		return candidates
+	}
+	filtered := make([]taskTopicFormCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if _, skip := excluded[candidate.Topic.ID]; skip {
+			continue
+		}
+		filtered = append(filtered, candidate)
 	}
 
-	leaves := taskTopicFormSectionLeaves(section.Topic, byID, childrenByParent)
-	if len(leaves) == 0 {
-		return nil, fmt.Errorf("%w: в разделе %q нет тем", ErrEmptyTopicCatalog, sectionCode)
-	}
-	aiInput.SectionCode = section.Topic.Code
-	aiInput.SectionTitle = section.Topic.Title
-	aiInput.Candidates = taskTopicFormAICandidates(leaves)
-	topicResult, topicErr := s.topicAI.DetermineTaskTopicSubtopic(ctx, aiInput)
-	if topicErr != nil {
-		return nil, topicErr
-	}
-	topicCode := strings.TrimSpace(topicResult.TopicCode)
-	audit.Model = topicResult.Model
-	final, found := findTaskTopicFormCandidate(leaves, topicCode)
-	if !found {
-		return nil, fmt.Errorf("%w: неизвестный код темы %q", ErrInvalidTopicSuggestion, topicCode)
-	}
+	return filtered
+}
 
-	topicID := final.Topic.ID
-	audit.TopicID = &topicID
-	audit.Code = final.Topic.Code
-	audit.Title = final.Topic.Title
-
-	suggestion = &TaskTopicFormSuggestion{
-		TopicID: final.Topic.ID,
-		Code:    final.Topic.Code,
-		Title:   final.Topic.Title,
-		Model:   audit.Model,
-	}
-	branches, branchErr := s.content.ListTopicFopBranches(ctx, in.ExamYearID, final.Topic.ID)
-	if branchErr != nil {
-		return nil, branchErr
-	}
+func (s *Service) determineTaskTopicFormKim(
+	ctx context.Context,
+	actor Actor,
+	data *content.TaskTopicFormData,
+	aiInput ai.DetermineTaskTopicInput,
+	section, topic taskTopicFormCandidate,
+	branches []content.TopicFopBranch,
+) (*content.TopicKimNumber, string, error) {
 	kimByNumber := make(map[int]content.TopicKimNumber)
 	for _, branch := range branches {
 		for _, kim := range branch.KimNumbers {
 			kimByNumber[kim.Number] = kim
 		}
 	}
-	if len(kimByNumber) > 0 {
-		var chosen content.TopicKimNumber
-		if len(branches) == 1 && len(kimByNumber) == 1 {
-			chosen = branches[0].KimNumbers[0]
-		} else {
-			aiBranches := make([]ai.DetermineTaskKimBranch, 0, len(branches))
-			for _, branch := range branches {
-				numbers := make([]int, 0, len(branch.KimNumbers))
-				for _, kim := range branch.KimNumbers {
-					numbers = append(numbers, kim.Number)
-				}
-				nodes := make([]ai.DetermineTaskKimBranchNode, 0, len(branch.Nodes))
-				for _, node := range branch.Nodes {
-					nodes = append(nodes, ai.DetermineTaskKimBranchNode{Depth: node.Depth, Text: node.Text})
-				}
-				aiBranches = append(aiBranches, ai.DetermineTaskKimBranch{
-					ContentCode: branch.ContentCode, KimNumbers: numbers, Nodes: nodes,
-				})
-			}
-			kimResult, kimCallErr := s.topicAI.DetermineTaskKim(ctx, ai.DetermineTaskKimInput{
-				UserID:              actor.ID,
-				Subject:             data.Exam.Subject,
-				TrackTitle:          data.Exam.Title,
-				ExamYear:            data.ExamYear.Year,
-				StatementMD:         aiInput.StatementMD,
-				Options:             aiInput.Options,
-				AnswerDisplay:       aiInput.AnswerDisplay,
-				ReferenceSolutionMD: aiInput.ReferenceSolutionMD,
-				SectionCode:         section.Topic.Code,
-				SectionTitle:        section.Topic.Title,
-				TopicCode:           final.Topic.Code,
-				TopicTitle:          final.Topic.Title,
-				Branches:            aiBranches,
-			})
-			if kimCallErr != nil {
-				return nil, kimCallErr
-			}
-			audit.Model = kimResult.Model
-			suggestion.Model = kimResult.Model
-			var branch *content.TopicFopBranch
-			for index := range branches {
-				if branches[index].ContentCode == kimResult.FopCode {
-					branch = &branches[index]
-					break
-				}
-			}
-			if branch == nil {
-				return nil, fmt.Errorf("%w: ветка ФОП %q не входит в список кандидатов", ErrInvalidKimSuggestion, kimResult.FopCode)
-			}
-			found := false
-			for _, kim := range branch.KimNumbers {
-				if kim.Number == kimResult.KimNumber {
-					chosen = kim
-					found = true
-					break
-				}
-			}
-			if !found {
-				return nil, fmt.Errorf("%w: КИМ %d не входит в ветку %q", ErrInvalidKimSuggestion, kimResult.KimNumber, kimResult.FopCode)
-			}
+	if len(kimByNumber) == 0 {
+		return nil, "", nil
+	}
+	if len(branches) == 1 && len(kimByNumber) == 1 {
+		chosen := branches[0].KimNumbers[0]
+		return &chosen, "", nil
+	}
+	aiBranches := make([]ai.DetermineTaskKimBranch, 0, len(branches))
+	for _, branch := range branches {
+		numbers := make([]int, 0, len(branch.KimNumbers))
+		for _, kim := range branch.KimNumbers {
+			numbers = append(numbers, kim.Number)
 		}
-		suggestion.KimNumberID = &chosen.KimNumberID
-		suggestion.KimNumber = chosen.Number
-		audit.KimNumberID = &chosen.KimNumberID
-		audit.KimNumber = chosen.Number
+		nodes := make([]ai.DetermineTaskKimBranchNode, 0, len(branch.Nodes))
+		for _, node := range branch.Nodes {
+			nodes = append(nodes, ai.DetermineTaskKimBranchNode{Depth: node.Depth, Text: node.Text})
+		}
+		aiBranches = append(aiBranches, ai.DetermineTaskKimBranch{
+			ContentCode: branch.ContentCode, KimNumbers: numbers, Nodes: nodes,
+		})
+	}
+	kimResult, err := s.topicAI.DetermineTaskKim(ctx, ai.DetermineTaskKimInput{
+		UserID:              actor.ID,
+		Subject:             data.Exam.Subject,
+		TrackTitle:          data.Exam.Title,
+		ExamYear:            data.ExamYear.Year,
+		StatementMD:         aiInput.StatementMD,
+		Options:             aiInput.Options,
+		AnswerDisplay:       aiInput.AnswerDisplay,
+		ReferenceSolutionMD: aiInput.ReferenceSolutionMD,
+		SectionCode:         section.Topic.Code,
+		SectionTitle:        section.Topic.Title,
+		TopicCode:           topic.Topic.Code,
+		TopicTitle:          topic.Topic.Title,
+		Branches:            aiBranches,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	var branch *content.TopicFopBranch
+	for index := range branches {
+		if branches[index].ContentCode == kimResult.FopCode {
+			branch = &branches[index]
+			break
+		}
+	}
+	if branch == nil {
+		return nil, "", fmt.Errorf("%w: ветка ФОП %q не входит в список кандидатов", ErrInvalidKimSuggestion, kimResult.FopCode)
+	}
+	for _, kim := range branch.KimNumbers {
+		if kim.Number == kimResult.KimNumber {
+			chosen := kim
+			return &chosen, kimResult.Model, nil
+		}
 	}
 
-	return suggestion, nil
+	return nil, "", fmt.Errorf("%w: КИМ %d не входит в ветку %q", ErrInvalidKimSuggestion, kimResult.KimNumber, kimResult.FopCode)
 }
 
 // DetermineTaskTopic читает данные задания, вызывает AI и возвращает

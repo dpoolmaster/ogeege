@@ -1403,6 +1403,14 @@ func (h *Handler) determineTaskTopicForm(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var kimNumberID *uuid.UUID
+	if strings.TrimSpace(req.KimNumberID) != "" {
+		parsed, ok := h.parseUUIDField(c, "kim_number_id", req.KimNumberID)
+		if !ok {
+			return
+		}
+		kimNumberID = &parsed
+	}
 	if strings.TrimSpace(req.StatementMD) == "" {
 		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"statement_md": "условие задания обязательно"})
 		return
@@ -1413,6 +1421,7 @@ func (h *Handler) determineTaskTopicForm(c *gin.Context) {
 	}
 	suggestion, err := h.service.DetermineTaskTopicForm(c.Request.Context(), actor, TaskTopicFormInput{
 		ExamYearID:          examYearID,
+		KimNumberID:         kimNumberID,
 		StatementMD:         req.StatementMD,
 		Options:             req.Options,
 		AnswerDisplay:       req.AnswerDisplay,
@@ -2930,6 +2939,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "invalid_topic_suggestion", err.Error())
 	case errors.Is(err, ErrInvalidKimSuggestion):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "invalid_kim_suggestion", err.Error())
+	case errors.Is(err, ErrTopicNotLinkedToKim):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "topic_not_linked_to_kim", err.Error())
 	case errors.Is(err, content.ErrSubtopicGenerationUnavailable):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "generation_unavailable", "У трека не задан путь к файлу промпта: задайте его в разделе «Треки»")
 	case errors.Is(err, content.ErrTheoryGenerationUnavailable):

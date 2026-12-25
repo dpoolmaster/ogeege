@@ -27,6 +27,9 @@ type taskTopicContent struct {
 	branchCalls      int
 	branchExamYearID uuid.UUID
 	branchTopicID    uuid.UUID
+	kimLinked        func(kimNumberID, topicID uuid.UUID) bool
+	linkErr          error
+	linkCalls        int
 	setTask          *content.Task
 	setErr           error
 	setCalls         int
@@ -64,6 +67,17 @@ func (f *taskTopicContent) ListTopicFopBranches(_ context.Context, examYearID, t
 	return f.branches, nil
 }
 
+func (f *taskTopicContent) IsTopicLinkedToKim(_ context.Context, kimNumberID, topicID uuid.UUID) (bool, error) {
+	f.linkCalls++
+	if f.linkErr != nil {
+		return false, f.linkErr
+	}
+	if f.kimLinked != nil {
+		return f.kimLinked(kimNumberID, topicID), nil
+	}
+	return true, nil
+}
+
 func (f *taskTopicContent) SetTaskTopic(_ context.Context, taskID, topicID uuid.UUID) (*content.Task, error) {
 	f.setCalls++
 	f.setTaskID = taskID
@@ -78,22 +92,26 @@ func (f *taskTopicContent) SetTaskTopic(_ context.Context, taskID, topicID uuid.
 }
 
 type taskTopicAI struct {
-	result         *ai.DetermineTaskTopicResult
-	err            error
-	calls          int
-	input          ai.DetermineTaskTopicInput
-	branchResult   *ai.DetermineTaskTopicResult
-	branchErr      error
-	branchCalls    int
-	branchInput    ai.DetermineTaskTopicInput
-	subtopicResult *ai.DetermineTaskTopicResult
-	subtopicErr    error
-	subtopicCalls  int
-	subtopicInput  ai.DetermineTaskTopicInput
-	kimResult      *ai.DetermineTaskKimResult
-	kimErr         error
-	kimCalls       int
-	kimInput       ai.DetermineTaskKimInput
+	result          *ai.DetermineTaskTopicResult
+	err             error
+	calls           int
+	input           ai.DetermineTaskTopicInput
+	branchResult    *ai.DetermineTaskTopicResult
+	branchResults   []*ai.DetermineTaskTopicResult
+	branchErr       error
+	branchCalls     int
+	branchInput     ai.DetermineTaskTopicInput
+	branchInputs    []ai.DetermineTaskTopicInput
+	subtopicResult  *ai.DetermineTaskTopicResult
+	subtopicResults []*ai.DetermineTaskTopicResult
+	subtopicErr     error
+	subtopicCalls   int
+	subtopicInput   ai.DetermineTaskTopicInput
+	subtopicInputs  []ai.DetermineTaskTopicInput
+	kimResult       *ai.DetermineTaskKimResult
+	kimErr          error
+	kimCalls        int
+	kimInput        ai.DetermineTaskKimInput
 }
 
 func (f *taskTopicAI) DetermineTaskTopic(_ context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error) {
@@ -108,8 +126,14 @@ func (f *taskTopicAI) DetermineTaskTopic(_ context.Context, in ai.DetermineTaskT
 func (f *taskTopicAI) DetermineTaskTopicBranch(_ context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error) {
 	f.branchCalls++
 	f.branchInput = in
+	f.branchInputs = append(f.branchInputs, in)
 	if f.branchErr != nil {
 		return nil, f.branchErr
+	}
+	if len(f.branchResults) > 0 {
+		result := f.branchResults[0]
+		f.branchResults = f.branchResults[1:]
+		return result, nil
 	}
 	if f.branchResult != nil {
 		return f.branchResult, nil
@@ -120,8 +144,14 @@ func (f *taskTopicAI) DetermineTaskTopicBranch(_ context.Context, in ai.Determin
 func (f *taskTopicAI) DetermineTaskTopicSubtopic(_ context.Context, in ai.DetermineTaskTopicInput) (*ai.DetermineTaskTopicResult, error) {
 	f.subtopicCalls++
 	f.subtopicInput = in
+	f.subtopicInputs = append(f.subtopicInputs, in)
 	if f.subtopicErr != nil {
 		return nil, f.subtopicErr
+	}
+	if len(f.subtopicResults) > 0 {
+		result := f.subtopicResults[0]
+		f.subtopicResults = f.subtopicResults[1:]
+		return result, nil
 	}
 	if f.subtopicResult != nil {
 		return f.subtopicResult, nil
@@ -700,6 +730,180 @@ func TestDetermineTaskTopicFormKimSelectionErrors(t *testing.T) {
 	})
 }
 
+func TestDetermineTaskTopicFormRetriesUnlinkedTopic(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	kimID := uuid.Must(uuid.NewV7())
+	branches := []content.TopicFopBranch{{
+		ContentCode: "1.2.2",
+		KimNumbers:  []content.TopicKimNumber{{KimNumberID: kimID, Number: 18}},
+		Nodes:       []content.TopicFopBranchNode{{Depth: 0, Text: "Целевой узел"}},
+	}}
+
+	t.Run("повтор без неподходящей темы", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{
+			formData: fixture.data,
+			branches: branches,
+			kimLinked: func(_, topicID uuid.UUID) bool {
+				return topicID == fixture.sub1ID
+			},
+		}
+		determiner := &taskTopicAI{
+			branchResult: &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResults: []*ai.DetermineTaskTopicResult{
+				{TopicCode: "1.2.2", Model: "topic-model-1"},
+				{TopicCode: "1.2.1", Model: "topic-model-2"},
+			},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		suggestion, err := service.DetermineTaskTopicForm(context.Background(),
+			Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if suggestion.TopicID != fixture.sub1ID || suggestion.Code != "1.2.1" ||
+			suggestion.Model != "topic-model-2" || suggestion.KimNumberID == nil ||
+			*suggestion.KimNumberID != kimID || suggestion.KimNumber != 18 {
+			t.Fatalf("предложение = %+v", suggestion)
+		}
+		if determiner.branchCalls != 2 || determiner.subtopicCalls != 2 || contentAdmin.linkCalls != 2 {
+			t.Fatalf("вызовы: branch=%d subtopic=%d link=%d",
+				determiner.branchCalls, determiner.subtopicCalls, contentAdmin.linkCalls)
+		}
+		firstLeaves := determiner.subtopicInputs[0].Candidates
+		if len(firstLeaves) != 2 || firstLeaves[0].Code != "1.2.1" || firstLeaves[1].Code != "1.2.2" {
+			t.Fatalf("кандидаты первой попытки = %+v", firstLeaves)
+		}
+		secondLeaves := determiner.subtopicInputs[1].Candidates
+		if len(secondLeaves) != 1 || secondLeaves[0].Code != "1.2.1" {
+			t.Fatalf("кандидаты второй попытки = %+v", secondLeaves)
+		}
+		if len(auditRepo.entries) != 1 {
+			t.Fatalf("записей аудита = %d", len(auditRepo.entries))
+		}
+		after := string(auditRepo.entries[0].After)
+		for _, fragment := range []string{`"success":true`, `"code":"1.2.1"`, `"retries":1`} {
+			if !strings.Contains(after, fragment) {
+				t.Fatalf("в аудите нет %q: %s", fragment, after)
+			}
+		}
+	})
+
+	t.Run("ветки ФОП без КИМ: проверяется выбранный в форме КИМ", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{
+			formData: fixture.data,
+			kimLinked: func(kimNumberID, topicID uuid.UUID) bool {
+				return kimNumberID == formKimID && topicID == fixture.sub1ID
+			},
+		}
+		determiner := &taskTopicAI{
+			branchResult: &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResults: []*ai.DetermineTaskTopicResult{
+				{TopicCode: "1.2.2", Model: "topic-model-1"},
+				{TopicCode: "1.2.1", Model: "topic-model-2"},
+			},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		suggestion, err := service.DetermineTaskTopicForm(context.Background(),
+			Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, KimNumberID: &formKimID, StatementMD: "Условие"})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if suggestion.TopicID != fixture.sub1ID || suggestion.Code != "1.2.1" ||
+			suggestion.KimNumberID != nil || suggestion.KimNumber != 0 {
+			t.Fatalf("предложение = %+v", suggestion)
+		}
+		if determiner.branchCalls != 2 || determiner.subtopicCalls != 2 || contentAdmin.linkCalls != 2 {
+			t.Fatalf("вызовы: branch=%d subtopic=%d link=%d",
+				determiner.branchCalls, determiner.subtopicCalls, contentAdmin.linkCalls)
+		}
+		secondLeaves := determiner.subtopicInputs[1].Candidates
+		if len(secondLeaves) != 1 || secondLeaves[0].Code != "1.2.1" {
+			t.Fatalf("кандидаты второй попытки = %+v", secondLeaves)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"retries":1`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("не более двух повторов", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{
+			formData: fixture.data,
+			branches: branches,
+			kimLinked: func(_, _ uuid.UUID) bool {
+				return false
+			},
+		}
+		determiner := &taskTopicAI{
+			branchResults: []*ai.DetermineTaskTopicResult{
+				{TopicCode: "1", Model: "section-model-1"},
+				{TopicCode: "1", Model: "section-model-2"},
+				{TopicCode: "2", Model: "section-model-3"},
+			},
+			subtopicResults: []*ai.DetermineTaskTopicResult{
+				{TopicCode: "1.2.2", Model: "topic-model-1"},
+				{TopicCode: "1.2.1", Model: "topic-model-2"},
+				{TopicCode: "2.1", Model: "topic-model-3"},
+			},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(),
+			Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if !errors.Is(err, ErrTopicNotLinkedToKim) {
+			t.Fatalf("ошибка = %v, ожидалась ErrTopicNotLinkedToKim", err)
+		}
+		if !strings.Contains(err.Error(), "тема не связана с выбранным номером КИМ") {
+			t.Fatalf("текст ошибки = %v", err)
+		}
+		if determiner.branchCalls != 3 || determiner.subtopicCalls != 3 || contentAdmin.linkCalls != 3 {
+			t.Fatalf("вызовы: branch=%d subtopic=%d link=%d",
+				determiner.branchCalls, determiner.subtopicCalls, contentAdmin.linkCalls)
+		}
+		thirdSections := determiner.branchInputs[2].Candidates
+		if len(thirdSections) != 1 || thirdSections[0].Code != "2" {
+			t.Fatalf("кандидаты третьего раздела = %+v", thirdSections)
+		}
+		thirdLeaves := determiner.subtopicInputs[2].Candidates
+		if len(thirdLeaves) != 1 || thirdLeaves[0].Code != "2.1" {
+			t.Fatalf("кандидаты третьей попытки = %+v", thirdLeaves)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) ||
+			!strings.Contains(string(auditRepo.entries[0].After), `"retries":2`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("ошибка проверки связи", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{
+			formData: fixture.data,
+			branches: branches,
+			linkErr:  errors.New("база недоступна"),
+		}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "m1"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "m2"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(),
+			Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
+			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
+		if err == nil || errors.Is(err, ErrTopicNotLinkedToKim) {
+			t.Fatalf("ошибка = %v, ожидалась ошибка проверки связи", err)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+}
+
 func TestDetermineTaskTopicFormErrors(t *testing.T) {
 	yearID := uuid.Must(uuid.NewV7())
 	fixture := newTaskTopicFormFixture(yearID)
@@ -871,6 +1075,40 @@ func TestDetermineTaskTopicFormHandler(t *testing.T) {
 		}
 	})
 
+	t.Run("успешное определение с уже выбранным КИМ", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{
+			formData: fixture.data,
+			kimLinked: func(kimNumberID, topicID uuid.UUID) bool {
+				return kimNumberID == formKimID && topicID == fixture.sub1ID
+			},
+		}
+		determiner := &taskTopicAI{
+			branchResult: &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResults: []*ai.DetermineTaskTopicResult{
+				{TopicCode: "1.2.2", Model: "topic-model-1"},
+				{TopicCode: "1.2.1", Model: "topic-model-2"},
+			},
+		}
+		service, _ := newTaskTopicService(contentAdmin, determiner)
+		router := newAdminRouter(methodist, contentAdmin, service)
+		body := `{"exam_year_id":"` + yearID.String() + `","kim_number_id":"` + formKimID.String() +
+			`","statement_md":"Найдите 20% от 40"}`
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var response determineTaskTopicResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if response.TopicID != fixture.sub1ID || response.Code != "1.2.1" ||
+			response.KimNumberID != nil || response.KimNumber != 0 {
+			t.Fatalf("ответ = %+v", response)
+		}
+	})
+
 	t.Run("роль без доступа", func(t *testing.T) {
 		contentAdmin := &taskTopicContent{formData: fixture.data}
 		determiner := &taskTopicAI{}
@@ -894,6 +1132,7 @@ func TestDetermineTaskTopicFormHandler(t *testing.T) {
 		}{
 			{name: "нет года", body: `{"statement_md":"Условие"}`, wantField: "exam_year_id"},
 			{name: "некорректный год", body: `{"exam_year_id":"bad","statement_md":"Условие"}`, wantField: "exam_year_id"},
+			{name: "некорректный КИМ", body: `{"exam_year_id":"` + yearID.String() + `","kim_number_id":"bad","statement_md":"Условие"}`, wantField: "kim_number_id"},
 			{name: "пустое условие", body: `{"exam_year_id":"` + yearID.String() + `","statement_md":"   "}`, wantField: "statement_md"},
 		}
 		for _, tt := range tests {
@@ -937,6 +1176,29 @@ func TestDetermineTaskTopicFormHandler(t *testing.T) {
 			{
 				name: "неизвестный код", content: &taskTopicContent{formData: fixture.data},
 				determiner: &taskTopicAI{branchResult: &ai.DetermineTaskTopicResult{TopicCode: "9.9"}},
+				wantStatus: http.StatusUnprocessableEntity,
+			},
+			{
+				name: "тема не связана с выбранным номером КИМ",
+				content: &taskTopicContent{
+					formData: fixture.data,
+					branches: []content.TopicFopBranch{{
+						ContentCode: "1.2.2",
+						KimNumbers: []content.TopicKimNumber{
+							{KimNumberID: uuid.Must(uuid.NewV7()), Number: 18},
+						},
+						Nodes: []content.TopicFopBranchNode{{Depth: 0, Text: "Целевой узел"}},
+					}},
+					kimLinked: func(_, _ uuid.UUID) bool { return false },
+				},
+				determiner: &taskTopicAI{
+					branchResults: []*ai.DetermineTaskTopicResult{
+						{TopicCode: "1"}, {TopicCode: "1"}, {TopicCode: "2"},
+					},
+					subtopicResults: []*ai.DetermineTaskTopicResult{
+						{TopicCode: "1.2.2"}, {TopicCode: "1.2.1"}, {TopicCode: "2.1"},
+					},
+				},
 				wantStatus: http.StatusUnprocessableEntity,
 			},
 			{

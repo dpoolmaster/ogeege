@@ -231,6 +231,7 @@ type taskTopicRequest struct {
 
 type taskTopicFormRequest struct {
 	ExamYearID          string   `json:"exam_year_id"`
+	KimNumberID         string   `json:"kim_number_id"`
 	StatementMD         string   `json:"statement_md"`
 	Options             []string `json:"options"`
 	AnswerDisplay       string   `json:"answer_display"`

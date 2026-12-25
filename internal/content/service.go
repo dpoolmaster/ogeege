@@ -903,6 +903,19 @@ func (s *Service) ListTopicFopBranches(ctx context.Context, examYearID, topicID 
 	return result, nil
 }
 
+// IsTopicLinkedToKim сообщает, связана ли тема с номером КИМ напрямую.
+func (s *Service) IsTopicLinkedToKim(ctx context.Context, kimNumberID, topicID uuid.UUID) (bool, error) {
+	_, err := s.repo.GetKimTopic(ctx, s.db, kimNumberID, topicID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("проверить связь темы с номером КИМ: %w", err)
+	}
+
+	return true, nil
+}
+
 // ListKimTopicCodes возвращает коды тем, связанных с номерами КИМ; пустой год означает все годы.
 func (s *Service) ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]KimTopicCode, error) {
 	return s.repo.ListKimTopicCodes(ctx, s.db, examYearID)

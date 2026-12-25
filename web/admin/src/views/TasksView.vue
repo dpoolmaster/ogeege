@@ -541,6 +541,7 @@ async function determineFormTopic() {
       method: 'POST',
       body: JSON.stringify({
         exam_year_id: yearID,
+        kim_number_id: form.kim_number_id || '',
         statement_md: statement,
         options: form.options.map((option) => option.content_md || '').filter((text) => text.trim() !== ''),
         answer_display: form.answer_display,
