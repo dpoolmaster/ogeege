@@ -39,12 +39,11 @@ const requestedTaskId = ref('')
 const openedTaskId = ref('')
 const editorOpen = ref(false)
 const dialog = ref(null)
-const referenceInput = ref(null)
 const formSnapshot = ref('')
 const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
-const uploading = ref(false)
+const editorUploads = reactive({ statement: false, reference: false })
 const optionUploads = reactive({})
 const optionErrors = reactive({})
 const optionInputs = new Map()
@@ -294,6 +293,16 @@ const showOptions = computed(() => answerSpec.kind === 'choice')
 const optionUploading = computed(() =>
   form.options.some((option) => (optionUploads[option.id] || 0) > 0),
 )
+
+const editorUploading = computed(
+  () => editorUploads.statement || editorUploads.reference,
+)
+
+const formUploading = computed(() => editorUploading.value || optionUploading.value)
+
+function onEditorUploading(source, value) {
+  editorUploads[source] = value
+}
 
 function extractUnknownKeys(parsed) {
   const extra = {}
@@ -791,17 +800,6 @@ function isDirty() {
   return snapshotForm() !== formSnapshot.value
 }
 
-// Поле эталона растёт по содержимому: внутренний скролл в нём не нужен,
-// а рядом уже есть предпросмотр, который тоже тянется по высоте.
-function resizeReference() {
-  const element = referenceInput.value
-  if (!element) return
-  element.style.height = 'auto'
-  element.style.height = `${element.scrollHeight}px`
-}
-
-watch(() => form.reference_solution_md, () => nextTick(resizeReference), { flush: 'post' })
-
 function openDialog() {
   formError.value = ''
   formTopicRequestSeq += 1
@@ -811,7 +809,6 @@ function openDialog() {
   dialog.value?.showModal()
   editorOpen.value = true
   formSnapshot.value = snapshotForm()
-  nextTick(resizeReference)
 }
 
 function closeDialog() {
@@ -838,6 +835,8 @@ function onCancel(event) {
 
 function onDialogClose() {
   editorOpen.value = false
+  editorUploads.statement = false
+  editorUploads.reference = false
   formError.value = ''
   formTopicRequestSeq += 1
   formTopicBusy.value = false
@@ -1087,7 +1086,7 @@ function buildPayload() {
 }
 
 async function save() {
-  if (uploading.value || optionUploading.value) {
+  if (formUploading.value) {
     return
   }
   formError.value = ''
@@ -1604,12 +1603,12 @@ onMounted(async () => {
               v-if="editorOpen"
               v-model="form.statement_md"
               upload-url="/admin/tasks/images"
-              @uploading="uploading = $event"
+              @uploading="onEditorUploading('statement', $event)"
               @error="onEditorError"
             />
           </div>
           <div class="admin-pair">
-            <div class="admin-pair__left">
+            <div class="admin-pair__top">
               <label class="admin-pair__answer">
                 Отображаемый ответ
                 <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
@@ -1629,21 +1628,18 @@ onMounted(async () => {
               </div>
             </div>
             <div class="admin-pair__solution">
-              <label class="admin-pair__solution-input">
-                Эталонное решение
-                <textarea
-                  ref="referenceInput"
+              <div class="admin-pair__solution-labels">
+                <span>Эталонное решение</span>
+                <span>Предпросмотр</span>
+              </div>
+              <div class="admin-pair__solution-editor">
+                <Editor
+                  v-if="editorOpen"
                   v-model="form.reference_solution_md"
-                  rows="6"
-                  placeholder="Markdown с эталонным решением. Для части 2 нужно, чтобы работала автопроверка."
-                ></textarea>
-              </label>
-              <div class="admin-pair__solution-preview">
-                <span class="admin-pair__solution-title">Предпросмотр</span>
-                <div class="admin-pair__solution-body">
-                  <MarkdownView v-if="(form.reference_solution_md || '').trim()" :source="form.reference_solution_md" />
-                  <p v-else class="admin-hint admin-pair__solution-empty">Предпросмотр появится после ввода эталонного решения.</p>
-                </div>
+                  upload-url="/admin/tasks/images"
+                  @uploading="onEditorUploading('reference', $event)"
+                  @error="onEditorError"
+                />
               </div>
             </div>
           </div>
@@ -1830,8 +1826,8 @@ onMounted(async () => {
 
       <footer class="task-dialog__footer">
         <button type="button" class="secondary" @click="requestClose">Отмена</button>
-        <button type="submit" form="task-form" :disabled="uploading || optionUploading">
-          {{ uploading || optionUploading ? 'Загрузка...' : 'Сохранить' }}
+        <button type="submit" form="task-form" :disabled="formUploading">
+          {{ formUploading ? 'Загрузка...' : 'Сохранить' }}
         </button>
       </footer>
     </article>

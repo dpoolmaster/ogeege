@@ -25,6 +25,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const DRAWING_URL_PATTERN = /^\/drawings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.svg$/i
 
 const uploading = ref(false)
+let uploadCount = 0
 const drawingOpen = ref(false)
 const editingDrawing = ref(null)
 let editingImage = null
@@ -85,8 +86,11 @@ function imageFiles(files) {
 }
 
 async function uploadImages(files) {
+  uploadCount += 1
   uploading.value = true
-  emit('uploading', true)
+  if (uploadCount === 1) {
+    emit('uploading', true)
+  }
   try {
     for (const file of files) {
       if (file.size > MAX_IMAGE_BYTES) {
@@ -103,8 +107,11 @@ async function uploadImages(files) {
       }
     }
   } finally {
-    uploading.value = false
-    emit('uploading', false)
+    uploadCount -= 1
+    if (uploadCount === 0) {
+      uploading.value = false
+      emit('uploading', false)
+    }
   }
 }
 

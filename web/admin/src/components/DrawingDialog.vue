@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { api, jsonBody } from '../api'
 import ToolIcon from './ToolIcon.vue'
 import {
@@ -162,6 +162,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:open', 'insert', 'update'])
 
+const dialogTitleId = useId()
+const helpId = useId()
 const dialog = ref(null)
 const canvas = ref(null)
 const elements = ref([])
@@ -2231,19 +2233,19 @@ onBeforeUnmount(() => {
     <dialog
       ref="dialog"
       class="drawing-dialog"
-      aria-labelledby="drawing-dialog-title"
+      :aria-labelledby="dialogTitleId"
       @close="onDialogClose"
       @cancel="onDialogCancel"
       @click="onBackdropClick"
     >
       <article>
         <header>
-          <strong id="drawing-dialog-title">{{ dialogTitle }}</strong>
+          <strong :id="dialogTitleId">{{ dialogTitle }}</strong>
           <div class="drawing-dialog__header-actions">
             <button
               type="button"
               class="admin-help-close drawing-dialog__help-toggle"
-              popovertarget="drawing-dialog-help"
+              :popovertarget="helpId"
               aria-label="Справка по рисованию"
               title="Справка по рисованию"
             >
@@ -2253,7 +2255,7 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div id="drawing-dialog-help" popover class="drawing-dialog__help" aria-label="Справка по рисованию">
+        <div :id="helpId" popover class="drawing-dialog__help" aria-label="Справка по рисованию">
           <section class="drawing-dialog__help-section">
             <h3>Перо и ластик</h3>
             <ul>

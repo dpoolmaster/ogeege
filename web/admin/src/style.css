@@ -1353,17 +1353,22 @@ body {
 .task-dialog__body .admin-form .admin-pair {
   display: grid;
   grid-column: 1 / -1;
-  /* Левая колонка (ответ и статус) занимает 1/6 ширины, правая (эталон) — 5/6:
-   поле «Отображаемый ответ» вдвое уже, чем при делении 1:2. */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 5fr);
-  gap: 0.5rem 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
   align-items: start;
 }
 
-.task-dialog__body .admin-form .admin-pair__left {
+.task-dialog__body .admin-form .admin-pair__top {
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+}
+
+.task-dialog__body .admin-form .admin-pair__answer {
+  flex: 0 1 calc((100% - 4 * 0.75rem) / 6);
+  min-width: 10rem;
 }
 
 .task-dialog__body .admin-form .admin-pair__answer input:not([type="checkbox"]):not([type="radio"]) {
@@ -1374,59 +1379,48 @@ body {
   background-color: var(--admin-answer-bg);
 }
 
-.task-dialog__body .admin-form .admin-pair__solution textarea {
-  min-height: 8rem;
-  overflow: hidden;
-  resize: none;
-  background-color: var(--admin-answer-bg);
-}
-
 .task-dialog__body .admin-form .admin-pair__solution {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.admin-pair__solution-labels {
+  display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0.5rem 0.75rem;
-  min-width: 0;
-  align-items: start;
-}
-
-.admin-pair__solution-input {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.admin-pair__solution-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.admin-pair__solution-title {
+  gap: 1rem;
+  font-size: 0.85rem;
   line-height: 1.2;
 }
 
-/* Предпросмотр эталона оформлен как предпросмотр условия: та же рамка и
-   типографика, чтобы читать Markdown можно было без переключения режимов.
-   Высота тянется по содержимому: собственный скролл внутри блока не нужен. */
-.admin-pair__solution-body {
-  min-height: 8rem;
-  padding: 0.75rem;
-  border: 1px dashed var(--pico-muted-border-color);
-  border-radius: var(--pico-border-radius);
-  background-color: var(--admin-answer-bg);
-  font-size: 1rem;
-  line-height: 1.6;
+.admin-pair__solution-labels > * {
+  min-width: 0;
 }
 
-.admin-pair__solution-empty {
-  margin: 0;
+.admin-pair__solution-editor {
+  min-width: 0;
+}
+
+.admin-pair__solution-editor .editor-grid {
+  align-items: start;
+}
+
+/* В диалоге задания стартовая высота эталона и предпросмотра равна
+   высоте остальных полей формы. */
+.admin-pair__solution-editor .editor-surface .ProseMirror,
+.admin-pair__solution-editor .editor-preview {
+  min-height: 8rem;
+}
+
+.admin-pair__solution-editor .editor-preview {
+  margin-top: 0;
 }
 
 @media (max-width: 900px) {
-  .task-dialog__body .admin-form .admin-pair__solution {
+  .admin-pair__solution-labels {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
   }
 }
 
@@ -1488,12 +1482,6 @@ body {
 .admin-status-toggle:focus-visible {
   outline: 2px solid var(--pico-primary-focus);
   outline-offset: 2px;
-}
-
-@media (max-width: 900px) {
-  .task-dialog__body .admin-form .admin-pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .task-dialog__footer {
