@@ -1492,7 +1492,7 @@ func (h *Handler) generateTaskSolution(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, taskSolutionResponse{Content: result.Content, Model: result.Model})
+	c.JSON(http.StatusOK, taskSolutionResponse{Answer: result.Answer, Content: result.Content, Model: result.Model})
 }
 
 func (h *Handler) generateTaskSolutionIllustration(c *gin.Context) {
@@ -3065,6 +3065,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, content.ErrNotFound), errors.Is(err, ai.ErrNotFound), errors.Is(err, review.ErrNotFound), errors.Is(err, learning.ErrNotFound):
 		httpserver.AbortWithError(c, http.StatusNotFound, "not_found", "Объект не найден")
+	case errors.Is(err, ai.ErrImagesUnsupported):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "images_unsupported", "Модель не поддерживает изображения: включите признак «Поддерживает изображения» у модели и назначьте её операции генерации решения")
 	case errors.Is(err, ai.ErrConflict), errors.Is(err, review.ErrConflict):
 		httpserver.AbortWithError(c, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, ai.ErrInvalid), errors.Is(err, review.ErrInvalid):

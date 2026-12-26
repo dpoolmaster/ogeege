@@ -180,7 +180,7 @@ func TestRepositoryIntegration(t *testing.T) {
 	model := &Model{
 		ID: uuid.Must(uuid.NewV7()), ProviderID: provider.ID, DisplayName: "Интеграционная модель",
 		ModelName: "it-model", Temperature: 0.3, MaxTokens: 2048, CostPer1KTokens: 1.5,
-		Status: StatusActive, CreatedAt: now, UpdatedAt: now,
+		SupportsImages: true, Status: StatusActive, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := repo.CreateModel(ctx, tx, model); err != nil {
 		t.Fatalf("создать модель: %v", err)
@@ -224,7 +224,7 @@ func TestRepositoryIntegration(t *testing.T) {
 	if resolved.APIKey != "integration-secret" {
 		t.Fatalf("ключ после изменения с пустым значением = %q", resolved.APIKey)
 	}
-	if resolved.Model.Temperature != 0.7 || resolved.Model.MaxTokens != 4096 {
+	if resolved.Model.Temperature != 0.7 || resolved.Model.MaxTokens != 4096 || !resolved.Model.SupportsImages {
 		t.Fatalf("параметры модели = %+v", resolved.Model)
 	}
 

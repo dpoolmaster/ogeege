@@ -392,6 +392,67 @@ func TestFormatTaskAnswerRulesKinds(t *testing.T) {
 	})
 }
 
+func TestBuildTaskSolutionContextImages(t *testing.T) {
+	t.Run("изображения условия и вариантов", func(t *testing.T) {
+		f := taskSolutionShortFixture()
+		mediaURL := "/media/tasks/" + uuid.Must(uuid.NewV7()).String() + "/" + uuid.Must(uuid.NewV7()).String() + ".png"
+		drawingURL := "/drawings/" + uuid.Must(uuid.NewV7()).String() + ".svg"
+		in := f.input()
+		in.StatementMD = "Найдите площадь ![Чертёж](" + drawingURL + ")."
+		in.AnswerSpec = json.RawMessage(`{"kind":"choice","option_ids":["` + f.optionOneID.String() + `"]}`)
+		in.Options = []TaskOptionInput{
+			{ID: f.optionTwoID, Position: 2, ContentMD: "Второй ![Фото](" + mediaURL + ")"},
+			{ID: f.optionOneID, Position: 1, ContentMD: "Первый вариант", IsCorrect: true},
+		}
+
+		result, err := f.service.BuildTaskSolutionContext(context.Background(), in)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if result.StatementMD != "Найдите площадь [рисунок 1]." {
+			t.Fatalf("условие = %q", result.StatementMD)
+		}
+		if len(result.Options) != 2 || result.Options[1] != "Второй [рисунок 2]" {
+			t.Fatalf("варианты = %+v", result.Options)
+		}
+		if len(result.Images) != 2 {
+			t.Fatalf("изображений = %d", len(result.Images))
+		}
+		if result.Images[0].Placement != "условие" || result.Images[0].Caption != "Чертёж" ||
+			result.Images[1].Placement != "вариант ответа 2" || result.Images[1].Caption != "Фото" {
+			t.Fatalf("изображения = %+v", result.Images)
+		}
+		if strings.Contains(result.StatementMD, "/drawings/") || strings.Contains(strings.Join(result.Options, " "), "/media/") {
+			t.Fatalf("сырые адреса остались в тексте: %q, %+v", result.StatementMD, result.Options)
+		}
+	})
+
+	t.Run("без изображений", func(t *testing.T) {
+		f := taskSolutionShortFixture()
+		in := f.input()
+		in.AnswerSpec = json.RawMessage(`{"kind":"number","accepted":["12"]}`)
+		result, err := f.service.BuildTaskSolutionContext(context.Background(), in)
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if len(result.Images) != 0 {
+			t.Fatalf("изображения = %+v", result.Images)
+		}
+	})
+
+	t.Run("ошибка внешнего адреса", func(t *testing.T) {
+		f := taskSolutionShortFixture()
+		in := f.input()
+		in.AnswerSpec = json.RawMessage(`{"kind":"number","accepted":["12"]}`)
+		in.StatementMD = "Условие ![Схема](https://example.com/scheme.png)"
+		_, err := f.service.BuildTaskSolutionContext(context.Background(), in)
+		var validation *ValidationError
+		if !errors.As(err, &validation) || validation.Field != "statement_md" {
+			t.Fatalf("ошибка = %v, ожидалось ValidationError statement_md", err)
+		}
+	})
+}
+
 func TestTaskAnswerRulesHaveNoRawJSON(t *testing.T) {
 	f := taskSolutionShortFixture()
 	in := f.input()

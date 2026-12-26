@@ -130,7 +130,8 @@ func (f *fakeCatalog) CreateModel(_ context.Context, in ai.ModelInput) (*ai.Mode
 	model := ai.Model{
 		ID: uuid.Must(uuid.NewV7()), ProviderID: in.ProviderID, DisplayName: in.DisplayName,
 		ModelName: in.ModelName, Temperature: in.Temperature, MaxTokens: in.MaxTokens,
-		CostPer1KTokens: in.CostPer1KTokens, Status: ai.StatusActive, CreatedAt: now, UpdatedAt: now,
+		CostPer1KTokens: in.CostPer1KTokens, SupportsImages: in.SupportsImages,
+		Status: ai.StatusActive, CreatedAt: now, UpdatedAt: now,
 	}
 	f.models[model.ID] = model
 	return &model, nil
@@ -147,6 +148,7 @@ func (f *fakeCatalog) UpdateModel(_ context.Context, id uuid.UUID, in ai.ModelIn
 	model.Temperature = in.Temperature
 	model.MaxTokens = in.MaxTokens
 	model.CostPer1KTokens = in.CostPer1KTokens
+	model.SupportsImages = in.SupportsImages
 	model.UpdatedAt = time.Now().UTC()
 	f.models[id] = model
 	return &model, nil
@@ -290,7 +292,7 @@ func TestAICatalogProviderAndModelLifecycle(t *testing.T) {
 	}
 
 	rec = perform(t, router, http.MethodPost, "/api/admin/ai/models",
-		`{"provider_id":"`+provider.ID.String()+`","display_name":"Модель","model_name":"model-v1","temperature":0.4,"max_tokens":2048,"cost_per_1k_tokens":1.5}`)
+		`{"provider_id":"`+provider.ID.String()+`","display_name":"Модель","model_name":"model-v1","temperature":0.4,"max_tokens":2048,"cost_per_1k_tokens":1.5,"supports_images":true}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 	}
@@ -298,11 +300,22 @@ func TestAICatalogProviderAndModelLifecycle(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &model); err != nil {
 		t.Fatalf("ответ не JSON: %v", err)
 	}
-	if model.ProviderID != provider.ID || model.ModelName != "model-v1" || model.MaxTokens != 2048 {
+	if model.ProviderID != provider.ID || model.ModelName != "model-v1" || model.MaxTokens != 2048 || !model.SupportsImages {
 		t.Fatalf("модель = %+v", model)
 	}
-	if catalog.lastModelInput.ProviderID != provider.ID {
-		t.Fatalf("провайдер модели не передан: %+v", catalog.lastModelInput)
+	if catalog.lastModelInput.ProviderID != provider.ID || !catalog.lastModelInput.SupportsImages {
+		t.Fatalf("данные модели не переданы: %+v", catalog.lastModelInput)
+	}
+	rec = perform(t, router, http.MethodPatch, "/api/admin/ai/models/"+model.ID.String(),
+		`{"provider_id":"`+provider.ID.String()+`","display_name":"Модель","model_name":"model-v1","temperature":0.4,"max_tokens":2048,"cost_per_1k_tokens":1.5,"supports_images":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	if catalog.lastModelInput.SupportsImages {
+		t.Fatalf("признак изображений не обновлён: %+v", catalog.lastModelInput)
+	}
+	if !strings.Contains(rec.Body.String(), `"supports_images":false`) {
+		t.Fatalf("признак изображений не возвращён: %s", rec.Body.String())
 	}
 
 	rec = perform(t, router, http.MethodPut, "/api/admin/ai/model-routes",

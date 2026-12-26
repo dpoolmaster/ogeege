@@ -281,6 +281,7 @@ type Service struct {
 	sessions      SessionInspector
 	illustrations IllustrationGenerator
 	drawings      DrawingLibrary
+	rasterizer    SVGRasterizer
 	store         storage.Store
 	repo          Repository
 	database      db.Querier
@@ -351,6 +352,11 @@ func (s *Service) SetIllustrationGenerator(generator IllustrationGenerator) {
 // SetDrawingLibrary подключает библиотеку рисунков инструмента.
 func (s *Service) SetDrawingLibrary(library DrawingLibrary) {
 	s.drawings = library
+}
+
+// SetSVGRasterizer подключает растеризатор SVG-рисунков в PNG.
+func (s *Service) SetSVGRasterizer(rasterizer SVGRasterizer) {
+	s.rasterizer = rasterizer
 }
 
 // SetMetricsProviders подключает счётчики платформы для раздела метрик.

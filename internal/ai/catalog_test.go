@@ -133,6 +133,41 @@ func TestModelValidation(t *testing.T) {
 	}
 }
 
+func TestModelSupportsImagesLifecycle(t *testing.T) {
+	repo := newFakeRepo()
+	providerID := addTestProvider(repo, "Провайдер", "https://api.test/v1", "secret", StatusActive)
+	service := newCatalogService(repo)
+	input := ModelInput{
+		ProviderID: providerID, DisplayName: "Модель", ModelName: "vision-model",
+		Temperature: 0.2, MaxTokens: 1000, CostPer1KTokens: 1, SupportsImages: true,
+	}
+
+	created, err := service.CreateModel(context.Background(), input)
+	if err != nil {
+		t.Fatalf("создать модель: %v", err)
+	}
+	if !created.SupportsImages {
+		t.Fatalf("признак изображений не сохранён: %+v", created)
+	}
+	loaded, err := service.GetModel(context.Background(), created.ID)
+	if err != nil || !loaded.SupportsImages {
+		t.Fatalf("модель = %+v, ошибка = %v", loaded, err)
+	}
+
+	input.SupportsImages = false
+	updated, err := service.UpdateModel(context.Background(), created.ID, input)
+	if err != nil {
+		t.Fatalf("изменить модель: %v", err)
+	}
+	if updated.SupportsImages {
+		t.Fatalf("признак изображений не обновлён: %+v", updated)
+	}
+	loaded, err = service.GetModel(context.Background(), created.ID)
+	if err != nil || loaded.SupportsImages {
+		t.Fatalf("модель после обновления = %+v, ошибка = %v", loaded, err)
+	}
+}
+
 func TestCatalogReferenceIntegrity(t *testing.T) {
 	type setup struct {
 		repo       *fakeRepo

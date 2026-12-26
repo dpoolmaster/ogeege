@@ -73,7 +73,7 @@ func (f *taskSolutionAIFake) GenerateTaskSolution(_ context.Context, in ai.Gener
 	if len(f.results) > 0 && f.results[len(f.results)-1] != nil {
 		return f.results[len(f.results)-1], nil
 	}
-	return &ai.GenerateTaskSolutionResult{Content: "Готовое решение", Model: "test-model"}, nil
+	return &ai.GenerateTaskSolutionResult{Answer: "2; 3", Content: "Готовое решение", Model: "test-model"}, nil
 }
 
 func taskSolutionFormFixture() TaskSolutionFormInput {
@@ -102,7 +102,7 @@ func TestGenerateTaskSolutionSuccessAndAudit(t *testing.T) {
 	contentAdmin := &taskSolutionTestContent{}
 	templateID := uuid.Must(uuid.NewV7())
 	generator := &taskSolutionAIFake{results: []*ai.GenerateTaskSolutionResult{{
-		Content: "Шаг 1. $50%$ ответ: 2; 3.", Model: "test-model", TemplateID: templateID, TemplateVersion: 4,
+		Answer: "2; 3", Content: "Шаг 1. $50%$ ответ: 2; 3.", Model: "test-model", TemplateID: templateID, TemplateVersion: 4,
 	}}}
 	service, repo := newTaskSolutionService(contentAdmin, generator)
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist, IP: "127.0.0.1"}
@@ -112,7 +112,7 @@ func TestGenerateTaskSolutionSuccessAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if result.Content != "Шаг 1. $50\\%$ ответ: 2; 3." || result.Model != "test-model" ||
+	if result.Answer != "2; 3" || result.Content != "Шаг 1. $50\\%$ ответ: 2; 3." || result.Model != "test-model" ||
 		result.TemplateID != templateID || result.TemplateVersion != 4 {
 		t.Fatalf("результат = %+v", result)
 	}
@@ -151,8 +151,8 @@ func TestGenerateTaskSolutionSuccessAndAudit(t *testing.T) {
 func TestGenerateTaskSolutionRetriesInvalidFormulasOnce(t *testing.T) {
 	contentAdmin := &taskSolutionTestContent{}
 	generator := &taskSolutionAIFake{results: []*ai.GenerateTaskSolutionResult{
-		{Content: "Плохая формула $x^{2$", Model: "test-model", TemplateID: uuid.Must(uuid.NewV7()), TemplateVersion: 1},
-		{Content: "Исправлено: $x^2$.", Model: "test-model-2", TemplateID: uuid.Must(uuid.NewV7()), TemplateVersion: 2},
+		{Answer: "2", Content: "Плохая формула $x^{2$", Model: "test-model", TemplateID: uuid.Must(uuid.NewV7()), TemplateVersion: 1},
+		{Answer: "3", Content: "Исправлено: $x^2$.", Model: "test-model-2", TemplateID: uuid.Must(uuid.NewV7()), TemplateVersion: 2},
 	}}
 	service, repo := newTaskSolutionService(contentAdmin, generator)
 	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
@@ -167,7 +167,7 @@ func TestGenerateTaskSolutionRetriesInvalidFormulasOnce(t *testing.T) {
 	if generator.inputs[1].Correction == "" || !strings.Contains(generator.inputs[1].Correction, "скобк") {
 		t.Fatalf("коррекция автоповтора = %q", generator.inputs[1].Correction)
 	}
-	if result.Content != "Исправлено: $x^2$." || result.Model != "test-model-2" || result.TemplateVersion != 2 {
+	if result.Answer != "3" || result.Content != "Исправлено: $x^2$." || result.Model != "test-model-2" || result.TemplateVersion != 2 {
 		t.Fatalf("результат = %+v", result)
 	}
 	if len(repo.entries) != 1 || !strings.Contains(string(repo.entries[0].After), `"retries":1`) ||
@@ -237,7 +237,7 @@ func TestGenerateTaskSolutionContentErrorAudited(t *testing.T) {
 func TestTaskSolutionHandlerSuccessAndNoTaskChanges(t *testing.T) {
 	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist, Status: auth.StatusActive}
 	contentAdmin := &taskSolutionTestContent{}
-	generator := &taskSolutionAIFake{results: []*ai.GenerateTaskSolutionResult{{Content: "Готовое решение", Model: "test-model"}}}
+	generator := &taskSolutionAIFake{results: []*ai.GenerateTaskSolutionResult{{Answer: "2", Content: "Готовое решение", Model: "test-model"}}}
 	service, _ := newTaskSolutionService(contentAdmin, generator)
 	router := newAdminRouter(methodist, contentAdmin, service)
 
@@ -255,7 +255,7 @@ func TestTaskSolutionHandlerSuccessAndNoTaskChanges(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("разобрать ответ: %v", err)
 	}
-	if response.Content != "Готовое решение" || response.Model != "test-model" {
+	if response.Answer != "2" || response.Content != "Готовое решение" || response.Model != "test-model" {
 		t.Fatalf("ответ = %+v", response)
 	}
 	if contentAdmin.createCalls != 0 || contentAdmin.updateCalls != 0 {

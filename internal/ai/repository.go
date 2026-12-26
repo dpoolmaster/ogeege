@@ -701,6 +701,7 @@ const modelColumns = `
     temperature::float8,
     max_tokens,
     cost_per_1k_tokens::float8,
+    supports_images,
     status,
     created_at,
     updated_at
@@ -709,8 +710,8 @@ const modelColumns = `
 const createModelQuery = `
 INSERT INTO ai.models (
     id, provider_id, display_name, model_name, temperature, max_tokens,
-    cost_per_1k_tokens, status, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+    cost_per_1k_tokens, supports_images, status, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 `
 
 const getModelQuery = `
@@ -734,7 +735,8 @@ SET provider_id = $2,
     temperature = $5,
     max_tokens = $6,
     cost_per_1k_tokens = $7,
-    updated_at = $8
+    supports_images = $8,
+    updated_at = $9
 WHERE id = $1
 `
 
@@ -753,7 +755,7 @@ WHERE id = $1
 func (r *PgRepository) CreateModel(ctx context.Context, q db.Querier, model *Model) error {
 	if _, err := q.Exec(ctx, createModelQuery,
 		model.ID, model.ProviderID, model.DisplayName, model.ModelName, model.Temperature,
-		model.MaxTokens, model.CostPer1KTokens, string(model.Status), model.CreatedAt,
+		model.MaxTokens, model.CostPer1KTokens, model.SupportsImages, string(model.Status), model.CreatedAt,
 	); err != nil {
 		return wrapWriteError("создать AI-модель", err)
 	}
@@ -793,7 +795,7 @@ func (r *PgRepository) ListModels(ctx context.Context, q db.Querier, providerID 
 func (r *PgRepository) UpdateModel(ctx context.Context, q db.Querier, model *Model) error {
 	if _, err := q.Exec(ctx, updateModelQuery,
 		model.ID, model.ProviderID, model.DisplayName, model.ModelName, model.Temperature,
-		model.MaxTokens, model.CostPer1KTokens, model.UpdatedAt,
+		model.MaxTokens, model.CostPer1KTokens, model.SupportsImages, model.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("изменить AI-модель", err)
 	}
@@ -926,6 +928,7 @@ SELECT
     m.temperature::float8,
     m.max_tokens,
     m.cost_per_1k_tokens::float8,
+    m.supports_images,
     m.status,
     m.created_at,
     m.updated_at,
@@ -958,7 +961,7 @@ func (r *PgRepository) ResolveModelForOperation(ctx context.Context, q db.Querie
 		&role,
 		&resolved.Model.ID, &resolved.Model.ProviderID, &resolved.Model.DisplayName,
 		&resolved.Model.ModelName, &resolved.Model.Temperature, &resolved.Model.MaxTokens,
-		&resolved.Model.CostPer1KTokens, &resolved.Model.Status, &resolved.Model.CreatedAt,
+		&resolved.Model.CostPer1KTokens, &resolved.Model.SupportsImages, &resolved.Model.Status, &resolved.Model.CreatedAt,
 		&resolved.Model.UpdatedAt,
 		&resolved.Provider.ID, &resolved.Provider.Name, &resolved.Provider.BaseURL,
 		&apiKey, &hasKey, &resolved.Provider.Status, &resolved.Provider.CreatedAt,
@@ -998,7 +1001,7 @@ func scanModel(row rowScanner) (*Model, error) {
 	err := row.Scan(
 		&model.ID, &model.ProviderID, &model.DisplayName, &model.ModelName,
 		&model.Temperature, &model.MaxTokens, &model.CostPer1KTokens,
-		&model.Status, &model.CreatedAt, &model.UpdatedAt,
+		&model.SupportsImages, &model.Status, &model.CreatedAt, &model.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

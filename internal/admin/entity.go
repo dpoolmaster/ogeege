@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/google/uuid"
 
 	"oge-ege/internal/auth"
 	"oge-ege/internal/content"
+	"oge-ege/internal/shared/storage"
 )
 
 // PlatformMetrics содержит показатели платформы без персональных данных.
@@ -31,6 +33,15 @@ var ErrIllustrationFailed = errors.New("не удалось сгенериров
 
 // ErrDrawingNotFound возвращается, когда рисунок для подтверждения не найден.
 var ErrDrawingNotFound = errors.New("рисунок не найден")
+
+// ErrDrawingTooLarge возвращается, когда SVG рисунка превышает допустимый размер.
+var ErrDrawingTooLarge = errors.New("рисунок слишком большой")
+
+// ErrDrawingUnavailable возвращается, когда содержимое рисунка не удалось прочитать.
+var ErrDrawingUnavailable = errors.New("не удалось прочитать рисунок")
+
+// MaxDrawingSVGBytes — предел размера читаемого SVG рисунка.
+const MaxDrawingSVGBytes int64 = storage.MaxImageBytes
 
 // ErrNoTopicCandidates возвращается, когда у номера КИМ задания нет связанных подтем.
 var ErrNoTopicCandidates = errors.New("у номера КИМ нет связанных подтем")
@@ -107,6 +118,7 @@ type TaskSolutionFormInput struct {
 
 // TaskSolutionResult — сгенерированное эталонное решение задания.
 type TaskSolutionResult struct {
+	Answer          string
 	Content         string
 	Model           string
 	TemplateID      uuid.UUID
@@ -143,12 +155,20 @@ type IllustrationGenerator interface {
 	GenerateIllustration(ctx context.Context, in IllustrationInput, userID uuid.UUID) (*IllustrationResult, error)
 }
 
+// SVGRasterizer растеризует SVG-рисунок в PNG.
+// Интерфейс объявлен потребителем (admin); реализацию предоставляет tools
+// через адаптер, собранный в cmd/server/main.go.
+type SVGRasterizer interface {
+	Rasterize(ctx context.Context, svg []byte) ([]byte, error)
+}
+
 // DrawingLibrary предоставляет доступ к сохранённым рисункам инструмента.
 // Интерфейс объявлен потребителем (admin); реализацию предоставляет tools
 // через адаптер, собранный в cmd/server/main.go.
 type DrawingLibrary interface {
 	GetDrawing(ctx context.Context, id uuid.UUID) (*IllustrationResult, error)
 	DeleteDrawing(ctx context.Context, id uuid.UUID) error
+	OpenDrawing(ctx context.Context, id uuid.UUID) (io.ReadCloser, error)
 }
 
 // TheoryIllustrationResult описывает созданный рисунок для превью.

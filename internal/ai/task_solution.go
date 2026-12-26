@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,13 +11,18 @@ import (
 
 const taskSolutionCorrectionInstruction = "\n\n### Исправление разметки формул\n\n" +
 	"Предыдущий ответ не прошёл проверку разметки формул: %s.\n" +
-	"Верни исправленное решение целиком без служебных пояснений. " +
+	"Верни исправленный JSON целиком без служебных пояснений. " +
 	"Оформляй формулы только в $...$ и $$...$$; квадратные скобки используй только внутри формул, " +
 	"не используй \\(...\\), \\[...\\] и сырые окружения вне формул."
+
+const taskSolutionJSONFallbackInstruction = "\n\nВерни только JSON без пояснений и без markdown-обёртки " +
+	"с полями answer и solution."
 
 // GenerateTaskSolution генерирует эталонное решение задания по активному
 // шаблону из БД. Системная и пользовательская части рендерятся один раз,
 // чтобы значения формы не интерпретировались как новые плейсхолдеры.
+// Модель возвращает JSON с отдельными полями answer и solution: ответ
+// вставляется в форму отдельно от текста решения.
 func (s *Service) GenerateTaskSolution(ctx context.Context, in GenerateTaskSolutionInput) (*GenerateTaskSolutionResult, error) {
 	if !s.Enabled() {
 		return nil, fmt.Errorf("%w: генерация решения недоступна", ErrDisabled)
@@ -28,6 +34,12 @@ func (s *Service) GenerateTaskSolution(ctx context.Context, in GenerateTaskSolut
 	if err != nil {
 		return nil, err
 	}
+	if len(in.Images) > 0 && !resolved.Model.SupportsImages {
+		return nil, fmt.Errorf(
+			"%w: включите признак «Поддерживает изображения» у модели %q и назначьте её операции %s",
+			ErrImagesUnsupported, resolved.Model.ModelName, TemplateGenerateTaskSolution,
+		)
+	}
 	template, err := s.repo.GetActiveTemplate(ctx, s.db, TemplateGenerateTaskSolution, in.Subject, in.AnswerKind)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -37,9 +49,15 @@ func (s *Service) GenerateTaskSolution(ctx context.Context, in GenerateTaskSolut
 	}
 
 	values := taskSolutionPromptValues(in)
+	userMessage := Message{Role: "user", Content: renderPrompt(template.UserPrompt, values)}
+	for _, image := range in.Images {
+		userMessage.Images = append(userMessage.Images, Image{
+			Source: image.Source, MediaType: image.MediaType, Data: image.Data,
+		})
+	}
 	messages := []Message{
 		{Role: "system", Content: renderPrompt(template.SystemPrompt, values)},
-		{Role: "user", Content: renderPrompt(template.UserPrompt, values)},
+		userMessage,
 	}
 	if correction := strings.TrimSpace(in.Correction); correction != "" {
 		messages[1].Content = strings.TrimSpace(messages[1].Content) +
@@ -48,38 +66,105 @@ func (s *Service) GenerateTaskSolution(ctx context.Context, in GenerateTaskSolut
 	payload := marshalMessages(messages)
 
 	started := s.clock.Now()
-	chat, callErr := s.client.Chat(ctx, chatParams(resolved), messages, false)
+	jsonMode := true
+	fallbackTried := false
+	var (
+		lastResponse string
+		lastResult   ChatResult
+		lastErr      error
+		answer       string
+		solution     string
+	)
+	for {
+		chat, callErr := s.client.Chat(ctx, chatParams(resolved), messages, jsonMode)
+		if callErr != nil {
+			var clientErr *ClientError
+			if errors.As(callErr, &clientErr) && clientErr.UnsupportedJSON && !fallbackTried {
+				fallbackTried = true
+				jsonMode = false
+				messages[0].Content += taskSolutionJSONFallbackInstruction
+				continue
+			}
+			lastErr = callErr
+			break
+		}
+		lastResult = chat
+		lastResponse = chat.Content
+		if strings.TrimSpace(chat.Content) == "" {
+			lastErr = fmt.Errorf("%w: модель вернула пустой ответ", ErrInvalid)
+			break
+		}
+		parsedAnswer, parsedSolution, parseErr := parseTaskSolutionResponse(chat.Content)
+		if parseErr != nil {
+			lastErr = parseErr
+			break
+		}
+		answer, solution = parsedAnswer, parsedSolution
+		break
+	}
+
 	latency := int(s.clock.Now().Sub(started).Milliseconds())
 	status := RequestSuccess
 	errorText := ""
-	if callErr != nil {
+	if lastErr != nil {
 		status = RequestError
-		errorText = callErr.Error()
+		errorText = lastErr.Error()
 	}
-	content := strings.TrimSpace(chat.Content)
-	if callErr == nil && content == "" {
-		status = RequestError
-		errorText = "модель вернула пустой ответ"
-	}
-	s.saveRequest(ctx, TemplateGenerateTaskSolution, resolved.Model, in.UserID, template, payload, chat.Content, status, errorText, chat, latency)
+	s.saveRequest(ctx, TemplateGenerateTaskSolution, resolved.Model, in.UserID, template, payload, lastResponse, status, errorText, lastResult, latency)
 
-	if callErr != nil {
+	if lastErr != nil {
 		var clientErr *ClientError
-		if errors.As(callErr, &clientErr) && clientErr.Timeout {
-			return nil, fmt.Errorf("%w: провайдер не ответил за %s: %w", ErrTimeout, s.cfg.Timeout, callErr)
+		if errors.As(lastErr, &clientErr) {
+			if clientErr.Timeout {
+				return nil, fmt.Errorf("%w: провайдер не ответил за %s: %w", ErrTimeout, s.cfg.Timeout, lastErr)
+			}
+			return nil, fmt.Errorf("сгенерировать решение задания: %w", lastErr)
 		}
-		return nil, fmt.Errorf("сгенерировать решение задания: %w", callErr)
-	}
-	if content == "" {
-		return nil, fmt.Errorf("%w: модель вернула пустой ответ", ErrInvalid)
+		if errors.Is(lastErr, errInvalidResponse) {
+			return nil, fmt.Errorf("%w: модель вернула некорректный ответ", ErrInvalid)
+		}
+		return nil, lastErr
 	}
 
 	return &GenerateTaskSolutionResult{
-		Content:         content,
+		Answer:          answer,
+		Content:         solution,
 		Model:           resolved.Model.ModelName,
 		TemplateID:      template.ID,
 		TemplateVersion: template.Version,
 	}, nil
+}
+
+func parseTaskSolutionResponse(raw string) (string, string, error) {
+	cleaned := stripCodeFence(raw)
+	var parsed struct {
+		Answer   json.RawMessage `json:"answer"`
+		Solution json.RawMessage `json:"solution"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
+		return "", "", fmt.Errorf("%w: некорректный JSON", errInvalidResponse)
+	}
+	answer := strings.TrimSpace(string(parsed.Answer))
+	if answer == "" || answer == "null" {
+		return "", "", fmt.Errorf("%w: не указан answer", errInvalidResponse)
+	}
+	var answerText string
+	if err := json.Unmarshal(parsed.Answer, &answerText); err == nil {
+		answer = strings.TrimSpace(answerText)
+	}
+	if answer == "" || answer == "null" {
+		return "", "", fmt.Errorf("%w: не указан answer", errInvalidResponse)
+	}
+	var solution string
+	if err := json.Unmarshal(parsed.Solution, &solution); err != nil {
+		return "", "", fmt.Errorf("%w: некорректный solution", errInvalidResponse)
+	}
+	solution = strings.TrimSpace(solution)
+	if solution == "" {
+		return "", "", fmt.Errorf("%w: не указан solution", errInvalidResponse)
+	}
+
+	return answer, solution, nil
 }
 
 func taskSolutionPromptValues(in GenerateTaskSolutionInput) map[string]string {
@@ -106,8 +191,25 @@ func taskSolutionPromptValues(in GenerateTaskSolutionInput) map[string]string {
 		"kim_answer_type": in.KimAnswerType,
 		"difficulty":      in.Difficulty,
 		"statement":       redactPII(in.StatementMD),
+		"attached_images": taskSolutionAttachedImages(in.Images),
 		"options":         taskOptionsPrompt(options),
 		"answer_display":  redactPII(in.AnswerDisplay),
 		"answer_rules":    in.AnswerRules,
 	}
+}
+
+func taskSolutionAttachedImages(images []GenerateTaskSolutionImage) string {
+	if len(images) == 0 {
+		return "Изображения не приложены"
+	}
+	parts := make([]string, 0, len(images))
+	for index, image := range images {
+		placement := strings.TrimSpace(image.Placement)
+		if placement == "" {
+			placement = "условие"
+		}
+		parts = append(parts, fmt.Sprintf("рисунок %d — %s", index+1, placement))
+	}
+
+	return strings.Join(parts, "; ")
 }

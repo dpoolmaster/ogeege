@@ -45,6 +45,7 @@ type TaskSolutionContext struct {
 	Difficulty    string
 	StatementMD   string
 	Options       []string
+	Images        []TaskSolutionImage
 	AnswerDisplay string
 	AnswerRules   string
 }
@@ -113,6 +114,10 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 	if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {
 		return nil, err
 	}
+	statementMD, transformedOptions, images, err := ExtractTaskSolutionImages(in.StatementMD, in.Options)
+	if err != nil {
+		return nil, err
+	}
 	if in.TopicID == nil {
 		return nil, invalid("topic_id", "тема обязательна")
 	}
@@ -140,7 +145,7 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 		grade = strconv.Itoa(*resolved)
 	}
 
-	rules, err := s.formatTaskAnswerRules(ctx, in.AnswerSpec, kind, in.Options, kim, year)
+	rules, err := s.formatTaskAnswerRules(ctx, in.AnswerSpec, kind, transformedOptions, kim, year)
 	if err != nil {
 		return nil, err
 	}
@@ -159,8 +164,9 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 		KimPart:       kim.Part,
 		KimAnswerType: answerTypeLabel(kim.AnswerType),
 		Difficulty:    difficultyLabel(in.Difficulty),
-		StatementMD:   strings.TrimSpace(in.StatementMD),
-		Options:       orderedOptionContents(in.Options),
+		StatementMD:   strings.TrimSpace(statementMD),
+		Options:       orderedOptionContents(transformedOptions),
+		Images:        images,
 		AnswerDisplay: strings.TrimSpace(in.AnswerDisplay),
 		AnswerRules:   rules,
 	}, nil

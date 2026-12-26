@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,76 @@ import (
 	"time"
 )
 
+// Image — растровое изображение, прикладываемое к сообщению AI.
+// Source — адрес или источник изображения (попадает в журнал вместо base64).
+type Image struct {
+	Source    string
+	MediaType string
+	Data      []byte
+}
+
 // Message — сообщение чата OpenAI-совместимого протокола.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string  `json:"role"`
+	Content string  `json:"content"`
+	Images  []Image `json:"-"`
+}
+
+// Validate проверяет поддерживаемые типы изображений сообщения.
+func (m Message) Validate() error {
+	for _, image := range m.Images {
+		mediaType := strings.ToLower(strings.TrimSpace(image.MediaType))
+		switch mediaType {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		default:
+			return fmt.Errorf("%w: неподдерживаемый тип изображения %q: допустимы только PNG, JPEG, GIF и WebP", ErrInvalid, image.MediaType)
+		}
+		if len(image.Data) == 0 {
+			return fmt.Errorf("%w: изображение %q пустое", ErrInvalid, image.Source)
+		}
+	}
+
+	return nil
+}
+
+// MarshalJSON сериализует сообщение: без изображений content остаётся строкой,
+// с изображениями — массивом частей text и image_url с data-URI.
+func (m Message) MarshalJSON() ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	if len(m.Images) == 0 {
+		return json.Marshal(struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		}{Role: m.Role, Content: m.Content})
+	}
+
+	parts := make([]contentPart, 0, len(m.Images)+1)
+	parts = append(parts, contentPart{Type: "text", Text: m.Content})
+	for _, image := range m.Images {
+		uri := "data:" + strings.ToLower(strings.TrimSpace(image.MediaType)) +
+			";base64," + base64.StdEncoding.EncodeToString(image.Data)
+		parts = append(parts, contentPart{
+			Type:     "image_url",
+			ImageURL: &imageURLPart{URL: uri},
+		})
+	}
+
+	return json.Marshal(struct {
+		Role    string        `json:"role"`
+		Content []contentPart `json:"content"`
+	}{Role: m.Role, Content: parts})
+}
+
+type contentPart struct {
+	Type     string        `json:"type"`
+	Text     string        `json:"text,omitempty"`
+	ImageURL *imageURLPart `json:"image_url,omitempty"`
+}
+
+type imageURLPart struct {
+	URL string `json:"url"`
 }
 
 // ChatResult — ответ провайдера.
@@ -114,6 +181,11 @@ type chatResponse struct {
 // и паузы между ними. Без этого бюджет из AI_MAX_RETRIES+1 попыток растягивал
 // ожидание ответа администратора в несколько раз.
 func (c *Client) Chat(ctx context.Context, params ChatParams, messages []Message, jsonMode bool) (ChatResult, error) {
+	for _, message := range messages {
+		if err := message.Validate(); err != nil {
+			return ChatResult{}, err
+		}
+	}
 	if c.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.timeout)

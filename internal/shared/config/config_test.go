@@ -60,6 +60,9 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.MPost.Path != "mpost" || cfg.MPost.Timeout.String() != "30s" {
 					t.Fatalf("MPOST = %q/%s", cfg.MPost.Path, cfg.MPost.Timeout)
 				}
+				if cfg.Chrome.Path != "chromium" || cfg.Chrome.Timeout.String() != "15s" {
+					t.Fatalf("CHROME = %q/%s", cfg.Chrome.Path, cfg.Chrome.Timeout)
+				}
 			},
 		},
 		{
@@ -399,6 +402,28 @@ func TestLoadFromEnv(t *testing.T) {
 			override:    map[string]string{"MPOST_TIMEOUT_SECONDS": "0"},
 			wantErr:     true,
 			errContains: []string{"MPOST_TIMEOUT_SECONDS", "диапазоне"},
+		},
+		{
+			name:     "свои настройки Chrome",
+			override: map[string]string{"CHROME_PATH": "/usr/bin/chromium-browser", "CHROME_TIMEOUT_SECONDS": "20"},
+			check: func(t *testing.T, cfg *Config) {
+				t.Helper()
+				if cfg.Chrome.Path != "/usr/bin/chromium-browser" || cfg.Chrome.Timeout.String() != "20s" {
+					t.Fatalf("CHROME = %q/%s", cfg.Chrome.Path, cfg.Chrome.Timeout)
+				}
+			},
+		},
+		{
+			name:        "нечисловой CHROME_TIMEOUT_SECONDS",
+			override:    map[string]string{"CHROME_TIMEOUT_SECONDS": "long"},
+			wantErr:     true,
+			errContains: []string{"CHROME_TIMEOUT_SECONDS", "целым числом"},
+		},
+		{
+			name:        "нулевой CHROME_TIMEOUT_SECONDS",
+			override:    map[string]string{"CHROME_TIMEOUT_SECONDS": "0"},
+			wantErr:     true,
+			errContains: []string{"CHROME_TIMEOUT_SECONDS", "диапазоне"},
 		},
 	}
 

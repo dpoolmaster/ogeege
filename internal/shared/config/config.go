@@ -31,10 +31,17 @@ type Config struct {
 	Metrics   MetricsConfig
 	Notify    NotifyConfig
 	MPost     MPostConfig
+	Chrome    ChromeConfig
 }
 
 // MPostConfig содержит настройки запуска MetaPost для инструмента рисунков.
 type MPostConfig struct {
+	Path    string
+	Timeout time.Duration
+}
+
+// ChromeConfig содержит настройки headless Chromium для растеризации SVG.
+type ChromeConfig struct {
 	Path    string
 	Timeout time.Duration
 }
@@ -277,6 +284,8 @@ type rawConfig struct {
 	YooKassaTimeoutSeconds   string `env:"YOOKASSA_TIMEOUT_SECONDS" env-default:"30"`
 	MPostPath                string `env:"MPOST_PATH" env-default:"mpost"`
 	MPostTimeoutSeconds      string `env:"MPOST_TIMEOUT_SECONDS" env-default:"30"`
+	ChromePath               string `env:"CHROME_PATH" env-default:"chromium"`
+	ChromeTimeoutSeconds     string `env:"CHROME_TIMEOUT_SECONDS" env-default:"15"`
 }
 
 type validationErrors []string
@@ -417,6 +426,8 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 	yooKassaTimeout := parseInt(&errs, "YOOKASSA_TIMEOUT_SECONDS", raw.YooKassaTimeoutSeconds, 1, 600)
 	mpostPath := optionalString(raw.MPostPath, "mpost")
 	mpostTimeout := parseInt(&errs, "MPOST_TIMEOUT_SECONDS", raw.MPostTimeoutSeconds, 1, 600)
+	chromePath := optionalString(raw.ChromePath, "chromium")
+	chromeTimeout := parseInt(&errs, "CHROME_TIMEOUT_SECONDS", raw.ChromeTimeoutSeconds, 1, 600)
 
 	if err := errs.err(); err != nil {
 		return nil, fmt.Errorf("некорректная конфигурация: %w", err)
@@ -510,6 +521,10 @@ func parseConfig(raw *rawConfig) (*Config, error) {
 		MPost: MPostConfig{
 			Path:    mpostPath,
 			Timeout: time.Duration(mpostTimeout) * time.Second,
+		},
+		Chrome: ChromeConfig{
+			Path:    chromePath,
+			Timeout: time.Duration(chromeTimeout) * time.Second,
 		},
 	}, nil
 }

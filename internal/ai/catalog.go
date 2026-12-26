@@ -184,7 +184,8 @@ func (s *Service) CreateModel(ctx context.Context, in ModelInput) (*Model, error
 		ID: id, ProviderID: in.ProviderID, DisplayName: strings.TrimSpace(in.DisplayName),
 		ModelName: strings.TrimSpace(in.ModelName), Temperature: in.Temperature,
 		MaxTokens: in.MaxTokens, CostPer1KTokens: in.CostPer1KTokens,
-		Status: StatusActive, CreatedAt: now, UpdatedAt: now,
+		SupportsImages: in.SupportsImages,
+		Status:         StatusActive, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.repo.CreateModel(ctx, s.db, model); err != nil {
 		return nil, err
@@ -217,6 +218,7 @@ func (s *Service) UpdateModel(ctx context.Context, id uuid.UUID, in ModelInput) 
 	existing.Temperature = in.Temperature
 	existing.MaxTokens = in.MaxTokens
 	existing.CostPer1KTokens = in.CostPer1KTokens
+	existing.SupportsImages = in.SupportsImages
 	existing.UpdatedAt = s.clock.Now()
 	if err := s.repo.UpdateModel(ctx, s.db, existing); err != nil {
 		return nil, err

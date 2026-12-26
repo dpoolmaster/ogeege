@@ -184,6 +184,7 @@ func (h *Handler) createAIModel(c *gin.Context) {
 	model, err := h.service.CreateAIModel(c.Request.Context(), actor, ai.ModelInput{
 		ProviderID: providerID, DisplayName: req.DisplayName, ModelName: req.ModelName,
 		Temperature: req.Temperature, MaxTokens: req.MaxTokens, CostPer1KTokens: req.CostPer1KTokens,
+		SupportsImages: req.SupportsImages,
 	})
 	if err != nil {
 		h.writeError(c, err)
@@ -212,6 +213,7 @@ func (h *Handler) updateAIModel(c *gin.Context) {
 	model, err := h.service.UpdateAIModel(c.Request.Context(), actor, id, ai.ModelInput{
 		ProviderID: providerID, DisplayName: req.DisplayName, ModelName: req.ModelName,
 		Temperature: req.Temperature, MaxTokens: req.MaxTokens, CostPer1KTokens: req.CostPer1KTokens,
+		SupportsImages: req.SupportsImages,
 	})
 	if err != nil {
 		h.writeError(c, err)

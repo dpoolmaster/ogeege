@@ -500,6 +500,23 @@ async function loadKimTopicLinks(kimID) {
 watch(() => form.kim_number_id, loadKimTopicLinks)
 
 const imagePattern = /!\[[^\]]*\]\(([^)\s]+)\)/
+const allImagePattern = /!\[(?:\\.|[^\]\\])*\]\([^)\r\n]+\)/g
+
+function countMarkdownImages(markdown) {
+  return ((markdown || '').match(allImagePattern) || []).length
+}
+
+const solutionImageCount = computed(() => {
+  let count = countMarkdownImages(form.statement_md)
+  for (const option of form.options) {
+    count += countMarkdownImages(option.content_md)
+  }
+  return count
+})
+
+const solutionImageHint = computed(() =>
+  solutionImageCount.value > 0 ? `Будет передано рисунков: ${solutionImageCount.value}` : ''
+)
 
 function statusLabel(status) {
   return statusLabels[status] || status
@@ -618,19 +635,33 @@ async function generateSolution() {
       return
     }
     const content = (data.content || '').trim()
+    const answer = (data.answer || '').trim()
     if (!content) {
       solutionError.value = 'Модель вернула пустой ответ.'
       return
     }
+    if (answer) {
+      form.answer_display = answer
+    }
     if ((form.reference_solution_md || '').trim()) {
-      pendingSolution.value = { content }
+      pendingSolution.value = { content, answerUpdated: !!answer }
+      solutionHint.value = answer
+        ? 'Ответ вставлен в поле «Отображаемый ответ». Подтвердите замену поля «Эталонное решение».'
+        : ''
     } else {
       form.reference_solution_md = content
-      solutionHint.value = 'Решение вставлено в поле «Эталонное решение». Задание не сохранено — проверьте текст перед сохранением.'
+      solutionHint.value = `${
+        answer ? 'Ответ вставлен в поле «Отображаемый ответ», эталонное' : 'Эталонное'
+      } решение вставлено в поле «Эталонное решение». Задание не сохранено — проверьте текст перед сохранением.`
     }
   } catch (err) {
     if (seq !== solutionRequestSeq || !dialog.value?.open) return
-    solutionError.value = err?.fields?.reference_solution_md || err?.message || 'Не удалось сгенерировать решение'
+    solutionError.value =
+      err?.fields?.statement_md ||
+      err?.fields?.options ||
+      err?.fields?.reference_solution_md ||
+      err?.message ||
+      'Не удалось сгенерировать решение'
   } finally {
     if (seq === solutionRequestSeq) {
       solutionGenerating.value = false
@@ -642,12 +673,15 @@ function applyPendingSolution() {
   if (!pendingSolution.value) return
   form.reference_solution_md = pendingSolution.value.content
   pendingSolution.value = null
-  solutionHint.value = 'Прежний текст эталона заменён. Задание не сохранено — проверьте решение перед сохранением.'
+  solutionHint.value = 'Прежний текст эталона заменён. Задание не сохранено — проверьте ответ и решение перед сохранением.'
 }
 
 function cancelPendingSolution() {
+  const answerUpdated = pendingSolution.value?.answerUpdated
   pendingSolution.value = null
-  solutionHint.value = 'Замена отменена: прежний текст эталона сохранён.'
+  solutionHint.value = answerUpdated
+    ? 'Замена эталона отменена: прежний текст сохранён. Ответ в поле «Отображаемый ответ» оставлен.'
+    : 'Замена отменена: прежний текст эталона сохранён.'
 }
 
 async function determineFormTopic() {
@@ -1769,6 +1803,9 @@ onMounted(async () => {
                 <span>Предпросмотр</span>
               </div>
               <div class="admin-solution-actions">
+                <span v-if="solutionImageHint" class="admin-hint" role="status">
+                  {{ solutionImageHint }}
+                </span>
                 <span v-if="solutionAvailability" class="admin-hint">{{ solutionAvailability }}</span>
                 <span v-else-if="formUploading" class="admin-hint">Дождитесь окончания загрузки изображений.</span>
                 <span v-else-if="solutionIllustrationsBusy" class="admin-hint" role="status">

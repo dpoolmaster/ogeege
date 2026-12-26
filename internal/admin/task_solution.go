@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
+	"oge-ege/internal/shared/storage"
 )
 
 type taskSolutionAudit struct {
@@ -19,6 +21,7 @@ type taskSolutionAudit struct {
 	TopicID         *uuid.UUID `json:"topic_id,omitempty"`
 	Difficulty      string     `json:"difficulty,omitempty"`
 	AnswerKind      string     `json:"answer_kind,omitempty"`
+	Images          int        `json:"images,omitempty"`
 	Retries         int        `json:"retries,omitempty"`
 	Model           string     `json:"model,omitempty"`
 	TemplateID      *uuid.UUID `json:"template_id,omitempty"`
@@ -79,6 +82,16 @@ func (s *Service) GenerateTaskSolution(
 	}
 	audit.AnswerKind = data.AnswerKind
 
+	aiImages := make([]ai.GenerateTaskSolutionImage, 0, len(data.Images))
+	var totalImageBytes int64
+	for _, image := range data.Images {
+		converted, err := s.loadTaskSolutionImage(ctx, image, &totalImageBytes)
+		if err != nil {
+			return nil, err
+		}
+		aiImages = append(aiImages, converted)
+	}
+
 	aiInput := ai.GenerateTaskSolutionInput{
 		UserID:        actor.ID,
 		Subject:       data.ExamSubject,
@@ -95,6 +108,7 @@ func (s *Service) GenerateTaskSolution(
 		Difficulty:    data.Difficulty,
 		StatementMD:   data.StatementMD,
 		Options:       data.Options,
+		Images:        aiImages,
 		AnswerDisplay: data.AnswerDisplay,
 		AnswerRules:   data.AnswerRules,
 	}
@@ -103,11 +117,13 @@ func (s *Service) GenerateTaskSolution(
 	if err != nil {
 		return nil, err
 	}
+	audit.Images = len(aiImages)
 	s.applyTaskSolutionAudit(&audit, generated)
 	normalized := content.NormalizeMarkup(generated.Content)
 	validationErr := content.ValidateReferenceSolution(normalized)
 	if validationErr == nil {
 		return &TaskSolutionResult{
+			Answer:          generated.Answer,
 			Content:         normalized,
 			Model:           generated.Model,
 			TemplateID:      generated.TemplateID,
@@ -128,11 +144,92 @@ func (s *Service) GenerateTaskSolution(
 	}
 
 	return &TaskSolutionResult{
+		Answer:          retry.Answer,
 		Content:         normalized,
 		Model:           retry.Model,
 		TemplateID:      retry.TemplateID,
 		TemplateVersion: retry.TemplateVersion,
 	}, nil
+}
+
+func (s *Service) loadTaskSolutionImage(
+	ctx context.Context, image content.TaskSolutionImage, totalBytes *int64,
+) (ai.GenerateTaskSolutionImage, error) {
+	var (
+		data      []byte
+		mediaType string
+	)
+	switch image.Kind {
+	case content.TaskSolutionImageMedia:
+		if s.store == nil {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "объектное хранилище не настроено")
+		}
+		reader, _, err := s.store.Get(ctx, image.StorageKey)
+		if err != nil {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "не удалось прочитать файл изображения из хранилища")
+		}
+		data, err = io.ReadAll(io.LimitReader(reader, storage.MaxImageBytes+1))
+		_ = reader.Close()
+		if err != nil {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "не удалось прочитать файл изображения из хранилища")
+		}
+		if int64(len(data)) > storage.MaxImageBytes {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, fmt.Sprintf(
+				"размер изображения превышает %d МиБ", storage.MaxImageBytes>>20,
+			))
+		}
+		mediaType, err = storage.DetectImageType(data)
+		if err != nil {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "формат изображения не поддерживается: допустимы PNG, JPEG, GIF и WebP")
+		}
+	case content.TaskSolutionImageDrawing:
+		if s.drawings == nil {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "библиотека рисунков не настроена")
+		}
+		if s.rasterizer == nil {
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "растеризация SVG не настроена")
+		}
+		svg, err := readDrawingSVG(ctx, s.drawings, image.DrawingID)
+		if err != nil {
+			message := "не удалось получить SVG-рисунок"
+			switch {
+			case errors.Is(err, ErrDrawingNotFound):
+				message = "рисунок не найден"
+			case errors.Is(err, ErrDrawingTooLarge):
+				message = fmt.Sprintf("размер SVG превышает %d МиБ", MaxDrawingSVGBytes>>20)
+			}
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, message)
+		}
+		data, err = s.rasterizer.Rasterize(ctx, svg)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Warn("не удалось растеризовать SVG-рисунок", "error", err, "number", image.Number)
+			}
+			return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "не удалось растеризовать SVG-рисунок в PNG")
+		}
+		mediaType = "image/png"
+	default:
+		return ai.GenerateTaskSolutionImage{}, taskSolutionImageError(image, "неизвестный вид изображения")
+	}
+
+	*totalBytes += int64(len(data))
+	if err := content.ValidateTaskSolutionImagesTotalSize(*totalBytes, image.Field); err != nil {
+		return ai.GenerateTaskSolutionImage{}, err
+	}
+
+	return ai.GenerateTaskSolutionImage{
+		Placement: image.Placement,
+		Source:    image.URL,
+		MediaType: mediaType,
+		Data:      data,
+	}, nil
+}
+
+func taskSolutionImageError(image content.TaskSolutionImage, message string) error {
+	return &content.ValidationError{
+		Field:   image.Field,
+		Message: fmt.Sprintf("рисунок %d (%s): %s", image.Number, image.URL, message),
+	}
 }
 
 func (s *Service) applyTaskSolutionAudit(audit *taskSolutionAudit, generated *ai.GenerateTaskSolutionResult) {

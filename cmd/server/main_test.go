@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"oge-ege/internal/admin"
 	"oge-ege/internal/shared/config"
+	"oge-ege/internal/tools"
 )
 
 // TestDrawingWriteLimit покрывает сумму таймаутов модели и MetaPost:
@@ -38,9 +46,10 @@ func TestDrawingWriteLimit(t *testing.T) {
 // раньше, чем модель и MetaPost успевают вернуть результат.
 func TestRouteWriteLimits(t *testing.T) {
 	cfg := &config.Config{
-		HTTP:  config.HTTPConfig{WriteTimeout: 15 * time.Second},
-		AI:    config.AIConfig{Timeout: 190 * time.Second},
-		MPost: config.MPostConfig{Timeout: 30 * time.Second},
+		HTTP:   config.HTTPConfig{WriteTimeout: 15 * time.Second},
+		AI:     config.AIConfig{Timeout: 190 * time.Second},
+		MPost:  config.MPostConfig{Timeout: 30 * time.Second},
+		Chrome: config.ChromeConfig{Timeout: 15 * time.Second},
 	}
 	limits := routeWriteLimits(cfg)
 
@@ -61,5 +70,56 @@ func TestRouteWriteLimits(t *testing.T) {
 		if limit <= cfg.AI.Timeout+cfg.MPost.Timeout {
 			t.Fatalf("маршрут %s: лимит %s не покрывает таймауты модели и MetaPost", path, limit)
 		}
+	}
+
+	solutionLimit := limits["/api/admin/tasks/solution"]
+	if solutionLimit <= aiWriteLimit(cfg.AI)*2+cfg.Chrome.Timeout {
+		t.Fatalf("лимит генерации решения %s не учитывает растеризацию SVG", solutionLimit)
+	}
+}
+
+type fakeDrawingStore struct {
+	objects map[string][]byte
+}
+
+func (s *fakeDrawingStore) Put(context.Context, string, string, io.Reader, int64) error {
+	return nil
+}
+
+func (s *fakeDrawingStore) Get(_ context.Context, key string) (io.ReadCloser, string, error) {
+	data, ok := s.objects[key]
+	if !ok {
+		return nil, "", errors.New("not found")
+	}
+	return io.NopCloser(bytes.NewReader(data)), "image/svg+xml", nil
+}
+
+func (s *fakeDrawingStore) Delete(context.Context, string) error {
+	return nil
+}
+
+func TestTheoryIllustrationAdapterOpenDrawing(t *testing.T) {
+	id := uuid.Must(uuid.NewV7())
+	store := &fakeDrawingStore{objects: map[string][]byte{
+		tools.DrawingKey(id): []byte("<svg/>"),
+	}}
+	service := tools.NewService(tools.Options{Store: store})
+	adapter := theoryIllustrationAdapter{tools: service}
+
+	reader, err := adapter.OpenDrawing(context.Background(), id)
+	if err != nil {
+		t.Fatalf("открыть рисунок: %v", err)
+	}
+	data, err := io.ReadAll(reader)
+	_ = reader.Close()
+	if err != nil || string(data) != "<svg/>" {
+		t.Fatalf("содержимое = %q, ошибка = %v", data, err)
+	}
+
+	if _, err := adapter.OpenDrawing(context.Background(), uuid.Must(uuid.NewV7())); !errors.Is(err, admin.ErrDrawingNotFound) {
+		t.Fatalf("ошибка отсутствующего рисунка = %v", err)
+	}
+	if _, err := adapter.OpenDrawing(context.Background(), uuid.Nil); !errors.Is(err, admin.ErrDrawingNotFound) {
+		t.Fatalf("ошибка пустого идентификатора = %v", err)
 	}
 }

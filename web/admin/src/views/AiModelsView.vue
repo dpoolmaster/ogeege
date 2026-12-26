@@ -24,7 +24,8 @@ const modelForm = reactive({
   model_name: '',
   temperature: 0,
   max_tokens: 100000,
-  cost_per_1k_tokens: 0
+  cost_per_1k_tokens: 0,
+  supports_images: false
 })
 
 const roleLabels = {
@@ -140,6 +141,7 @@ function resetModelForm() {
   modelForm.temperature = 0
   modelForm.max_tokens = 100000
   modelForm.cost_per_1k_tokens = 0
+  modelForm.supports_images = false
   clearObject(modelErrors)
 }
 
@@ -263,7 +265,8 @@ async function saveModel() {
       model_name: modelForm.model_name,
       temperature: Number(modelForm.temperature),
       max_tokens: Number(modelForm.max_tokens),
-      cost_per_1k_tokens: Number(modelForm.cost_per_1k_tokens)
+      cost_per_1k_tokens: Number(modelForm.cost_per_1k_tokens),
+      supports_images: Boolean(modelForm.supports_images)
     }
     if (modelForm.id) {
       await api(`/admin/ai/models/${modelForm.id}`, {
@@ -295,6 +298,7 @@ function editModel(item) {
   modelForm.temperature = item.temperature
   modelForm.max_tokens = item.max_tokens
   modelForm.cost_per_1k_tokens = item.cost_per_1k_tokens
+  modelForm.supports_images = Boolean(item.supports_images)
   clearObject(modelErrors)
 }
 
@@ -503,6 +507,14 @@ onMounted(load)
             {{ modelErrors.cost_per_1k_tokens }}
           </small>
         </label>
+        <label class="ai-model-field--wide">
+          <input v-model="modelForm.supports_images" type="checkbox" />
+          Поддерживает изображения
+          <small class="admin-hint">
+            Модель принимает PNG, JPEG, GIF и WebP; без этого признака генерация решения с
+            рисунками завершается ошибкой.
+          </small>
+        </label>
         <div class="admin-actions">
           <button type="submit">{{ modelForm.id ? 'Сохранить модель' : 'Создать модель' }}</button>
           <button v-if="modelForm.id" type="button" class="secondary" @click="resetModelForm">Отмена</button>
@@ -520,6 +532,7 @@ onMounted(load)
               <th>Температура</th>
               <th>Токены</th>
               <th>За 1K токенов</th>
+              <th>Изображения</th>
               <th>Статус</th>
               <th></th>
             </tr>
@@ -532,6 +545,7 @@ onMounted(load)
               <td>{{ item.temperature }}</td>
               <td>{{ item.max_tokens }}</td>
               <td>{{ item.cost_per_1k_tokens }}</td>
+              <td>{{ item.supports_images ? 'Да' : 'Нет' }}</td>
               <td>{{ item.status === 'active' ? 'Активна' : 'Отключена' }}</td>
               <td class="admin-actions">
                 <button type="button" class="secondary" @click="editModel(item)">Изменить</button>

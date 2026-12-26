@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -102,13 +104,30 @@ func (g *illustrationGeneratorFake) GenerateIllustration(_ context.Context, in I
 
 type illustrationLibraryFake struct {
 	drawings    map[uuid.UUID]*IllustrationResult
+	svgContents map[uuid.UUID][]byte
 	getErr      error
+	openErr     error
 	deleteCalls []uuid.UUID
 	deleteErr   error
 }
 
 func newIllustrationLibraryFake() *illustrationLibraryFake {
-	return &illustrationLibraryFake{drawings: make(map[uuid.UUID]*IllustrationResult)}
+	return &illustrationLibraryFake{
+		drawings:    make(map[uuid.UUID]*IllustrationResult),
+		svgContents: make(map[uuid.UUID][]byte),
+	}
+}
+
+func (l *illustrationLibraryFake) OpenDrawing(_ context.Context, id uuid.UUID) (io.ReadCloser, error) {
+	if l.openErr != nil {
+		return nil, l.openErr
+	}
+	data, ok := l.svgContents[id]
+	if !ok {
+		return nil, ErrDrawingNotFound
+	}
+
+	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
 func (l *illustrationLibraryFake) GetDrawing(_ context.Context, id uuid.UUID) (*IllustrationResult, error) {
@@ -125,6 +144,48 @@ func (l *illustrationLibraryFake) GetDrawing(_ context.Context, id uuid.UUID) (*
 func (l *illustrationLibraryFake) DeleteDrawing(_ context.Context, id uuid.UUID) error {
 	l.deleteCalls = append(l.deleteCalls, id)
 	return l.deleteErr
+}
+
+func TestReadDrawingSVG(t *testing.T) {
+	library := newIllustrationLibraryFake()
+	drawingID := uuid.Must(uuid.NewV7())
+	library.svgContents[drawingID] = []byte("<svg/>")
+
+	data, err := readDrawingSVG(context.Background(), library, drawingID)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if string(data) != "<svg/>" {
+		t.Fatalf("содержимое = %q", data)
+	}
+
+	t.Run("превышен предел размера", func(t *testing.T) {
+		largeID := uuid.Must(uuid.NewV7())
+		library.svgContents[largeID] = bytes.Repeat([]byte("x"), int(MaxDrawingSVGBytes)+1)
+		_, err := readDrawingSVG(context.Background(), library, largeID)
+		if !errors.Is(err, ErrDrawingTooLarge) {
+			t.Fatalf("ошибка = %v, ожидалась ErrDrawingTooLarge", err)
+		}
+	})
+
+	t.Run("пустой файл", func(t *testing.T) {
+		emptyID := uuid.Must(uuid.NewV7())
+		library.svgContents[emptyID] = nil
+		library.svgContents[emptyID] = []byte{}
+		_, err := readDrawingSVG(context.Background(), library, emptyID)
+		if !errors.Is(err, ErrDrawingUnavailable) {
+			t.Fatalf("ошибка = %v, ожидалась ErrDrawingUnavailable", err)
+		}
+	})
+
+	t.Run("ошибка библиотеки", func(t *testing.T) {
+		library.openErr = ErrDrawingNotFound
+		defer func() { library.openErr = nil }()
+		_, err := readDrawingSVG(context.Background(), library, uuid.Must(uuid.NewV7()))
+		if !errors.Is(err, ErrDrawingNotFound) {
+			t.Fatalf("ошибка = %v, ожидалась ErrDrawingNotFound", err)
+		}
+	})
 }
 
 func TestGenerateTheoryIllustrationSuccess(t *testing.T) {

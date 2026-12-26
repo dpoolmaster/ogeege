@@ -250,6 +250,7 @@ type taskSolutionRequest struct {
 }
 
 type taskSolutionResponse struct {
+	Answer  string `json:"answer,omitempty"`
 	Content string `json:"content"`
 	Model   string `json:"model,omitempty"`
 }
@@ -1435,6 +1436,7 @@ type aiModelRequest struct {
 	Temperature     float64 `json:"temperature" form:"temperature"`
 	MaxTokens       int     `json:"max_tokens" form:"max_tokens"`
 	CostPer1KTokens float64 `json:"cost_per_1k_tokens" form:"cost_per_1k_tokens"`
+	SupportsImages  bool    `json:"supports_images" form:"supports_images"`
 }
 
 type aiModelRouteItem struct {
@@ -1468,6 +1470,7 @@ type aiModelResponse struct {
 	Temperature     float64   `json:"temperature"`
 	MaxTokens       int       `json:"max_tokens"`
 	CostPer1KTokens float64   `json:"cost_per_1k_tokens"`
+	SupportsImages  bool      `json:"supports_images"`
 	Status          string    `json:"status"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -1504,8 +1507,8 @@ func toAIModelResponse(model *ai.Model) aiModelResponse {
 	return aiModelResponse{
 		ID: model.ID, ProviderID: model.ProviderID, DisplayName: model.DisplayName,
 		ModelName: model.ModelName, Temperature: model.Temperature, MaxTokens: model.MaxTokens,
-		CostPer1KTokens: model.CostPer1KTokens, Status: string(model.Status),
-		CreatedAt: model.CreatedAt, UpdatedAt: model.UpdatedAt,
+		CostPer1KTokens: model.CostPer1KTokens, SupportsImages: model.SupportsImages,
+		Status: string(model.Status), CreatedAt: model.CreatedAt, UpdatedAt: model.UpdatedAt,
 	}
 }
 

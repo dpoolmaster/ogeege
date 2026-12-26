@@ -275,10 +275,7 @@ func (s *Service) optionalText(ctx context.Context, code string, userID uuid.UUI
 		{Role: "system", Content: renderPrompt(template.SystemPrompt, values)},
 		{Role: "user", Content: renderPrompt(template.UserPrompt, values)},
 	}
-	payload, err := json.Marshal(messages)
-	if err != nil {
-		return "", err
-	}
+	payload := marshalMessages(messages)
 
 	started := s.clock.Now()
 	chat, callErr := s.client.Chat(ctx, chatParams(resolved), messages, false)
@@ -574,8 +571,34 @@ func reviewResult(review *Review) *ExtendedCheckResult {
 	}
 }
 
+type journalMessage struct {
+	Role    string         `json:"role"`
+	Content string         `json:"content"`
+	Images  []journalImage `json:"images,omitempty"`
+}
+
+type journalImage struct {
+	Source    string `json:"source,omitempty"`
+	MediaType string `json:"media_type"`
+	Size      int    `json:"size"`
+}
+
+// marshalMessages сериализует сообщения для журнала AI: base64-содержимое
+// изображений заменяется метаданными (источник, тип, размер).
 func marshalMessages(messages []Message) []byte {
-	payload, err := json.Marshal(messages)
+	sanitized := make([]journalMessage, 0, len(messages))
+	for _, message := range messages {
+		entry := journalMessage{Role: message.Role, Content: message.Content}
+		for _, image := range message.Images {
+			entry.Images = append(entry.Images, journalImage{
+				Source:    image.Source,
+				MediaType: strings.ToLower(strings.TrimSpace(image.MediaType)),
+				Size:      len(image.Data),
+			})
+		}
+		sanitized = append(sanitized, entry)
+	}
+	payload, err := json.Marshal(sanitized)
 	if err != nil {
 		return []byte(`[]`)
 	}

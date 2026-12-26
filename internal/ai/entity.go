@@ -139,6 +139,8 @@ var (
 	ErrTimeout = errors.New("истёк таймаут AI")
 	// ErrNotConfigured сообщает, что для роли standard нет активной модели.
 	ErrNotConfigured = errors.New("AI не настроен")
+	// ErrImagesUnsupported сообщает, что модель не поддерживает изображения.
+	ErrImagesUnsupported = errors.New("модель не поддерживает изображения")
 )
 
 // ValidationError возвращает ошибку проверки поля ввода.
@@ -209,6 +211,7 @@ type Model struct {
 	Temperature     float64
 	MaxTokens       int
 	CostPer1KTokens float64
+	SupportsImages  bool
 	Status          Status
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -251,6 +254,7 @@ type ModelInput struct {
 	Temperature     float64
 	MaxTokens       int
 	CostPer1KTokens float64
+	SupportsImages  bool
 }
 
 // Template — версия шаблона промпта.
@@ -520,6 +524,16 @@ type DetermineTaskKimResult struct {
 	TemplateVersion int
 }
 
+// GenerateTaskSolutionImage — изображение условия или варианта ответа,
+// прикладываемое к генерации эталонного решения. Номер рисунка определяется
+// порядком в срезе (с 1).
+type GenerateTaskSolutionImage struct {
+	Placement string
+	Source    string
+	MediaType string
+	Data      []byte
+}
+
 // GenerateTaskSolutionInput — человекочитаемые данные задания для генерации
 // эталонного решения по активному шаблону из БД.
 type GenerateTaskSolutionInput struct {
@@ -538,6 +552,7 @@ type GenerateTaskSolutionInput struct {
 	Difficulty    string
 	StatementMD   string
 	Options       []string
+	Images        []GenerateTaskSolutionImage
 	AnswerDisplay string
 	AnswerRules   string
 	Correction    string
@@ -545,6 +560,7 @@ type GenerateTaskSolutionInput struct {
 
 // GenerateTaskSolutionResult — результат генерации эталонного решения.
 type GenerateTaskSolutionResult struct {
+	Answer          string
 	Content         string
 	Model           string
 	TemplateID      uuid.UUID

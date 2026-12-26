@@ -242,6 +242,9 @@ func run() error {
 	})
 	adminService.SetIllustrationGenerator(theoryIllustrationAdapter{tools: toolsService})
 	adminService.SetDrawingLibrary(theoryIllustrationAdapter{tools: toolsService})
+	adminService.SetSVGRasterizer(tools.NewChromium(tools.ChromiumOptions{
+		Path: cfg.Chrome.Path, Timeout: cfg.Chrome.Timeout,
+	}))
 	toolsHandler := tools.NewHandler(toolsService, logger)
 	adminService.ConfigureIntegrations(aiService, reviewService, learningService)
 	var adminAIUsage admin.AIUsageCounter
@@ -764,6 +767,23 @@ func (a theoryIllustrationAdapter) GetDrawing(ctx context.Context, id uuid.UUID)
 	}, nil
 }
 
+// OpenDrawing открывает содержимое SVG рисунка для растеризации.
+func (a theoryIllustrationAdapter) OpenDrawing(ctx context.Context, id uuid.UUID) (io.ReadCloser, error) {
+	if id == uuid.Nil {
+		return nil, admin.ErrDrawingNotFound
+	}
+	reader, err := a.tools.OpenDrawing(ctx, id.String()+".svg")
+	if err != nil {
+		if errors.Is(err, tools.ErrNotFound) || errors.Is(err, tools.ErrInvalid) {
+			return nil, admin.ErrDrawingNotFound
+		}
+
+		return nil, fmt.Errorf("открыть рисунок: %w", err)
+	}
+
+	return reader, nil
+}
+
 // DeleteDrawing удаляет рисунок с проверкой ссылок инструмента.
 func (a theoryIllustrationAdapter) DeleteDrawing(ctx context.Context, id uuid.UUID) error {
 	if err := a.tools.Delete(ctx, id.String()); err != nil {
@@ -818,8 +838,8 @@ func routeWriteLimits(cfg *config.Config) map[string]time.Duration {
 		"/api/admin/tools/drawings": drawingWriteLimit(cfg.AI, cfg.MPost),
 		// Превью иллюстрации теории тоже синхронно ждёт модель и MetaPost.
 		"/api/admin/theory/:id/illustrations": drawingWriteLimit(cfg.AI, cfg.MPost),
-		// Генерация эталонного решения ждёт модель, а автоповтор — ещё один вызов.
-		"/api/admin/tasks/solution": aiWriteLimit(cfg.AI) * 2,
+		// Генерация эталонного решения ждёт растеризацию SVG, модель и автоповтор.
+		"/api/admin/tasks/solution": taskSolutionWriteLimit(cfg),
 		// Иллюстрация решения задания синхронно ждёт модель и MetaPost.
 		"/api/admin/tasks/solution/illustrations": drawingWriteLimit(cfg.AI, cfg.MPost),
 	}
@@ -839,6 +859,16 @@ func aiWriteLimit(cfg config.AIConfig) time.Duration {
 // сумму их таймаутов плюс запас на санитизацию SVG и запись в хранилище.
 func drawingWriteLimit(aiCfg config.AIConfig, mpostCfg config.MPostConfig) time.Duration {
 	return aiCfg.Timeout + mpostCfg.Timeout + 10*time.Second
+}
+
+// taskSolutionWriteLimit возвращает срок записи ответа генерации решения.
+//
+// До вызова модели сервер может растеризовать до MaxTaskSolutionImages
+// SVG-рисунков, каждый со своим таймаутом; после этого идут два вызова AI.
+func taskSolutionWriteLimit(cfg *config.Config) time.Duration {
+	return aiWriteLimit(cfg.AI)*2 +
+		cfg.Chrome.Timeout*time.Duration(content.MaxTaskSolutionImages) +
+		10*time.Second
 }
 
 func (s storageObjectSource) ListObjects(ctx context.Context) ([]maintenance.ObjectInfo, error) {
