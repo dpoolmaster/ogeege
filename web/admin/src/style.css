@@ -2092,6 +2092,37 @@ body {
   background: var(--pico-form-element-background-color);
 }
 
+.admin-task-edit-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.35rem;
+  border: 1px solid var(--pico-primary);
+  border-radius: var(--pico-border-radius);
+  color: var(--pico-primary);
+  text-decoration: none;
+  font-size: 0.85rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* Расширяем область нажатия до 44px по высоте, не увеличивая саму ссылку. */
+.admin-task-edit-link::after {
+  content: '';
+  position: absolute;
+  inset: -12px 0;
+}
+
+.admin-task-edit-link:hover {
+  filter: brightness(0.96);
+}
+
+.admin-task-edit-link:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
 .admin-status-inline {
   display: inline-flex;
   align-items: center;

@@ -818,6 +818,11 @@ onUnmounted(() => {
             <td>{{ item.review_reason || item.error || '—' }}</td>
             <td class="admin-actions">
               <button @click="openItem(item)">Открыть</button>
+              <router-link
+                v-if="item.task_id"
+                class="admin-task-edit-link"
+                :to="{ path: '/tasks', query: { task_id: item.task_id } }"
+              >Редактировать</router-link>
               <button v-if="['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
             </td>
           </tr>
@@ -900,8 +905,12 @@ onUnmounted(() => {
           </label>
           <button type="submit" :disabled="confirming">{{ confirming ? 'Создание...' : 'Подтвердить ответ и создать задание' }}</button>
         </form>
-        <p v-if="card.item.source_url" class="review-work__meta">
-          <a :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
+        <p v-if="card.item.source_url || card.item.task_id" class="review-work__meta">
+          <a v-if="card.item.source_url" :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
+          <router-link
+            v-if="card.item.task_id"
+            :to="{ path: '/tasks', query: { task_id: card.item.task_id } }"
+          >Редактировать задание</router-link>
         </p>
         <p v-if="['needs_review', 'failed', 'imported'].includes(card.item.status)" class="admin-actions">
           <button @click="retryItem(card.item)">Повторить обработку</button>
