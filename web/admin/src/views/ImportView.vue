@@ -79,6 +79,13 @@ const isAdmin = computed(() => role.value === 'admin')
 const canDecide = computed(() => ['methodist', 'admin'].includes(role.value))
 const canControl = computed(() => isAdmin.value)
 const hasActiveJobs = computed(() => jobs.value.some((job) => ['pending', 'running'].includes(job.status)))
+const displayedJobs = computed(() => {
+  if (!selectedJob.value || jobs.value.some((job) => job.id === selectedJob.value.id)) {
+    return jobs.value
+  }
+  // Выбранная работа остаётся в списке, даже если завершилась и не проходит фильтр.
+  return [selectedJob.value, ...jobs.value]
+})
 const remaining = computed(() => {
   if (!selectedJob.value) {
     return 0
@@ -142,7 +149,19 @@ async function loadJobs(silent = false) {
     const data = await api('/admin/import/jobs?' + params.toString())
     jobs.value = data.items || []
     if (selectedJob.value) {
-      selectedJob.value = jobs.value.find((job) => job.id === selectedJob.value.id) || null
+      const listed = jobs.value.find((job) => job.id === selectedJob.value.id)
+      if (listed) {
+        selectedJob.value = listed
+      } else {
+        try {
+          selectedJob.value = await api(`/admin/import/jobs/${selectedJob.value.id}`)
+        } catch (err) {
+          if (err.status === 404) {
+            selectedJob.value = null
+            items.value = []
+          }
+        }
+      }
     }
   } catch (err) {
     error.value = err.message
@@ -199,7 +218,6 @@ async function createJob() {
       }
     }
     await api('/admin/import/jobs', { method: 'POST', body: JSON.stringify(payload) })
-    createForm.exam_year_id = ''
     await loadJobs()
   } catch (err) {
     error.value = err.message
@@ -686,13 +704,13 @@ onUnmounted(() => {
     </form>
 
     <p v-if="loading" aria-busy="true">Загрузка...</p>
-    <p v-else-if="jobs.length === 0">Работ импорта нет. Создайте работу, чтобы начать наполнение банка.</p>
+    <p v-else-if="displayedJobs.length === 0">Работ импорта нет. Создайте работу, чтобы начать наполнение банка.</p>
     <table v-else>
       <thead>
         <tr><th>Вид</th><th>Банк</th><th>Состояние</th><th>Прогресс</th><th>Подтверждено</th><th>Проверка</th><th>Ошибки</th><th>Предел</th><th></th></tr>
       </thead>
       <tbody>
-        <tr v-for="job in jobs" :key="job.id">
+        <tr v-for="job in displayedJobs" :key="job.id">
           <td>{{ label(kindLabels, job.kind) }}</td>
           <td>{{ label(bankLabels, job.settings?.source_bank || 'ege') }}</td>
           <td :title="job.last_error || ''">{{ label(statusLabels, job.status) }}</td>
@@ -725,6 +743,10 @@ onUnmounted(() => {
     </p>
     <p v-if="selectedJob.status === 'running'" class="admin-notice" role="status">
       Работа выполняется. Прогресс и ошибки обновляются автоматически каждые {{ pollInterval / 1000 }} секунд.
+    </p>
+    <p v-if="selectedJob.status === 'completed' && selectedJob.total === 0" class="admin-notice" role="status">
+      Новых элементов не найдено: задания выбранных страниц уже есть в очереди импорта или страницы пусты.
+      Увеличьте «По страницу» или измените «Со страницы», чтобы продолжить обход.
     </p>
     <p v-if="selectedJob.last_error" class="admin-error" role="alert">{{ selectedJob.last_error }}</p>
     <p v-if="isAdmin && selectedJob.status === 'failed'" class="admin-actions">
