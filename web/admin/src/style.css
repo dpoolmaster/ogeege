@@ -15,6 +15,9 @@
   --admin-status-extended-bg: #fdeacc;
   --admin-status-extended-border: #e8c07a;
   --admin-status-extended-color: #7a4a08;
+  --admin-solution-generate-bg: #f28c28;
+  --admin-solution-generate-border: #c66a12;
+  --admin-solution-generate-color: #2b1600;
   --admin-theory-ready-bg: #e7f5e9;
   --admin-theory-ready-border: #9bc7a2;
   --admin-theory-ready-color: #1f5f2c;
@@ -1369,10 +1372,13 @@ body {
 .task-dialog__body .admin-form .admin-pair__answer {
   flex: 0 1 calc((100% - 4 * 0.75rem) / 6);
   min-width: 10rem;
+  /* Pico задаёт label внешний отступ снизу: он поднимает поле ответа
+     относительно соседних кнопок при выравнивании по низу. */
+  margin: 0;
 }
 
 .task-dialog__body .admin-form .admin-pair__answer input:not([type="checkbox"]):not([type="radio"]) {
-  height: auto;
+  height: 2.75rem;
   min-height: 2.75rem;
   padding: 0.5rem 0.65rem;
   font-size: 1.1rem;
@@ -1425,14 +1431,47 @@ body {
   min-width: 0;
 }
 
-.admin-solution-actions button {
-  width: auto;
-  margin: 0;
-  align-self: center;
-}
-
 .admin-solution-actions .admin-hint {
   margin: 0;
+}
+
+.admin-solution-generate,
+.admin-topic-determine {
+  width: auto;
+  margin: 0;
+  align-self: flex-end;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-color: var(--admin-solution-generate-border);
+  background-color: var(--admin-solution-generate-bg);
+  color: var(--admin-solution-generate-color);
+  font-weight: 600;
+}
+
+.admin-solution-generate:hover,
+.admin-topic-determine:hover {
+  filter: brightness(0.96);
+}
+
+.admin-solution-generate:active,
+.admin-topic-determine:active {
+  filter: brightness(0.9);
+}
+
+.admin-solution-generate:focus-visible,
+.admin-topic-determine:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
+.admin-solution-generate:disabled,
+.admin-topic-determine:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .admin-solution-confirm {
@@ -1466,6 +1505,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  margin: 0;
   font-size: 0.85rem;
 }
 
@@ -1483,6 +1523,15 @@ body {
   border: 1px solid transparent;
   border-radius: var(--pico-border-radius);
   cursor: pointer;
+}
+
+/* В диалоге задания кнопка статуса равна по высоте полю отображаемого ответа. */
+.admin-pair__top .admin-status-toggle {
+  min-height: 2.75rem;
+  height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* В таблице кнопка подчиняется размеру остальных кнопок действий. */

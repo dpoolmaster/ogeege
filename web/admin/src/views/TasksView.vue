@@ -1538,6 +1538,7 @@ onMounted(async () => {
         <div class="admin-actions">
           <button
             type="button"
+            class="admin-topic-determine"
             :disabled="!topicTask.has_kim_subtopics || topicBusy || topicAccepting"
             :aria-busy="topicBusy"
             @click="determineTopic"
@@ -1702,6 +1703,7 @@ onMounted(async () => {
               </label>
               <button
                 type="button"
+                class="admin-topic-determine"
                 :disabled="!canDetermineFormTopic || formTopicBusy"
                 :aria-busy="formTopicBusy"
                 :title="canDetermineFormTopic ? 'Определить тему по году и условию задания' : 'Выберите учебный год и заполните условие задания'"
@@ -1750,6 +1752,16 @@ onMounted(async () => {
                   {{ statusLabel(form.status) }}
                 </button>
               </div>
+              <button
+                type="button"
+                class="admin-solution-generate"
+                :disabled="!canGenerateSolution || solutionGenerating || solutionIllustrationsBusy || formUploading"
+                :aria-busy="solutionGenerating"
+                :title="solutionAvailability || 'Сгенерировать эталонное решение по текущим данным формы'"
+                @click="generateSolution"
+              >
+                {{ solutionGenerating ? 'Генерация...' : 'Сгенерировать решение' }}
+              </button>
             </div>
             <div class="admin-pair__solution">
               <div class="admin-pair__solution-labels">
@@ -1757,15 +1769,6 @@ onMounted(async () => {
                 <span>Предпросмотр</span>
               </div>
               <div class="admin-solution-actions">
-                <button
-                  type="button"
-                  :disabled="!canGenerateSolution || solutionGenerating || solutionIllustrationsBusy || formUploading"
-                  :aria-busy="solutionGenerating"
-                  :title="solutionAvailability || 'Сгенерировать эталонное решение по текущим данным формы'"
-                  @click="generateSolution"
-                >
-                  {{ solutionGenerating ? 'Генерация...' : 'Сгенерировать решение' }}
-                </button>
                 <span v-if="solutionAvailability" class="admin-hint">{{ solutionAvailability }}</span>
                 <span v-else-if="formUploading" class="admin-hint">Дождитесь окончания загрузки изображений.</span>
                 <span v-else-if="solutionIllustrationsBusy" class="admin-hint" role="status">
