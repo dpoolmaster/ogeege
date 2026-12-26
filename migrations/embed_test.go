@@ -12,8 +12,33 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 58 {
-		t.Fatalf("версия = %d, ожидалась 58", version)
+	if version != 59 {
+		t.Fatalf("версия = %d, ожидалась 59", version)
+	}
+}
+
+func TestGenerateTaskSolutionTemplateMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000059_ai_generate_task_solution_template.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"'generate_task_solution'", "'active'", "{{track}}", "{{subject}}", "{{exam_year}}",
+		"{{grade}}", "{{topic_path}}", "{{kim_number}}", "{{kim_title}}", "{{kim_part}}",
+		"{{kim_answer_type}}", "{{difficulty}}", "{{statement}}", "{{options}}",
+		"{{answer_display}}", "{{answer_rules}}", "```illustration", "MetaPost",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция шаблона решения не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000059_ai_generate_task_solution_template.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.prompt_templates") ||
+		!strings.Contains(string(down), "'01900000-0000-7000-8000-000000000021'") {
+		t.Fatalf("DOWN-миграция не удаляет версию шаблона: %s", down)
 	}
 }
 
@@ -168,6 +193,7 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "ai-model-routing", file: "000052_ai_model_routing.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "ai-determine-task-topic", file: "000053_ai_determine_task_topic.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "ai-generate-task-solution", file: "000058_ai_generate_task_solution.up.sql", allowed: map[string]bool{"ai": true}},
+		{name: "ai-generate-task-solution-template", file: "000059_ai_generate_task_solution_template.up.sql", allowed: map[string]bool{"ai": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

@@ -2056,6 +2056,13 @@ body {
   color: var(--pico-del-color);
 }
 
+.admin-badge--missing-solution {
+  margin-left: 0.35rem;
+  border-color: var(--admin-status-draft-border);
+  background-color: var(--admin-status-draft-bg);
+  color: var(--admin-status-draft-color);
+}
+
 .admin-badge--staged {
   border-color: var(--pico-primary);
   color: var(--pico-primary);

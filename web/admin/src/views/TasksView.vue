@@ -505,6 +505,10 @@ function statusLabel(status) {
   return statusLabels[status] || status
 }
 
+function hasReferenceSolution(item) {
+  return !!(item.reference_solution_md || '').trim()
+}
+
 function answerKind(item) {
   let spec = item.answer_spec
   if (typeof spec === 'string') {
@@ -1423,6 +1427,11 @@ onMounted(async () => {
             </td>
             <td>
               <span class="admin-badge" :class="{ 'admin-badge--warn': item.status === 'archived' }">{{ statusLabel(item.status) }}</span>
+              <span
+                v-if="!hasReferenceSolution(item)"
+                class="admin-badge admin-badge--missing-solution"
+                title="Эталонное решение не заполнено"
+              >Нет решения</span>
               <span
                 v-if="incompleteReasons(item).length"
                 class="admin-badge admin-badge--warn"
