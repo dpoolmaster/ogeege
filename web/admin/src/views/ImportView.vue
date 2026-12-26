@@ -1,11 +1,12 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import MarkdownView from '../components/MarkdownView.vue'
 import HelpButton from '../components/HelpButton.vue'
 
 const route = useRoute()
+const router = useRouter()
 const role = ref('')
 const jobs = ref([])
 const items = ref([])
@@ -30,7 +31,7 @@ const pollInterval = 5000
 
 const jobFilters = reactive({ status: '', kind: '', exam_year_id: '', unfinished: true })
 const itemFilters = reactive({ status: '', source: '', min_score: '', incomplete: false })
-const createForm = reactive({
+const createFormDefaults = {
   kind: 'fipi_scan',
   source_bank: 'ege',
   exam_year_id: '',
@@ -46,53 +47,10 @@ const createForm = reactive({
   kes_codes: '',
   page_from: 1,
   page_to: 0
-})
-
-const IMPORT_FORM_KEY = 'admin-import-form'
-const rememberedFields = ['kind', 'source_bank', 'exam_year_id', 'sdamgia_url', 'page_from', 'page_to', 'page_size', 'delay_ms']
-
-function loadRememberedForm() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(IMPORT_FORM_KEY) || '{}')
-    for (const key of rememberedFields) {
-      const value = saved[key]
-      if (value !== undefined && value !== null && value !== '') {
-        createForm[key] = value
-      }
-    }
-  } catch (err) {
-    // повреждённые данные в localStorage не должны ломать форму
-  }
 }
+const createForm = reactive({ ...createFormDefaults })
 
-function rememberForm() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(IMPORT_FORM_KEY) || '{}')
-    const snapshot = {
-      ...saved,
-      kind: createForm.kind,
-      source_bank: createForm.source_bank,
-      sdamgia_url: createForm.sdamgia_url,
-      page_from: createForm.page_from,
-      page_to: createForm.page_to,
-      page_size: createForm.page_size,
-      delay_ms: createForm.delay_ms
-    }
-    if (createForm.exam_year_id) {
-      snapshot.exam_year_id = createForm.exam_year_id
-    }
-    localStorage.setItem(IMPORT_FORM_KEY, JSON.stringify(snapshot))
-  } catch (err) {
-    // запоминание значений не должно мешать созданию работы
-  }
-}
-
-loadRememberedForm()
-
-watch(
-  () => rememberedFields.map((key) => createForm[key]),
-  rememberForm,
-)
+let routeSyncTimer = null
 
 const kindLabels = { fipi_scan: 'Обход ФИПИ', sdamgia_sync: 'Синхронизация решений' }
 const bankLabels = { ege: 'ЕГЭ', oge: 'ОГЭ' }
@@ -290,6 +248,20 @@ async function selectJob(job) {
   await loadItems()
 }
 
+async function restoreJob(jobID) {
+  let job = jobs.value.find((item) => item.id === jobID)
+  if (!job) {
+    try {
+      job = await api(`/admin/import/jobs/${jobID}`)
+    } catch (err) {
+      error.value = err.message
+      return
+    }
+  }
+  selectedJob.value = job
+  await loadItems()
+}
+
 async function removeJob(job) {
   if (!window.confirm('Удалить работу импорта? Элементы очереди будут удалены.')) {
     return
@@ -430,15 +402,147 @@ function stopPolling() {
   }
 }
 
-function applyRouteQuery() {
-  jobFilters.exam_year_id = route.query.exam_year_id ? String(route.query.exam_year_id) : ''
+function queryString(key) {
+  const value = route.query[key]
+  if (Array.isArray(value)) {
+    return value.length > 0 ? String(value[0]) : ''
+  }
+  return value === undefined || value === null ? '' : String(value)
 }
+
+function queryNumber(key, fallback) {
+  const raw = queryString(key)
+  if (raw === '') {
+    return fallback
+  }
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : fallback
+}
+
+function queryKey(query) {
+  return Object.keys(query)
+    .filter((key) => query[key] !== undefined && query[key] !== null && query[key] !== '')
+    .sort()
+    .map((key) => `${key}=${String(query[key])}`)
+    .join('&')
+}
+
+function buildRouteQuery() {
+  const query = {}
+  const set = (key, value) => {
+    if (value !== '' && value !== null && value !== undefined) {
+      query[key] = String(value)
+    }
+  }
+  if (createForm.kind !== createFormDefaults.kind) set('kind', createForm.kind)
+  if (createForm.source_bank !== createFormDefaults.source_bank) set('source_bank', createForm.source_bank)
+  if (createForm.exam_year_id) set('year_id', createForm.exam_year_id)
+  if (createForm.project_guid) set('project_guid', createForm.project_guid)
+  if (createForm.list_url) set('list_url', createForm.list_url)
+  if (createForm.sdamgia_url) set('sdamgia_url', createForm.sdamgia_url)
+  if (createForm.kes_codes) set('kes_codes', createForm.kes_codes)
+  if (createForm.page_from !== createFormDefaults.page_from) set('page_from', createForm.page_from)
+  if (createForm.page_to !== createFormDefaults.page_to) set('page_to', createForm.page_to)
+  if (createForm.page_size !== createFormDefaults.page_size) set('page_size', createForm.page_size)
+  if (createForm.delay_ms !== createFormDefaults.delay_ms) set('delay_ms', createForm.delay_ms)
+  if (createForm.max_attempts !== createFormDefaults.max_attempts) set('max_attempts', createForm.max_attempts)
+  if (createForm.max_items_per_day !== createFormDefaults.max_items_per_day) {
+    set('max_items_per_day', createForm.max_items_per_day)
+  }
+  if (createForm.concurrency !== createFormDefaults.concurrency) set('concurrency', createForm.concurrency)
+  if (createForm.use_external_answer) set('use_external_answer', 'true')
+
+  if (jobFilters.status) set('job_status', jobFilters.status)
+  if (jobFilters.kind) set('job_kind', jobFilters.kind)
+  if (jobFilters.exam_year_id) set('exam_year_id', jobFilters.exam_year_id)
+  // Незавершённые включены по умолчанию, в адресе отмечаем только снятую галочку.
+  if (!jobFilters.unfinished) set('unfinished', 'false')
+
+  if (selectedJob.value) set('job_id', selectedJob.value.id)
+  if (itemFilters.status) set('item_status', itemFilters.status)
+  if (itemFilters.source) set('item_source', itemFilters.source)
+  if (itemFilters.min_score !== '') set('min_score', itemFilters.min_score)
+  if (itemFilters.incomplete) set('incomplete', 'true')
+  return query
+}
+
+function applyRouteQuery() {
+  const kind = queryString('kind')
+  createForm.kind = Object.hasOwn(kindLabels, kind) ? kind : createFormDefaults.kind
+  const sourceBank = queryString('source_bank')
+  createForm.source_bank = ['ege', 'oge'].includes(sourceBank) ? sourceBank : createFormDefaults.source_bank
+  createForm.exam_year_id = queryString('year_id')
+  createForm.project_guid = queryString('project_guid')
+  createForm.list_url = queryString('list_url')
+  createForm.sdamgia_url = queryString('sdamgia_url')
+  createForm.kes_codes = queryString('kes_codes')
+  createForm.page_from = queryNumber('page_from', createFormDefaults.page_from)
+  createForm.page_to = queryNumber('page_to', createFormDefaults.page_to)
+  createForm.page_size = queryNumber('page_size', createFormDefaults.page_size)
+  createForm.delay_ms = queryNumber('delay_ms', createFormDefaults.delay_ms)
+  createForm.max_attempts = queryNumber('max_attempts', createFormDefaults.max_attempts)
+  createForm.max_items_per_day = queryNumber('max_items_per_day', createFormDefaults.max_items_per_day)
+  createForm.concurrency = queryNumber('concurrency', createFormDefaults.concurrency)
+  createForm.use_external_answer = queryString('use_external_answer') === 'true'
+
+  const jobStatus = queryString('job_status')
+  jobFilters.status = Object.hasOwn(statusLabels, jobStatus) ? jobStatus : ''
+  const jobKind = queryString('job_kind')
+  jobFilters.kind = Object.hasOwn(kindLabels, jobKind) ? jobKind : ''
+  jobFilters.exam_year_id = queryString('exam_year_id')
+  jobFilters.unfinished = queryString('unfinished') !== 'false'
+
+  const itemStatus = queryString('item_status')
+  itemFilters.status = Object.hasOwn(itemStatusLabels, itemStatus) ? itemStatus : ''
+  itemFilters.source = queryString('item_source')
+  itemFilters.min_score = queryString('min_score')
+  itemFilters.incomplete = queryString('incomplete') === 'true'
+}
+
+function scheduleRouteSync() {
+  if (routeSyncTimer) {
+    clearTimeout(routeSyncTimer)
+  }
+  routeSyncTimer = setTimeout(() => {
+    routeSyncTimer = null
+    const query = buildRouteQuery()
+    if (queryKey(query) === queryKey(route.query)) {
+      return
+    }
+    router.replace({ query })
+  }, 100)
+}
+
+watch(createForm, scheduleRouteSync, { deep: true })
+watch(jobFilters, scheduleRouteSync, { deep: true })
+watch(itemFilters, scheduleRouteSync, { deep: true })
+watch(() => selectedJob.value?.id || '', scheduleRouteSync)
 
 watch(
   () => route.query,
-  () => {
+  async () => {
+    const previousJobFilters = JSON.stringify(jobFilters)
+    const previousItemFilters = JSON.stringify(itemFilters)
+    const previousJobID = selectedJob.value?.id || ''
     applyRouteQuery()
-    loadJobs()
+    const jobID = queryString('job_id')
+    if (JSON.stringify(jobFilters) !== previousJobFilters) {
+      await loadJobs()
+    }
+    if (!jobID) {
+      if (selectedJob.value) {
+        selectedJob.value = null
+        items.value = []
+      }
+      return
+    }
+    if (jobID !== previousJobID || !selectedJob.value) {
+      await restoreJob(jobID)
+      return
+    }
+    if (JSON.stringify(itemFilters) !== previousItemFilters && selectedJob.value) {
+      await loadItems()
+    }
   },
 )
 
@@ -447,10 +551,20 @@ onMounted(async () => {
   await loadRole()
   await loadExamYears()
   await loadJobs()
+  const jobID = queryString('job_id')
+  if (jobID) {
+    await restoreJob(jobID)
+  }
   startPolling()
 })
 
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  stopPolling()
+  if (routeSyncTimer) {
+    clearTimeout(routeSyncTimer)
+    routeSyncTimer = null
+  }
+})
 </script>
 
 <template>
