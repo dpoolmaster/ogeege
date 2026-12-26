@@ -711,11 +711,6 @@ func (s *Service) ListTopicSubtreeIDs(ctx context.Context, topicID uuid.UUID) ([
 	return s.repo.ListTopicSubtreeIDs(ctx, s.db, topicID)
 }
 
-// TopicHasSubtopicUnits сообщает, есть ли у темы подтемы с заданиями года или связями КИМ.
-func (s *Service) TopicHasSubtopicUnits(ctx context.Context, topicID, examYearID uuid.UUID, kinds []string) (bool, error) {
-	return s.repo.TopicHasSubtopicUnits(ctx, s.db, topicID, examYearID, kinds)
-}
-
 // DeleteTopic удаляет тему, если от неё не зависят дочерние темы, задания и теория.
 func (s *Service) DeleteTopic(ctx context.Context, id uuid.UUID) error {
 	topic, err := s.repo.GetTopic(ctx, s.db, id)

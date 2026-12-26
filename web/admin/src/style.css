@@ -2092,6 +2092,34 @@ body {
   background: var(--pico-form-element-background-color);
 }
 
+.admin-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.admin-spinner {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: admin-spin 0.9s linear infinite;
+}
+
+@keyframes admin-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-spinner {
+    animation: none;
+  }
+}
+
 .admin-badge {
   display: inline-block;
   padding: 0.1rem 0.5rem;

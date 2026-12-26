@@ -12,28 +12,21 @@ import (
 )
 
 type fakeCatalog struct {
-	year           *content.ExamYear
-	elements       map[string]*content.KesElement
-	links          []content.KimTopic
-	kims           map[uuid.UUID]*content.KimNumber
-	ambiguousTopic map[uuid.UUID]bool
-	requireKind    string
-	lastKinds      []string
+	year     *content.ExamYear
+	elements map[string]*content.KesElement
+	links    []content.KimTopic
+	kims     map[uuid.UUID]*content.KimNumber
+	topics   map[uuid.UUID]content.Topic
 }
 
-func (c *fakeCatalog) TopicHasSubtopicUnits(_ context.Context, topicID, _ uuid.UUID, kinds []string) (bool, error) {
-	c.lastKinds = kinds
-	if c.requireKind != "" {
-		for _, kind := range kinds {
-			if kind == c.requireKind {
-				return c.ambiguousTopic[topicID], nil
-			}
+func (c *fakeCatalog) GetTopic(_ context.Context, id uuid.UUID) (*content.Topic, error) {
+	if c.topics != nil {
+		if topic, ok := c.topics[id]; ok {
+			return &topic, nil
 		}
-
-		return false, nil
 	}
 
-	return c.ambiguousTopic[topicID], nil
+	return &content.Topic{ID: id, NodeType: content.NodeTopic}, nil
 }
 
 func (c *fakeCatalog) GetExamYear(context.Context, uuid.UUID) (*content.ExamYear, error) {
@@ -214,15 +207,15 @@ func TestMatcherMatch(t *testing.T) {
 	}
 }
 
-func TestMatcherSubtopicAndAmbiguity(t *testing.T) {
+func TestMatcherSubtopicAndLargeTopic(t *testing.T) {
 	examID := uuid.Must(uuid.NewV7())
 	yearID := uuid.Must(uuid.NewV7())
 	largeTopicID := uuid.Must(uuid.NewV7())
 	subtopicID := uuid.Must(uuid.NewV7())
 	kimID := uuid.Must(uuid.NewV7())
 
-	newCatalog := func(topicID uuid.UUID, ambiguous bool) *fakeCatalog {
-		catalog := &fakeCatalog{
+	newCatalog := func(topicID uuid.UUID) *fakeCatalog {
+		return &fakeCatalog{
 			year: &content.ExamYear{ID: yearID, ExamID: examID},
 			elements: map[string]*content.KesElement{
 				"1.1": {ID: uuid.Must(uuid.NewV7()), Code: "1.1", Title: "Элемент", TopicID: &topicID},
@@ -230,33 +223,37 @@ func TestMatcherSubtopicAndAmbiguity(t *testing.T) {
 			links: []content.KimTopic{{KimNumberID: kimID, TopicID: topicID}},
 			kims:  map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, MaxPrimaryScore: 1}},
 		}
-		if ambiguous {
-			catalog.ambiguousTopic = map[uuid.UUID]bool{topicID: true}
-		}
-
-		return catalog
 	}
 
-	t.Run("элемент КЭС на подтеме", func(t *testing.T) {
-		result, err := NewMatcher(newCatalog(subtopicID, false)).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
-		if err != nil {
-			t.Fatalf("сопоставить: %v", err)
-		}
-		if !result.Matched() || result.TopicID == nil || *result.TopicID != subtopicID {
-			t.Fatalf("результат = %+v, ожидалось сопоставление с подтемой", result)
-		}
-	})
+	for _, tt := range []struct {
+		name    string
+		topicID uuid.UUID
+	}{
+		{name: "элемент КЭС на подтеме", topicID: subtopicID},
+		{name: "элемент КЭС на крупной теме с подтемами", topicID: largeTopicID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := NewMatcher(newCatalog(tt.topicID)).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
+			if err != nil {
+				t.Fatalf("сопоставить: %v", err)
+			}
+			if !result.Matched() || result.TopicID == nil || *result.TopicID != tt.topicID {
+				t.Fatalf("результат = %+v, ожидалось сопоставление с темой %s", result, tt.topicID)
+			}
+		})
+	}
 
-	t.Run("неоднозначная крупная тема", func(t *testing.T) {
-		result, err := NewMatcher(newCatalog(largeTopicID, true)).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
+	t.Run("элемент КЭС привязан к разделу", func(t *testing.T) {
+		catalog := newCatalog(largeTopicID)
+		catalog.topics = map[uuid.UUID]content.Topic{
+			largeTopicID: {ID: largeTopicID, NodeType: content.NodeSection},
+		}
+		result, err := NewMatcher(catalog).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
 		if err != nil {
 			t.Fatalf("сопоставить: %v", err)
 		}
-		if result.Matched() {
-			t.Fatalf("ожидалась неоднозначность, получено %+v", result)
-		}
-		if !strings.Contains(result.Reason, "подтемы") {
-			t.Fatalf("причина = %q, ожидалось упоминание подтем", result.Reason)
+		if result.Matched() || !strings.Contains(result.Reason, "разделу") {
+			t.Fatalf("результат = %+v, ожидался отказ сопоставления с разделом", result)
 		}
 	})
 }
@@ -266,34 +263,5 @@ func TestMatcherMissingExamYear(t *testing.T) {
 	_, err := matcher.Match(context.Background(), uuid.Must(uuid.NewV7()), []string{"1.1"}, content.DifficultyEasy)
 	if !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("ожидалась ошибка отсутствия учебного года, получено %v", err)
-	}
-}
-
-func TestMatcherTreatsExtendedSubtopicAsAmbiguous(t *testing.T) {
-	examID := uuid.Must(uuid.NewV7())
-	yearID := uuid.Must(uuid.NewV7())
-	largeTopicID := uuid.Must(uuid.NewV7())
-	kimID := uuid.Must(uuid.NewV7())
-
-	catalog := &fakeCatalog{
-		year: &content.ExamYear{ID: yearID, ExamID: examID},
-		elements: map[string]*content.KesElement{
-			"1.1": {ID: uuid.Must(uuid.NewV7()), Code: "1.1", Title: "Элемент", TopicID: &largeTopicID},
-		},
-		links:          []content.KimTopic{{KimNumberID: kimID, TopicID: largeTopicID}},
-		kims:           map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, MaxPrimaryScore: 1}},
-		ambiguousTopic: map[uuid.UUID]bool{largeTopicID: true},
-		requireKind:    "extended",
-	}
-
-	result, err := NewMatcher(catalog).Match(context.Background(), yearID, []string{"1.1"}, content.DifficultyEasy)
-	if err != nil {
-		t.Fatalf("сопоставить: %v", err)
-	}
-	if result.Matched() {
-		t.Fatalf("подтема только с частью 2 должна делать сопоставление неоднозначным, получено %+v", result)
-	}
-	if !strings.Contains(result.Reason, "подтемы") {
-		t.Fatalf("причина = %q, ожидалось упоминание подтем", result.Reason)
 	}
 }

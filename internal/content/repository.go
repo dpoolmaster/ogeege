@@ -58,7 +58,6 @@ type Repository interface {
 	RecomputeTopicSubtreeTypes(ctx context.Context, q db.Querier, id uuid.UUID, rootDepth int) error
 	IsTopicDescendant(ctx context.Context, q db.Querier, ancestorID, candidateID uuid.UUID) (bool, error)
 	ListTopicSubtreeIDs(ctx context.Context, q db.Querier, topicID uuid.UUID) ([]uuid.UUID, error)
-	TopicHasSubtopicUnits(ctx context.Context, q db.Querier, topicID, examYearID uuid.UUID, kinds []string) (bool, error)
 	ListLearningUnits(ctx context.Context, q db.Querier, examYearID uuid.UUID, kinds []string) ([]uuid.UUID, error)
 	CountTopicReferences(ctx context.Context, q db.Querier, ids []uuid.UUID) (int, int, error)
 	ListDeleteBlockers(ctx context.Context, q db.Querier, target DeleteTarget, id uuid.UUID) ([]RelatedObject, error)

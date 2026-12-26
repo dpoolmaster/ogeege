@@ -364,6 +364,7 @@ async function retryItem(item) {  if (item.status === 'imported' && !window.conf
   error.value = ''
   try {
     await api(`/admin/import/items/${item.id}/retry`, { method: 'POST' })
+    await loadJobs(true)
     await loadItems()
     if (card.value) {
       card.value = await api(`/admin/import/items/${card.value.item.id}`)
@@ -713,7 +714,12 @@ onUnmounted(() => {
         <tr v-for="job in displayedJobs" :key="job.id">
           <td>{{ label(kindLabels, job.kind) }}</td>
           <td>{{ label(bankLabels, job.settings?.source_bank || 'ege') }}</td>
-          <td :title="job.last_error || ''">{{ label(statusLabels, job.status) }}</td>
+          <td :title="job.last_error || ''">
+            <span class="admin-status-inline">
+              <span v-if="job.status === 'pending'" class="admin-spinner" aria-hidden="true"></span>
+              {{ label(statusLabels, job.status) }}
+            </span>
+          </td>
           <td>{{ job.processed }} / {{ job.total }}</td>
           <td>{{ job.verified }}</td>
           <td>{{ job.needs_review }}</td>
@@ -738,7 +744,12 @@ onUnmounted(() => {
   <section v-if="selectedJob" class="admin-panel">
     <h3>Элементы работы</h3>
     <p class="review-work__meta">
-      Состояние: {{ label(statusLabels, selectedJob.status) }} · обновлено: {{ formatDate(selectedJob.updated_at) }} ·
+      Состояние:
+      <span class="admin-status-inline">
+        <span v-if="selectedJob.status === 'pending'" class="admin-spinner" aria-hidden="true"></span>
+        {{ label(statusLabels, selectedJob.status) }}
+      </span>
+      · обновлено: {{ formatDate(selectedJob.updated_at) }} ·
       страница: {{ selectedJob.cursor?.page ?? 0 }}
     </p>
     <p v-if="selectedJob.status === 'running'" class="admin-notice" role="status">
@@ -796,7 +807,10 @@ onUnmounted(() => {
               <span v-else>{{ item.external_id }}</span>
             </td>
             <td>
-              {{ label(itemStatusLabels, item.status) }}
+              <span class="admin-status-inline">
+                <span v-if="item.status === 'pending'" class="admin-spinner" aria-hidden="true"></span>
+                {{ label(itemStatusLabels, item.status) }}
+              </span>
               <span v-if="item.incomplete && item.task_id" class="admin-badge admin-badge--warn" title="У созданного задания нет эталона или опубликованной рубрики">Неполное задание</span>
               <span v-else-if="item.incomplete" class="admin-badge admin-badge--staged" title="Элемент импорта ещё не стал заданием">Ещё не задание</span>
             </td>
