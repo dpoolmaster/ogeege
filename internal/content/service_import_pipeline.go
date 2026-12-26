@@ -33,8 +33,8 @@ func (s *Service) CreateImportJob(ctx context.Context, in ImportJobInput) (*Impo
 	if err != nil {
 		return nil, invalid("exam_year_id", "учебный год не найден")
 	}
-	if _, err := s.repo.GetActiveImportJob(ctx, s.db); err == nil {
-		return nil, fmt.Errorf("создать работу импорта: %w", ErrConflict)
+	if active, err := s.repo.GetActiveImportJob(ctx, s.db); err == nil {
+		return nil, fmt.Errorf("создать работу импорта: уже есть активная работа %s в состоянии %s, завершите или отмените её: %w", active.ID, active.Status, ErrConflict)
 	} else if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}

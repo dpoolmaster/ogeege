@@ -88,7 +88,7 @@ WHERE ($1::uuid IS NULL OR id > $1)
   AND ($2::text IS NULL OR status = $2)
   AND ($3::text IS NULL OR kind = $3)
   AND ($4::uuid IS NULL OR exam_year_id = $4)
-  AND (NOT $5::boolean OR needs_review > 0 OR failed > 0)
+  AND (NOT $5::boolean OR status IN ('pending', 'running', 'paused') OR needs_review > 0 OR failed > 0)
 ORDER BY id
 LIMIT $6
 `
