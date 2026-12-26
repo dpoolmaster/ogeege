@@ -48,6 +48,7 @@ const (
 	TemplateDetermineTaskTopicBranch   = "determine_task_topic_branch"
 	TemplateDetermineTaskTopicSubtopic = "determine_task_topic_subtopic"
 	TemplateDetermineTaskKim           = "determine_task_kim"
+	TemplateGenerateTaskSolution       = "generate_task_solution"
 )
 
 // Operations возвращает фиксированный список операций AI в порядке объявления.
@@ -66,6 +67,7 @@ func Operations() []string {
 		TemplateDetermineTaskTopicBranch,
 		TemplateDetermineTaskTopicSubtopic,
 		TemplateDetermineTaskKim,
+		TemplateGenerateTaskSolution,
 	}
 }
 
@@ -513,6 +515,37 @@ type DetermineTaskKimInput struct {
 type DetermineTaskKimResult struct {
 	FopCode         string
 	KimNumber       int
+	Model           string
+	TemplateID      uuid.UUID
+	TemplateVersion int
+}
+
+// GenerateTaskSolutionInput — человекочитаемые данные задания для генерации
+// эталонного решения по активному шаблону из БД.
+type GenerateTaskSolutionInput struct {
+	UserID        uuid.UUID
+	Subject       string
+	AnswerKind    string
+	TrackTitle    string
+	SubjectTitle  string
+	ExamYear      string
+	Grade         string
+	TopicPath     string
+	KimNumber     int
+	KimTitle      string
+	KimPart       int
+	KimAnswerType string
+	Difficulty    string
+	StatementMD   string
+	Options       []string
+	AnswerDisplay string
+	AnswerRules   string
+	Correction    string
+}
+
+// GenerateTaskSolutionResult — результат генерации эталонного решения.
+type GenerateTaskSolutionResult struct {
+	Content         string
 	Model           string
 	TemplateID      uuid.UUID
 	TemplateVersion int

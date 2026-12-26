@@ -126,10 +126,41 @@ func NormalizeIllustrations(contentMD string) string {
 	return out.String()
 }
 
+// NormalizeMarkup нормализует LaTeX и маркеры иллюстраций в ответе модели.
+func NormalizeMarkup(source string) string {
+	return NormalizeIllustrations(markdown.NormalizeLaTeX(source))
+}
+
 // EscapeIllustrationCaption экранирует подпись иллюстрации для alt-текста
 // Markdown-изображения.
 func EscapeIllustrationCaption(caption string) string {
 	return markdown.EscapeImageAlt(caption)
+}
+
+// IllustrationImageMarkdown формирует Markdown-изображение с экранированной
+// подписью и видимую строку-подпись под ним.
+func IllustrationImageMarkdown(caption, url string) string {
+	escaped := EscapeIllustrationCaption(caption)
+
+	return "![" + escaped + "](" + url + ")\n\n*" + escaped + "*"
+}
+
+// ReplaceIllustrationMarker заменяет маркер иллюстрации с указанным индексом
+// на replacement, сохраняя остальной текст без изменений.
+func ReplaceIllustrationMarker(contentMD string, index int, replacement string) (string, TheoryIllustration, bool) {
+	markers := ParseIllustrations(contentMD)
+	if index < 0 || index >= len(markers) {
+		return contentMD, TheoryIllustration{}, false
+	}
+	marker := markers[index]
+
+	var out strings.Builder
+	out.Grow(len(contentMD) - (marker.End - marker.Start) + len(replacement))
+	out.WriteString(contentMD[:marker.Start])
+	out.WriteString(replacement)
+	out.WriteString(contentMD[marker.End:])
+
+	return out.String(), marker, true
 }
 
 // DrawingImageURL возвращает адрес сохранённого рисунка в Markdown.

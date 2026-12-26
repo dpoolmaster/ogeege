@@ -238,6 +238,40 @@ type taskTopicFormRequest struct {
 	ReferenceSolutionMD string   `json:"reference_solution_md"`
 }
 
+type taskSolutionRequest struct {
+	ExamYearID    string              `json:"exam_year_id"`
+	KimNumberID   string              `json:"kim_number_id"`
+	TopicID       *string             `json:"topic_id"`
+	Difficulty    string              `json:"difficulty"`
+	StatementMD   string              `json:"statement_md"`
+	AnswerSpec    json.RawMessage     `json:"answer_spec"`
+	AnswerDisplay string              `json:"answer_display"`
+	Options       []taskOptionRequest `json:"options"`
+}
+
+type taskSolutionResponse struct {
+	Content string `json:"content"`
+	Model   string `json:"model,omitempty"`
+}
+
+type taskSolutionIllustrationRequest struct {
+	Kind             string  `json:"kind"`
+	Caption          string  `json:"caption"`
+	Brief            string  `json:"brief"`
+	ReplaceDrawingID *string `json:"replace_drawing_id"`
+}
+
+type taskSolutionIllustrationConfirmRequest struct {
+	ContentMD       string  `json:"content_md"`
+	Index           *int    `json:"index"`
+	SourceDrawingID *string `json:"source_drawing_id"`
+	DrawingID       string  `json:"drawing_id"`
+}
+
+type taskSolutionIllustrationConfirmResponse struct {
+	ContentMD string `json:"content_md"`
+}
+
 type determineTaskTopicResponse struct {
 	TopicID     uuid.UUID  `json:"topic_id"`
 	Code        string     `json:"code"`

@@ -82,6 +82,8 @@ type ContentAdmin interface {
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
 	GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*content.TaskTopicData, error)
 	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error)
+	BuildTaskSolutionContext(ctx context.Context, in content.TaskSolutionInput) (*content.TaskSolutionContext, error)
+	GetActiveRubric(ctx context.Context, kimNumberID, examYearID uuid.UUID) (*content.Rubric, error)
 	ListTopicFopBranches(ctx context.Context, examYearID, topicID uuid.UUID) ([]content.TopicFopBranch, error)
 	IsTopicLinkedToKim(ctx context.Context, kimNumberID, topicID uuid.UUID) (bool, error)
 	SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (*content.Task, error)
@@ -252,6 +254,11 @@ type TaskTopicDeterminer interface {
 	DetermineTaskKim(ctx context.Context, in ai.DetermineTaskKimInput) (*ai.DetermineTaskKimResult, error)
 }
 
+// TaskSolutionGenerator описывает генерацию эталонного решения через AI.
+type TaskSolutionGenerator interface {
+	GenerateTaskSolution(ctx context.Context, in ai.GenerateTaskSolutionInput) (*ai.GenerateTaskSolutionResult, error)
+}
+
 // SessionInspector описывает read-only просмотр учебных сессий для поддержки.
 type SessionInspector interface {
 	InspectSession(ctx context.Context, sessionID uuid.UUID) (*learning.SessionInspection, error)
@@ -267,6 +274,7 @@ type Service struct {
 	prompts       PromptAdmin
 	text          TextGenerator
 	topicAI       TaskTopicDeterminer
+	solutionAI    TaskSolutionGenerator
 	catalog       AICatalog
 	reviews       ReviewAdmin
 	learning      LearningAdmin
@@ -323,6 +331,11 @@ func (s *Service) SetTextGenerator(generator TextGenerator) {
 // SetTaskTopicDeterminer подключает определение темы задания через AI.
 func (s *Service) SetTaskTopicDeterminer(determiner TaskTopicDeterminer) {
 	s.topicAI = determiner
+}
+
+// SetTaskSolutionGenerator подключает генерацию эталонного решения задания.
+func (s *Service) SetTaskSolutionGenerator(generator TaskSolutionGenerator) {
+	s.solutionAI = generator
 }
 
 // SetAICatalog подключает управление каталогом AI-провайдеров и моделей.

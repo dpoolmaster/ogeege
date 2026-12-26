@@ -78,11 +78,52 @@ type TaskTopicFormSuggestion struct {
 	KimNumber   int
 }
 
-// IllustrationInput описывает запрос генерации иллюстрации для теории.
+// Источники рисунков, которые передаются инструменту рисунков.
+const (
+	IllustrationSourceTheory = "theory"
+	IllustrationSourceTask   = "task"
+)
+
+// IllustrationInput описывает запрос генерации иллюстрации.
 type IllustrationInput struct {
 	Kind    string
 	Brief   string
 	Caption string
+	Source  string
+}
+
+// TaskSolutionFormInput содержит текущие данные формы задания для генерации
+// эталонного решения без сохранения задания.
+type TaskSolutionFormInput struct {
+	ExamYearID    uuid.UUID
+	KimNumberID   uuid.UUID
+	TopicID       *uuid.UUID
+	Difficulty    content.Difficulty
+	StatementMD   string
+	AnswerSpec    json.RawMessage
+	AnswerDisplay string
+	Options       []content.TaskOptionInput
+}
+
+// TaskSolutionResult — сгенерированное эталонное решение задания.
+type TaskSolutionResult struct {
+	Content         string
+	Model           string
+	TemplateID      uuid.UUID
+	TemplateVersion int
+}
+
+// TaskSolutionIllustrationInput содержит данные маркера иллюстрации решения.
+type TaskSolutionIllustrationInput struct {
+	Kind    string
+	Caption string
+	Brief   string
+}
+
+// TaskSolutionIllustrationConfirmResult — текст решения после подтверждения
+// иллюстрации без сохранения задания.
+type TaskSolutionIllustrationConfirmResult struct {
+	ContentMD string
 }
 
 // IllustrationResult — созданный или сохранённый рисунок инструмента.

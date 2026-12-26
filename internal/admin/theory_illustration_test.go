@@ -155,7 +155,7 @@ func TestGenerateTheoryIllustrationSuccess(t *testing.T) {
 		t.Fatalf("вызовов генератора = %d, ожидалось 1", generator.calls)
 	}
 	if generator.input != (IllustrationInput{
-		Kind: "geometry", Caption: "Высота [CH]", Brief: "Треугольник ABC и высота CH.",
+		Kind: "geometry", Caption: "Высота [CH]", Brief: "Треугольник ABC и высота CH.", Source: IllustrationSourceTheory,
 	}) {
 		t.Fatalf("запрос генерации = %+v", generator.input)
 	}
@@ -498,7 +498,7 @@ func TestGenerateTheoryIllustrationForImage(t *testing.T) {
 
 	t.Run("перегенерация уже вставленного рисунка", func(t *testing.T) {
 		service, contentAdmin, generator, repo := newService(t)
-		payload := IllustrationInput{Kind: "chart", Caption: "Новая диаграмма", Brief: "Столбцы по классам"}
+		payload := IllustrationInput{Kind: "chart", Caption: "Новая диаграмма", Brief: "Столбцы по классам", Source: IllustrationSourceTheory}
 
 		result, err := service.GenerateTheoryIllustrationForImage(context.Background(), methodist, theoryID, oldID, payload, nil)
 		if err != nil {
@@ -718,7 +718,7 @@ func TestTheoryIllustrationHandler(t *testing.T) {
 			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 		}
 		if generator.calls != 1 || generator.input != (IllustrationInput{
-			Kind: "chart", Caption: "Диаграмма", Brief: "Столбцы по классам",
+			Kind: "chart", Caption: "Диаграмма", Brief: "Столбцы по классам", Source: IllustrationSourceTheory,
 		}) {
 			t.Fatalf("запрос генерации = %+v, вызовов %d", generator.input, generator.calls)
 		}

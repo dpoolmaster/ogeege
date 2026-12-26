@@ -5,6 +5,7 @@ import { api } from '../api'
 import Editor from '../components/Editor.vue'
 import ErrorToast from '../components/ErrorToast.vue'
 import MarkdownView from '../components/MarkdownView.vue'
+import SolutionIllustrations from '../components/SolutionIllustrations.vue'
 import { kimNumberLabel } from '../labels'
 import { loadAllTopics, topicOptionLabel } from '../topics'
 
@@ -97,6 +98,13 @@ const formTopicBusy = ref(false)
 const formTopicError = ref('')
 const formTopicHint = ref('')
 let formTopicRequestSeq = 0
+const solutionGenerating = ref(false)
+const solutionError = ref('')
+const solutionHint = ref('')
+const pendingSolution = ref(null)
+const solutionIllustrationsBusy = ref(false)
+const solutionIllustrationsRef = ref(null)
+let solutionRequestSeq = 0
 
 const statusLabels = {
   draft: 'Черновик',
@@ -435,6 +443,20 @@ const canDetermineFormTopic = computed(
   () => !!form.exam_year_id && !!(form.statement_md || '').trim(),
 )
 
+const solutionAvailability = computed(() => {
+  if (!form.exam_year_id) return 'Выберите учебный год, чтобы сгенерировать решение.'
+  if (!form.kim_number_id) return 'Выберите номер КИМ, чтобы сгенерировать решение.'
+  if (!form.topic_id) return 'Выберите тему задания, чтобы сгенерировать решение.'
+  if (!(form.statement_md || '').trim()) return 'Заполните условие задания, чтобы сгенерировать решение.'
+  return ''
+})
+
+const canGenerateSolution = computed(() => !solutionAvailability.value)
+
+const saveDisabled = computed(
+  () => formUploading.value || solutionGenerating.value || solutionIllustrationsBusy.value,
+)
+
 const reassignKimNumbers = computed(() => {
   if (!reassign.exam_year_id) return kimNumbers.value
   return kimNumbers.value.filter((number) => number.exam_year_id === reassign.exam_year_id)
@@ -535,6 +557,93 @@ function onFormYearChange() {
   form.topic_id = ''
   formTopicError.value = ''
   formTopicHint.value = ''
+}
+
+function solutionRequestPayload() {
+  return {
+    exam_year_id: form.exam_year_id,
+    kim_number_id: form.kim_number_id,
+    topic_id: form.topic_id || null,
+    difficulty: form.difficulty,
+    statement_md: form.statement_md,
+    answer_spec: buildAnswerSpec(),
+    answer_display: form.answer_display,
+    options: form.options.map((option) => ({
+      id: option.id,
+      position: option.position,
+      content_md: option.content_md,
+      is_correct: option.is_correct
+    }))
+  }
+}
+
+function resetSolutionState() {
+  solutionRequestSeq += 1
+  solutionGenerating.value = false
+  solutionError.value = ''
+  solutionHint.value = ''
+  pendingSolution.value = null
+}
+
+async function generateSolution() {
+  if (
+    !canGenerateSolution.value ||
+    solutionGenerating.value ||
+    solutionIllustrationsBusy.value ||
+    formUploading.value
+  ) {
+    return
+  }
+  const seq = ++solutionRequestSeq
+  solutionError.value = ''
+  solutionHint.value = ''
+  pendingSolution.value = null
+  const payload = solutionRequestPayload()
+  const snapshot = JSON.stringify(payload)
+  solutionGenerating.value = true
+  try {
+    const data = await api('/admin/tasks/solution', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+    if (
+      seq !== solutionRequestSeq ||
+      !dialog.value?.open ||
+      JSON.stringify(solutionRequestPayload()) !== snapshot
+    ) {
+      return
+    }
+    const content = (data.content || '').trim()
+    if (!content) {
+      solutionError.value = 'Модель вернула пустой ответ.'
+      return
+    }
+    if ((form.reference_solution_md || '').trim()) {
+      pendingSolution.value = { content }
+    } else {
+      form.reference_solution_md = content
+      solutionHint.value = 'Решение вставлено в поле «Эталонное решение». Задание не сохранено — проверьте текст перед сохранением.'
+    }
+  } catch (err) {
+    if (seq !== solutionRequestSeq || !dialog.value?.open) return
+    solutionError.value = err?.fields?.reference_solution_md || err?.message || 'Не удалось сгенерировать решение'
+  } finally {
+    if (seq === solutionRequestSeq) {
+      solutionGenerating.value = false
+    }
+  }
+}
+
+function applyPendingSolution() {
+  if (!pendingSolution.value) return
+  form.reference_solution_md = pendingSolution.value.content
+  pendingSolution.value = null
+  solutionHint.value = 'Прежний текст эталона заменён. Задание не сохранено — проверьте решение перед сохранением.'
+}
+
+function cancelPendingSolution() {
+  pendingSolution.value = null
+  solutionHint.value = 'Замена отменена: прежний текст эталона сохранён.'
 }
 
 async function determineFormTopic() {
@@ -806,6 +915,8 @@ function openDialog() {
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
+  resetSolutionState()
+  solutionIllustrationsBusy.value = false
   dialog.value?.showModal()
   editorOpen.value = true
   formSnapshot.value = snapshotForm()
@@ -834,6 +945,10 @@ function onCancel(event) {
 }
 
 function onDialogClose() {
+  solutionRequestSeq += 1
+  solutionIllustrationsRef.value?.clearPreviews?.()
+  resetSolutionState()
+  solutionIllustrationsBusy.value = false
   editorOpen.value = false
   editorUploads.statement = false
   editorUploads.reference = false
@@ -1086,7 +1201,7 @@ function buildPayload() {
 }
 
 async function save() {
-  if (formUploading.value) {
+  if (saveDisabled.value) {
     return
   }
   formError.value = ''
@@ -1632,15 +1747,58 @@ onMounted(async () => {
                 <span>Эталонное решение</span>
                 <span>Предпросмотр</span>
               </div>
+              <div class="admin-solution-actions">
+                <button
+                  type="button"
+                  :disabled="!canGenerateSolution || solutionGenerating || solutionIllustrationsBusy || formUploading"
+                  :aria-busy="solutionGenerating"
+                  :title="solutionAvailability || 'Сгенерировать эталонное решение по текущим данным формы'"
+                  @click="generateSolution"
+                >
+                  {{ solutionGenerating ? 'Генерация...' : 'Сгенерировать решение' }}
+                </button>
+                <span v-if="solutionAvailability" class="admin-hint">{{ solutionAvailability }}</span>
+                <span v-else-if="formUploading" class="admin-hint">Дождитесь окончания загрузки изображений.</span>
+                <span v-else-if="solutionIllustrationsBusy" class="admin-hint" role="status">
+                  Дождитесь завершения генерации иллюстраций.
+                </span>
+                <span v-else class="admin-hint">Использует текущие данные формы и не сохраняет задание.</span>
+              </div>
+              <p v-if="solutionGenerating" class="admin-hint" role="status" aria-live="polite">
+                Запрос к AI выполняется...
+              </p>
+              <p v-if="solutionError" class="admin-error" role="alert">{{ solutionError }}</p>
+              <p v-if="solutionHint" class="admin-success" role="status">{{ solutionHint }}</p>
+              <div
+                v-if="pendingSolution"
+                class="admin-solution-confirm"
+                role="alertdialog"
+                aria-label="Подтверждение замены эталонного решения"
+                aria-live="assertive"
+              >
+                <p>Поле «Эталонное решение» уже заполнено. Заменить прежний текст новым решением?</p>
+                <div class="admin-actions">
+                  <button type="button" @click="applyPendingSolution">Заменить</button>
+                  <button type="button" class="secondary" @click="cancelPendingSolution">Отмена</button>
+                </div>
+              </div>
               <div class="admin-pair__solution-editor">
                 <Editor
                   v-if="editorOpen"
                   v-model="form.reference_solution_md"
+                  :disabled="solutionGenerating || solutionIllustrationsBusy"
                   upload-url="/admin/tasks/images"
                   @uploading="onEditorUploading('reference', $event)"
                   @error="onEditorError"
                 />
               </div>
+              <SolutionIllustrations
+                v-if="editorOpen"
+                ref="solutionIllustrationsRef"
+                v-model="form.reference_solution_md"
+                :disabled="solutionGenerating"
+                @busy="solutionIllustrationsBusy = $event"
+              />
             </div>
           </div>
           <div class="admin-field answer-spec">
@@ -1826,8 +1984,12 @@ onMounted(async () => {
 
       <footer class="task-dialog__footer">
         <button type="button" class="secondary" @click="requestClose">Отмена</button>
-        <button type="submit" form="task-form" :disabled="formUploading">
-          {{ formUploading ? 'Загрузка...' : 'Сохранить' }}
+        <button type="submit" form="task-form" :disabled="saveDisabled">
+          {{
+            formUploading
+              ? 'Загрузка...'
+              : (solutionGenerating || solutionIllustrationsBusy ? 'Дождитесь генерации...' : 'Сохранить')
+          }}
         </button>
       </footer>
     </article>

@@ -252,6 +252,7 @@ func run() error {
 	adminService.SetSessionInspector(learningService)
 	adminService.SetTextGenerator(aiService)
 	adminService.SetTaskTopicDeterminer(aiService)
+	adminService.SetTaskSolutionGenerator(aiService)
 	adminService.SetAICatalog(aiService)
 	learningHandler := learning.NewHandler(learningService, csrf, logger, cfg.App.BrandName)
 	sessionWorker := learning.NewWorker(learningService, sessionDeadlineCheck, logger)
@@ -723,7 +724,7 @@ type theoryIllustrationAdapter struct {
 // инструмента в ошибки, понятные административному API.
 func (a theoryIllustrationAdapter) GenerateIllustration(ctx context.Context, in admin.IllustrationInput, userID uuid.UUID) (*admin.IllustrationResult, error) {
 	result, err := a.tools.GenerateDrawing(ctx, tools.GenerateInput{
-		Kind: in.Kind, Brief: in.Brief, Caption: in.Caption, Source: tools.SourceTheory,
+		Kind: in.Kind, Brief: in.Brief, Caption: in.Caption, Source: in.Source,
 	}, userID)
 	if err != nil {
 		switch {
@@ -817,6 +818,10 @@ func routeWriteLimits(cfg *config.Config) map[string]time.Duration {
 		"/api/admin/tools/drawings": drawingWriteLimit(cfg.AI, cfg.MPost),
 		// Превью иллюстрации теории тоже синхронно ждёт модель и MetaPost.
 		"/api/admin/theory/:id/illustrations": drawingWriteLimit(cfg.AI, cfg.MPost),
+		// Генерация эталонного решения ждёт модель, а автоповтор — ещё один вызов.
+		"/api/admin/tasks/solution": aiWriteLimit(cfg.AI) * 2,
+		// Иллюстрация решения задания синхронно ждёт модель и MetaPost.
+		"/api/admin/tasks/solution/illustrations": drawingWriteLimit(cfg.AI, cfg.MPost),
 	}
 }
 

@@ -1060,3 +1060,9 @@ func validateReferenceSolution(source string) error {
 
 	return nil
 }
+
+// ValidateReferenceSolution проверяет разметку формул эталонного решения по
+// тем же правилам, что и сохранение задания.
+func ValidateReferenceSolution(source string) error {
+	return validateReferenceSolution(source)
+}

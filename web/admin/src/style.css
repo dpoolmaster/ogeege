@@ -1417,6 +1417,44 @@ body {
   margin-top: 0;
 }
 
+.admin-solution-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.admin-solution-actions button {
+  width: auto;
+  margin: 0;
+  align-self: center;
+}
+
+.admin-solution-actions .admin-hint {
+  margin: 0;
+}
+
+.admin-solution-confirm {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-card-background-color);
+}
+
+.admin-solution-confirm p {
+  margin: 0 0 0.5rem;
+}
+
+.admin-solution-confirm button {
+  width: auto;
+  margin: 0;
+}
+
+.task-dialog__body .admin-form .solution-illustrations {
+  margin: 0;
+}
+
 @media (max-width: 900px) {
   .admin-pair__solution-labels {
     grid-template-columns: minmax(0, 1fr);

@@ -12,8 +12,26 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 57 {
-		t.Fatalf("версия = %d, ожидалась 57", version)
+	if version != 58 {
+		t.Fatalf("версия = %d, ожидалась 58", version)
+	}
+}
+
+func TestGenerateTaskSolutionMigrationRoute(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000058_ai_generate_task_solution.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	if !strings.Contains(string(up), "'generate_task_solution'") || !strings.Contains(string(up), "'standard'") {
+		t.Fatalf("UP-миграция не добавляет маршрут generate_task_solution: %s", up)
+	}
+	down, err := fs.ReadFile(FS, "000058_ai_generate_task_solution.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.operation_routes") ||
+		!strings.Contains(string(down), "'generate_task_solution'") {
+		t.Fatalf("DOWN-миграция не удаляет маршрут: %s", down)
 	}
 }
 
@@ -149,6 +167,7 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "fop-node-topics-topic-code", file: "000051_fop_node_topics_topic_code.up.sql", allowed: map[string]bool{"content": true}},
 		{name: "ai-model-routing", file: "000052_ai_model_routing.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "ai-determine-task-topic", file: "000053_ai_determine_task_topic.up.sql", allowed: map[string]bool{"ai": true}},
+		{name: "ai-generate-task-solution", file: "000058_ai_generate_task_solution.up.sql", allowed: map[string]bool{"ai": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

@@ -10,7 +10,6 @@ import (
 
 	"oge-ege/internal/ai"
 	"oge-ege/internal/content"
-	"oge-ege/internal/shared/markdown"
 )
 
 const theoryRetryInstruction = "\n\n### Исправление разметки формул\n\n" +
@@ -21,7 +20,7 @@ const theoryRetryInstruction = "\n\n### Исправление разметки 
 
 // normalizeTheoryText нормализует разметку иллюстраций и LaTeX в ответе модели.
 func normalizeTheoryText(source string) string {
-	return content.NormalizeIllustrations(markdown.NormalizeLaTeX(source))
+	return content.NormalizeMarkup(source)
 }
 
 // generateTheoryText отправляет промпт теории в модель, нормализует ответ и

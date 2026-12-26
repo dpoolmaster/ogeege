@@ -47,6 +47,8 @@ func TestRouteWriteLimits(t *testing.T) {
 	paths := []string{
 		"/api/admin/tools/drawings",
 		"/api/admin/theory/:id/illustrations",
+		"/api/admin/tasks/solution",
+		"/api/admin/tasks/solution/illustrations",
 	}
 	for _, path := range paths {
 		limit, ok := limits[path]

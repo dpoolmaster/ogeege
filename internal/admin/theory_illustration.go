@@ -52,7 +52,7 @@ func (s *Service) GenerateTheoryIllustration(
 	}
 
 	return s.generateIllustrationPreview(ctx, actor, theory, IllustrationInput{
-		Kind: marker.Kind, Brief: marker.Brief, Caption: marker.Caption,
+		Kind: marker.Kind, Brief: marker.Brief, Caption: marker.Caption, Source: IllustrationSourceTheory,
 	}, replaceDrawingID)
 }
 
@@ -84,6 +84,7 @@ func (s *Service) GenerateTheoryIllustrationForImage(
 	in.Kind = strings.TrimSpace(in.Kind)
 	in.Caption = strings.TrimSpace(in.Caption)
 	in.Brief = strings.TrimSpace(in.Brief)
+	in.Source = IllustrationSourceTheory
 	if in.Kind == "" || in.Caption == "" || in.Brief == "" {
 		return nil, &content.ValidationError{
 			Field: "illustration", Message: "у иллюстрации не заполнены вид, подпись или описание",
@@ -178,12 +179,15 @@ func (s *Service) ConfirmTheoryIllustration(
 		return nil, fmt.Errorf("%w: инструмент рисунков не вернул адрес", ErrIllustrationFailed)
 	}
 
-	caption := content.EscapeIllustrationCaption(marker.Caption)
 	// Подпись остаётся в alt-тексте изображения для доступности и дублируется
 	// отдельной строкой под рисунком: Markdown сам по себе не выводит alt
 	// визуально, а методист и ученик должны видеть подпись из маркера.
-	imageMarkdown := "![" + caption + "](" + drawing.URL + ")\n\n*" + caption + "*"
-	newContent := theory.ContentMD[:marker.Start] + imageMarkdown + theory.ContentMD[marker.End:]
+	newContent, _, replaced := content.ReplaceIllustrationMarker(
+		theory.ContentMD, index, content.IllustrationImageMarkdown(marker.Caption, drawing.URL),
+	)
+	if !replaced {
+		return nil, &content.ValidationError{Field: "index", Message: "маркер иллюстрации не найден"}
+	}
 
 	updatedBy := actor.ID
 	updated, err := s.content.UpdateTheory(ctx, id, content.TheoryInput{

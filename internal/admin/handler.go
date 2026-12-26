@@ -92,6 +92,9 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/tasks/images", h.uploadTaskImage)
 	group.DELETE("/tasks/images", h.deleteTaskImage)
 	group.POST("/tasks/determine-topic", h.determineTaskTopicForm)
+	group.POST("/tasks/solution", h.generateTaskSolution)
+	group.POST("/tasks/solution/illustrations", h.generateTaskSolutionIllustration)
+	group.POST("/tasks/solution/illustrations/confirm", h.confirmTaskSolutionIllustration)
 	group.GET("/tasks/:id", h.getTask)
 	group.PATCH("/tasks/:id", h.updateTask)
 	group.DELETE("/tasks/:id", h.deleteTask)
@@ -1435,6 +1438,147 @@ func (h *Handler) determineTaskTopicForm(c *gin.Context) {
 		TopicID: suggestion.TopicID, Code: suggestion.Code, Title: suggestion.Title, Model: suggestion.Model,
 		KimNumberID: suggestion.KimNumberID, KimNumber: suggestion.KimNumber,
 	})
+}
+
+func (h *Handler) generateTaskSolution(c *gin.Context) {
+	var req taskSolutionRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	examYearID, ok := h.parseUUIDField(c, "exam_year_id", req.ExamYearID)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(req.KimNumberID) == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"kim_number_id": "номер КИМ обязателен"})
+		return
+	}
+	kimNumberID, ok := h.parseUUIDField(c, "kim_number_id", req.KimNumberID)
+	if !ok {
+		return
+	}
+	if req.TopicID == nil || strings.TrimSpace(*req.TopicID) == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"topic_id": "тема обязательна"})
+		return
+	}
+	topicID, ok := h.parseUUIDField(c, "topic_id", *req.TopicID)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(req.StatementMD) == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"statement_md": "условие задания обязательно"})
+		return
+	}
+	options, ok := h.taskOptions(c, req.Options, false)
+	if !ok {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.GenerateTaskSolution(c.Request.Context(), actor, TaskSolutionFormInput{
+		ExamYearID:    examYearID,
+		KimNumberID:   kimNumberID,
+		TopicID:       &topicID,
+		Difficulty:    content.Difficulty(req.Difficulty),
+		StatementMD:   req.StatementMD,
+		AnswerSpec:    req.AnswerSpec,
+		AnswerDisplay: req.AnswerDisplay,
+		Options:       options,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, taskSolutionResponse{Content: result.Content, Model: result.Model})
+}
+
+func (h *Handler) generateTaskSolutionIllustration(c *gin.Context) {
+	var req taskSolutionIllustrationRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	var replaceDrawingID *uuid.UUID
+	if req.ReplaceDrawingID != nil && strings.TrimSpace(*req.ReplaceDrawingID) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*req.ReplaceDrawingID))
+		if err != nil {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+				"replace_drawing_id": "некорректный идентификатор рисунка",
+			})
+			return
+		}
+		replaceDrawingID = &parsed
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.GenerateTaskSolutionIllustration(c.Request.Context(), actor, TaskSolutionIllustrationInput{
+		Kind: req.Kind, Caption: req.Caption, Brief: req.Brief,
+	}, replaceDrawingID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, theoryIllustrationGenerateResponse{
+		DrawingID: result.DrawingID,
+		URL:       result.URL,
+		Kind:      result.Kind,
+		Caption:   result.Caption,
+	})
+}
+
+func (h *Handler) confirmTaskSolutionIllustration(c *gin.Context) {
+	var req taskSolutionIllustrationConfirmRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	sourceDrawingID, hasSource := parseOptionalUUIDField(req.SourceDrawingID)
+	if req.SourceDrawingID != nil && strings.TrimSpace(*req.SourceDrawingID) != "" && !hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"source_drawing_id": "некорректный идентификатор рисунка",
+		})
+		return
+	}
+	if req.Index == nil && !hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите индекс маркера иллюстрации или исходный рисунок",
+		})
+		return
+	}
+	if req.Index != nil && hasSource {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"index": "укажите либо индекс маркера, либо исходный рисунок",
+		})
+		return
+	}
+	drawingID, err := uuid.Parse(strings.TrimSpace(req.DrawingID))
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{
+			"drawing_id": "некорректный идентификатор рисунка",
+		})
+		return
+	}
+	var sourcePtr *uuid.UUID
+	if hasSource {
+		sourcePtr = &sourceDrawingID
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.ConfirmTaskSolutionIllustration(
+		c.Request.Context(), actor, req.ContentMD, req.Index, sourcePtr, drawingID,
+	)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, taskSolutionIllustrationConfirmResponse{ContentMD: result.ContentMD})
 }
 
 func (h *Handler) acceptTaskTopic(c *gin.Context) {
