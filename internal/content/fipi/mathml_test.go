@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/html"
+
+	"oge-ege/internal/shared/markdown"
 )
 
 func parseMath(t *testing.T, source string) *html.Node {
@@ -47,6 +49,26 @@ func TestConvertMathML(t *testing.T) {
 		{name: "градус размечен как mi", source: `<m:math><m:mn>64</m:mn><m:mi>°</m:mi></m:math>`, want: `64^\circ`},
 		{name: "градусы в одном mi", source: `<m:math><m:mi>90°</m:mi></m:math>`, want: `90^\circ`},
 		{name: "градусы цельсия в mi", source: `<m:math><m:mi>°C</m:mi></m:math>`, want: `^\circ C`},
+		{
+			name:   "система неравенств",
+			source: systemOfInequalitiesMathML,
+			want:   `\begin{cases}2x-3<0\\5-x\ge 0\end{cases}`,
+		},
+		{
+			name:   "таблица с выравниванием колонок",
+			source: matrixMathML,
+			want:   `\begin{array}{lc}1&2\\3&4\end{array}`,
+		},
+		{
+			name:   "таблица без выравнивания",
+			source: `<m:math><m:mtable><m:mtr><m:mtd><m:mn>1</m:mn></m:mtd><m:mtd><m:mn>2</m:mn></m:mtd></m:mtr><m:mtr><m:mtd><m:mn>3</m:mn></m:mtd><m:mtd><m:mn>4</m:mn></m:mtd></m:mtr></m:mtable></m:math>`,
+			want:   `\begin{array}{cc}1&2\\3&4\end{array}`,
+		},
+		{
+			name:   "одиночные фигурные скобки",
+			source: `<m:math><m:mo>{</m:mo><m:mi>x</m:mi><m:mo>}</m:mo></m:math>`,
+			want:   `\{x\}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -57,6 +79,38 @@ func TestConvertMathML(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Fatalf("получено %q, ожидалось %q", got, tt.want)
+			}
+		})
+	}
+}
+
+const systemOfInequalitiesMathML = `<m:math><m:mstyle><m:semantics><m:mrow><m:mrow>
+    <m:mo>{</m:mo>
+    <m:mtable columnalign="left">
+      <m:mtr><m:mtd><m:mn>2</m:mn><m:mi>x</m:mi><m:mo>−</m:mo><m:mn>3</m:mn><m:mo>&lt;</m:mo><m:mn>0</m:mn></m:mtd></m:mtr>
+      <m:mtr><m:mtd><m:mn>5</m:mn><m:mo>−</m:mo><m:mi>x</m:mi><m:mo>≥</m:mo><m:mn>0</m:mn></m:mtd></m:mtr>
+    </m:mtable>
+  </m:mrow></m:mrow><m:annotation>TeX</m:annotation></m:semantics></m:mstyle></m:math>`
+
+const matrixMathML = `<m:math><m:mtable columnalign="left center"><m:mtr><m:mtd><m:mn>1</m:mn></m:mtd><m:mtd><m:mn>2</m:mn></m:mtd></m:mtr><m:mtr><m:mtd><m:mn>3</m:mn></m:mtd><m:mtd><m:mn>4</m:mn></m:mtd></m:mtr></m:mtable></m:math>`
+
+func TestConvertMathMLTablePassesValidateFormulas(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{name: "система неравенств", source: systemOfInequalitiesMathML},
+		{name: "таблица", source: matrixMathML},
+		{name: "одиночные скобки", source: `<m:math><m:mo>{</m:mo><m:mi>x</m:mi><m:mo>}</m:mo></m:math>`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			formula, err := ConvertMathML(parseMath(t, tt.source))
+			if err != nil {
+				t.Fatalf("конвертировать: %v", err)
+			}
+			if err := markdown.ValidateFormulas("$" + formula + "$"); err != nil {
+				t.Fatalf("проверить формулу %q: %v", formula, err)
 			}
 		})
 	}

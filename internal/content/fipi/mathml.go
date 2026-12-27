@@ -67,6 +67,8 @@ func convertNode(node *html.Node) (string, error) {
 		return `\,`, nil
 	case "mfenced":
 		return convertFenced(node)
+	case "mtable":
+		return convertTable(node)
 	case "annotation", "annotation-xml":
 		return "", nil
 	default:
@@ -76,15 +78,32 @@ func convertNode(node *html.Node) (string, error) {
 
 func convertChildren(node *html.Node) (string, error) {
 	var builder strings.Builder
-	for child := node.FirstChild; child != nil; child = child.NextSibling {
+	for child := node.FirstChild; child != nil; {
+		if isOpeningBrace(child) {
+			if table := nextElementSibling(child); table != nil && mathTag(table.Data) == "mtable" {
+				rows, err := convertTableRows(table)
+				if err != nil {
+					return "", err
+				}
+				builder.WriteString(`\begin{cases}` + rows + `\end{cases}`)
+				child = table.NextSibling
+				continue
+			}
+		}
+
 		part, err := convertNode(child)
 		if err != nil {
 			return "", err
 		}
 		builder.WriteString(part)
+		child = child.NextSibling
 	}
 
 	return builder.String(), nil
+}
+
+func isOpeningBrace(node *html.Node) bool {
+	return node.Type == html.ElementNode && mathTag(node.Data) == "mo" && strings.TrimSpace(textContent(node)) == "{"
 }
 
 func convertSemantics(node *html.Node) (string, error) {
@@ -313,6 +332,84 @@ func convertFenced(node *html.Node) (string, error) {
 	return open + inner + close, nil
 }
 
+func convertTable(node *html.Node) (string, error) {
+	columns := countTableColumns(node)
+	spec := tableColumnSpec(attrValue(node, "columnalign"), columns)
+	rows, err := convertTableRows(node)
+	if err != nil {
+		return "", err
+	}
+
+	return `\begin{array}{` + spec + `}` + rows + `\end{array}`, nil
+}
+
+func convertTableRows(node *html.Node) (string, error) {
+	var rows []string
+	for _, row := range elementChildren(node) {
+		if mathTag(row.Data) != "mtr" {
+			return "", fmt.Errorf("неподдержанная конструкция MathML: <%s> в mtable", row.Data)
+		}
+		var cells []string
+		for _, cell := range elementChildren(row) {
+			if mathTag(cell.Data) != "mtd" {
+				return "", fmt.Errorf("неподдержанная конструкция MathML: <%s> в mtr", cell.Data)
+			}
+			value, err := convertChildren(cell)
+			if err != nil {
+				return "", err
+			}
+			cells = append(cells, strings.TrimSpace(value))
+		}
+		rows = append(rows, strings.Join(cells, "&"))
+	}
+
+	return strings.Join(rows, `\\`), nil
+}
+
+func countTableColumns(node *html.Node) int {
+	columns := 0
+	for _, row := range elementChildren(node) {
+		if mathTag(row.Data) != "mtr" {
+			continue
+		}
+		count := 0
+		for _, cell := range elementChildren(row) {
+			if mathTag(cell.Data) == "mtd" {
+				count++
+			}
+		}
+		if count > columns {
+			columns = count
+		}
+	}
+	if columns == 0 {
+		return 1
+	}
+
+	return columns
+}
+
+func tableColumnSpec(columnalign string, columns int) string {
+	alignments := strings.Fields(columnalign)
+	var builder strings.Builder
+	for i := 0; i < columns; i++ {
+		column := "c"
+		if i < len(alignments) {
+			switch alignments[i] {
+			case "left":
+				column = "l"
+			case "center":
+				column = "c"
+			case "right":
+				column = "r"
+			}
+		}
+		builder.WriteString(column)
+	}
+
+	return builder.String()
+}
+
 func elementChildren(node *html.Node) []*html.Node {
 	var children []*html.Node
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -427,6 +524,8 @@ var operatorMap = map[string]string{
 	"∪":  `\cup `,
 	"∠":  `\angle `,
 	"°C": `^\circ C`,
+	"{":  `\{`,
+	"}":  `\}`,
 }
 
 var accentMap = map[string]string{
