@@ -222,6 +222,14 @@ type ImportQueueItem struct {
 	UpdatedAt       time.Time
 }
 
+// ImportItemMappingInput содержит ручную правку сопоставления элемента
+// импорта: тип ответа, номер КИМ и тему.
+type ImportItemMappingInput struct {
+	AnswerType  string
+	KimNumberID uuid.UUID
+	TopicID     *uuid.UUID
+}
+
 // ExternalTask — снимок задания внешнего источника решений.
 type ExternalTask struct {
 	ID          uuid.UUID

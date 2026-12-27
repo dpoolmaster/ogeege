@@ -108,7 +108,7 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 	if err != nil {
 		return nil, invalid("answer_spec", "некорректные правила проверки ответа")
 	}
-	if (kind == string(AnswerTypeExtended)) != (kim.AnswerType == AnswerTypeExtended) {
+	if !AnswerTypeCompatible(kind, kim.AnswerType) {
 		return nil, invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
 	}
 	if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {

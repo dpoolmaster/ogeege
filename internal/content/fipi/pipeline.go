@@ -235,7 +235,7 @@ func (p *Pipeline) fillBatch(ctx context.Context, job *content.ImportJob) (bool,
 // match сначала определяет номер КИМ по связям тем, а при их отсутствии —
 // по номеру задания из внешнего банка решений (sdamgia).
 func (p *Pipeline) match(ctx context.Context, job *content.ImportJob, item content.ImportQueueItem) (MatchResult, error) {
-	result, err := p.matcher.Match(ctx, job.ExamYearID, item.KesCodes, item.Difficulty)
+	result, err := p.matcher.Match(ctx, job.ExamYearID, item.KesCodes, item.Difficulty, item.AnswerType)
 	if err != nil || result.Matched() || p.positions == nil {
 		return result, err
 	}
@@ -249,7 +249,7 @@ func (p *Pipeline) match(ctx context.Context, job *content.ImportJob, item conte
 		return withMatchNote(result, "банк решений не определил номер задания"), nil
 	}
 
-	resolved, err := p.matcher.MatchWithNumber(ctx, job.ExamYearID, item.KesCodes, item.Difficulty, number)
+	resolved, err := p.matcher.MatchWithNumber(ctx, job.ExamYearID, item.KesCodes, item.Difficulty, number, item.AnswerType)
 	if err != nil {
 		return result, err
 	}

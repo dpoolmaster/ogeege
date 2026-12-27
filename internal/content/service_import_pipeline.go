@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
 )
 
@@ -141,8 +142,11 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 	if err != nil {
 		return nil, err
 	}
-	if item.Status != ImportItemNeedsReview && item.Status != ImportItemFailed && item.Status != ImportItemImported && item.Status != ImportItemDuplicate {
-		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке, с ошибкой, дубликатов и импортированных черновиков")
+	retryable := item.Status == ImportItemNeedsReview || item.Status == ImportItemFailed ||
+		item.Status == ImportItemImported || item.Status == ImportItemDuplicate ||
+		(item.Status == ImportItemVerified && item.TaskID == nil)
+	if !retryable {
+		return nil, invalid("status", "повторная обработка доступна только для элементов на проверке, с ошибкой, дубликатов, импортированных черновиков и подтверждённых без задания")
 	}
 	previous := item.Status
 	now := s.clock.Now()
@@ -186,7 +190,7 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 		if job.Failed > 0 {
 			job.Failed--
 		}
-	case ImportItemImported:
+	case ImportItemImported, ImportItemVerified:
 		if job.Verified > 0 {
 			job.Verified--
 		}
@@ -474,24 +478,104 @@ func (s *Service) DailyLimitReached(ctx context.Context, job *ImportJob) (bool, 
 	return false, ""
 }
 
-// ConfirmImportItemAnswer вручную подтверждает ответ элемента и создаёт из него
-// задание. Нужен для случаев, когда ответ не удаётся подтвердить ни источником,
-// ни AI: без этого элемент навсегда остаётся в «Требует проверки».
-func (s *Service) ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID, answer string, actor *uuid.UUID) (*ImportQueueItem, error) {
-	item, err := s.repo.GetImportItem(ctx, s.db, itemID)
+// UpdateImportItemMapping исправляет тип ответа, номер КИМ и тему элемента
+// импорта до создания задания. Связь выбранной темы с номером КИМ гарантируется.
+func (s *Service) UpdateImportItemMapping(ctx context.Context, id uuid.UUID, in ImportItemMappingInput) (*ImportQueueItem, error) {
+	item, err := s.repo.GetImportItem(ctx, s.db, id)
 	if err != nil {
 		return nil, err
 	}
 	if item.TaskID != nil {
-		return item, nil
+		return nil, invalid("mapping", "у элемента уже есть задание — редактируйте его в разделе «Задания»")
 	}
+	switch item.Status {
+	case ImportItemNeedsReview, ImportItemMapped, ImportItemAwaitingAnswer, ImportItemVerified:
+	default:
+		return nil, invalid("status", "сопоставление можно исправить только до создания задания: у элемента на проверке, сопоставленного, ожидающего ответа или подтверждённого")
+	}
+
+	answerType := strings.TrimSpace(in.AnswerType)
+	switch answerType {
+	case string(AnswerTypeShort), string(AnswerTypeExtended), "choice":
+	default:
+		return nil, invalid("answer_type", "неизвестный тип ответа")
+	}
+	if in.TopicID == nil {
+		return nil, invalid("topic_id", "тема обязательна")
+	}
+
+	kim, err := s.repo.GetKimNumber(ctx, s.db, in.KimNumberID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, invalid("kim_number_id", "номер КИМ не найден")
+		}
+		return nil, fmt.Errorf("прочитать номер КИМ: %w", err)
+	}
+	if kim.ExamYearID != item.ExamYearID {
+		return nil, invalid("kim_number_id", "номер КИМ принадлежит другому учебному году")
+	}
+	if !AnswerTypeCompatible(answerType, kim.AnswerType) {
+		return nil, invalid("answer_type", "тип ответа задания не соответствует типу ответа номера КИМ")
+	}
+
+	year, err := s.repo.GetExamYear(ctx, s.db, item.ExamYearID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, invalid("exam_year_id", "учебный год не найден")
+		}
+		return nil, fmt.Errorf("прочитать учебный год: %w", err)
+	}
+	topic, err := s.repo.GetTopic(ctx, s.db, *in.TopicID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, invalid("topic_id", "тема не найдена")
+		}
+		return nil, fmt.Errorf("прочитать тему: %w", err)
+	}
+	if topic.ExamID != year.ExamID {
+		return nil, invalid("topic_id", "тема принадлежит другому треку")
+	}
+	if topic.NodeType == NodeSection {
+		return nil, invalid("topic_id", "раздел не может быть темой задания")
+	}
+
+	item.AnswerType = answerType
+	item.KimNumberID = &kim.ID
+	item.TopicID = &topic.ID
+	item.MaxPrimaryScore = float64(kim.MaxPrimaryScore)
+	item.UpdatedAt = s.clock.Now()
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		if err := s.repo.EnsureKimTopic(ctx, q, kim.ID, topic.ID, 1); err != nil {
+			return fmt.Errorf("связать тему с номером КИМ: %w", err)
+		}
+		return s.repo.UpdateImportItem(ctx, q, item)
+	}); err != nil {
+		return nil, err
+	}
+
+	return item, nil
+}
+
+// ConfirmImportItemAnswer вручную подтверждает ответ элемента и создаёт из него
+// задание. Нужен для случаев, когда ответ не удаётся подтвердить ни источником,
+// ни AI: без этого элемент навсегда остаётся в «Требует проверки».
+func (s *Service) ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID, answer string, actor *uuid.UUID) (*ImportQueueItem, error) {
+	stored, err := s.repo.GetImportItem(ctx, s.db, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if stored.TaskID != nil {
+		return stored, nil
+	}
+	itemCopy := *stored
+	item := &itemCopy
 	switch item.Status {
 	case ImportItemNeedsReview, ImportItemMapped, ImportItemAwaitingAnswer, ImportItemVerified:
 	default:
 		return nil, invalid("status", "ответ можно подтвердить только для элемента на проверке или сопоставленного")
 	}
 	answer = strings.TrimSpace(answer)
-	if answer == "" {
+	if answer == "" && item.AnswerType != string(AnswerTypeExtended) {
 		return nil, invalid("answer", "укажите ответ")
 	}
 	if item.KimNumberID == nil || item.TopicID == nil {
@@ -502,24 +586,32 @@ func (s *Service) ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
+	previousItem := *item
 	item.AnswerCandidate = answer
 	item.AnswerDisplay = answer
 	item.AnswerVerified = true
 	item.ReviewReason = ""
 	item.Error = ""
-	if _, err := materializeInput(*item, job, actor); err != nil {
+	input, err := materializeInput(*item, job, actor)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validateImportItemAnswerType(ctx, *item, input); err != nil {
 		return nil, err
 	}
 
-	previous := item.Status
+	previousStatus := item.Status
 	if err := s.SaveImportItem(ctx, item, ImportItemVerified); err != nil {
 		return nil, err
 	}
 	if _, err := s.MaterializeImportItem(ctx, item.ID, actor); err != nil {
+		if restoreErr := s.restoreImportItemAfterFailedMaterialize(ctx, item.ID, previousItem); restoreErr != nil {
+			return nil, restoreErr
+		}
 		return nil, err
 	}
 
-	if previous == ImportItemNeedsReview {
+	if previousStatus == ImportItemNeedsReview {
 		if job.NeedsReview > 0 {
 			job.NeedsReview--
 		}
@@ -531,6 +623,44 @@ func (s *Service) ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID,
 	}
 
 	return s.repo.GetImportItem(ctx, s.db, item.ID)
+}
+
+func (s *Service) validateImportItemAnswerType(ctx context.Context, item ImportQueueItem, input TaskInput) error {
+	kim, err := s.repo.GetKimNumber(ctx, s.db, *item.KimNumberID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return invalid("kim_number_id", "номер КИМ не найден")
+		}
+		return fmt.Errorf("прочитать номер КИМ: %w", err)
+	}
+	kind, err := answerSpecKind(input.AnswerSpec)
+	if err != nil {
+		return invalid("answer_spec", "некорректные правила проверки ответа")
+	}
+	if !AnswerTypeCompatible(kind, kim.AnswerType) {
+		return invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
+	}
+
+	return nil
+}
+
+// restoreImportItemAfterFailedMaterialize возвращает элемент в прежнее
+// состояние, если задание не создано: иначе подтверждённый элемент без задания
+// нельзя было бы обработать повторно.
+func (s *Service) restoreImportItemAfterFailedMaterialize(ctx context.Context, itemID uuid.UUID, previous ImportQueueItem) error {
+	current, err := s.repo.GetImportItem(ctx, s.db, itemID)
+	if err != nil {
+		return fmt.Errorf("прочитать элемент импорта после ошибки: %w", err)
+	}
+	if current.Status != ImportItemVerified || current.TaskID != nil {
+		return nil
+	}
+	previous.UpdatedAt = s.clock.Now()
+	if err := s.repo.UpdateImportItem(ctx, s.db, &previous); err != nil {
+		return fmt.Errorf("восстановить элемент импорта после ошибки: %w", err)
+	}
+
+	return nil
 }
 
 // MaterializeImportItem создаёт черновик задания из подтверждённого элемента.
@@ -937,7 +1067,7 @@ func canTransitionImportItem(from, to ImportItemStatus) bool {
 		ImportItemParsed:         {ImportItemMapped, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate},
 		ImportItemMapped:         {ImportItemAwaitingAnswer, ImportItemVerified, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate, ImportItemImported},
 		ImportItemAwaitingAnswer: {ImportItemVerified, ImportItemNeedsReview, ImportItemFailed},
-		ImportItemVerified:       {ImportItemImported, ImportItemFailed, ImportItemDuplicate},
+		ImportItemVerified:       {ImportItemPending, ImportItemImported, ImportItemFailed, ImportItemDuplicate},
 		ImportItemNeedsReview:    {ImportItemVerified, ImportItemImported, ImportItemFailed},
 		ImportItemFailed:         {ImportItemPending},
 		ImportItemImported:       {ImportItemPending},

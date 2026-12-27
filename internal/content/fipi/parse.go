@@ -116,7 +116,7 @@ func parseBankList(doc *html.Node, baseURL string, blocks []*html.Node, proj str
 			ExternalID: externalID,
 			URL:        bankTaskURL(baseURL, proj, number, guid),
 			KESCodes:   bankKES(bankParam(info, "КЭС")),
-			AnswerType: extractAnswerType(info),
+			AnswerType: extractBankAnswerType(info),
 		})
 	}
 	if err := walkErr(doc); err != nil {
@@ -226,7 +226,7 @@ func parseBankTask(doc, block *html.Node, baseURL, rawURL string) (*ParsedTask, 
 		ExternalID:   externalID,
 		URL:          rawURL,
 		KESCodes:     bankKES(bankParam(info, "КЭС")),
-		AnswerType:   extractAnswerType(info),
+		AnswerType:   extractBankAnswerType(info),
 		StatementMD:  statementMD,
 		StatementRaw: rawHTML,
 		Images:       images,
@@ -448,6 +448,20 @@ func extractAnswerType(node *html.Node) string {
 	default:
 		return ""
 	}
+}
+
+// extractBankAnswerType читает тип ответа банка из явной строки «Тип ответа»
+// блока сведений о задании: общий поиск по тексту блока может захватить
+// посторонние упоминания «развёрнутого» ответа и определить тип неверно.
+func extractBankAnswerType(node *html.Node) string {
+	if node == nil {
+		return ""
+	}
+	if value := bankParam(node, "Тип ответа"); strings.TrimSpace(value) != "" {
+		return normalizeAnswerType(value)
+	}
+
+	return extractAnswerType(node)
 }
 
 func extractDifficulty(node *html.Node) content.Difficulty {

@@ -25,6 +25,7 @@ type fakeImportContent struct {
 	matches  []content.ExternalTaskMatch
 	external *content.ExternalTask
 	decision content.ExternalMatchStatus
+	mapping  *content.ImportItemMappingInput
 	created  content.ImportJobInput
 	preset   *content.ImportPreset
 	clone    *content.ExamYearCloneReport
@@ -117,6 +118,18 @@ func (f *fakeImportContent) RetryImportItem(context.Context, uuid.UUID) (*conten
 	return f.item, nil
 }
 
+func (f *fakeImportContent) UpdateImportItemMapping(_ context.Context, id uuid.UUID, in content.ImportItemMappingInput) (*content.ImportQueueItem, error) {
+	if f.item == nil || f.item.ID != id {
+		return nil, content.ErrNotFound
+	}
+	f.mapping = &in
+	f.item.AnswerType = in.AnswerType
+	f.item.KimNumberID = &in.KimNumberID
+	f.item.TopicID = in.TopicID
+
+	return f.item, nil
+}
+
 func (f *fakeImportContent) ImportItemCounts(context.Context, uuid.UUID) (map[content.ImportItemStatus]int, error) {
 	return map[content.ImportItemStatus]int{content.ImportItemVerified: 2}, nil
 }
@@ -157,6 +170,41 @@ func newImportContent() *fakeImportContent {
 			Score: 0.9, Method: content.ExternalMatchTextShingle, Status: content.ExternalMatchProposed,
 		}},
 		external: &content.ExternalTask{ID: externalID, Source: "sdamgia", ExternalID: "42", AnswerText: "4"},
+	}
+}
+
+func TestAdminUpdateImportItemMapping(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	contentAdmin := newImportContent()
+	contentAdmin.item.Status = content.ImportItemNeedsReview
+	repo := &fakeAuditRepo{}
+	service := newAdminService(contentAdmin, newFakeUsers(), repo)
+	router := newAdminRouter(methodist, contentAdmin, service)
+	kimID := uuid.Must(uuid.NewV7())
+	topicID := uuid.Must(uuid.NewV7())
+
+	body := `{"answer_type":"extended","kim_number_id":"` + kimID.String() + `","topic_id":"` + topicID.String() + `"}`
+	rec := perform(t, router, http.MethodPut, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/mapping", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	var item importItemResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if item.AnswerType != "extended" || item.KimNumberID == nil || *item.KimNumberID != kimID || item.TopicID == nil || *item.TopicID != topicID {
+		t.Fatalf("элемент = %+v", item)
+	}
+	if contentAdmin.mapping == nil || contentAdmin.mapping.KimNumberID != kimID {
+		t.Fatalf("переданное сопоставление = %+v", contentAdmin.mapping)
+	}
+	if len(repo.entries) != 1 || repo.entries[0].Action != "update_mapping" || repo.entries[0].Entity != "import_item" {
+		t.Fatalf("аудит = %+v", repo.entries)
+	}
+
+	rec = perform(t, router, http.MethodPut, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/mapping", `{"answer_type":"short","kim_number_id":"bad","topic_id":"bad"}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 	}
 }
 

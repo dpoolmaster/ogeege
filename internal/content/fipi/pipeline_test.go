@@ -241,13 +241,17 @@ func newPipelineFixture(t *testing.T, answerType string, verdicts map[string]Ver
 	store := newFakePipelineStore(job)
 
 	elementID := uuid.Must(uuid.NewV7())
+	kimAnswerType := content.AnswerTypeShort
+	if answerType == string(content.AnswerTypeExtended) {
+		kimAnswerType = content.AnswerTypeExtended
+	}
 	catalog := &fakeCatalog{
 		year: &content.ExamYear{ID: yearID, ExamID: examID},
 		elements: map[string]*content.KesElement{
 			"1.1": {ID: elementID, Code: "1.1", Title: "Тема 1", TopicID: &topicID},
 		},
 		links: []content.KimTopic{{KimNumberID: kimID, TopicID: topicID}},
-		kims:  map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, Part: 1, MaxPrimaryScore: 2}},
+		kims:  map[uuid.UUID]*content.KimNumber{kimID: {ID: kimID, ExamYearID: yearID, Number: 1, Part: 1, AnswerType: kimAnswerType, MaxPrimaryScore: 2}},
 	}
 
 	lister := &fakeLister{entries: []ListEntry{{
@@ -624,6 +628,69 @@ func TestFillBatchAdvancesWithinPageRange(t *testing.T) {
 	}
 	if job.Total != 1 {
 		t.Fatalf("всего элементов = %d, ожидался 1", job.Total)
+	}
+}
+
+func TestPipelineIncompatibleAnswerTypeNeedsReview(t *testing.T) {
+	fixture := newPipelineFixture(t, "extended", nil, nil, false)
+	fixture.catalog.kims[fixture.kimID].AnswerType = content.AnswerTypeShort
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemNeedsReview {
+		t.Fatalf("статус элемента = %s, ожидался needs_review", item.Status)
+	}
+	for _, part := range []string{"нет совместимого", "extended", "short"} {
+		if !strings.Contains(item.ReviewReason, part) {
+			t.Fatalf("причина = %q, ожидалось упоминание %q", item.ReviewReason, part)
+		}
+	}
+	if item.TaskID != nil {
+		t.Fatal("при конфликте типов задание не должно создаваться")
+	}
+	if item.KimNumberID != nil {
+		t.Fatalf("номер КИМ = %v, при конфликте типов не должен подставляться", item.KimNumberID)
+	}
+	if fixture.ai.calls != 0 || fixture.source.calls != 0 {
+		t.Fatalf("при конфликте типов не должно быть вызовов AI (%d) и источника (%d)", fixture.ai.calls, fixture.source.calls)
+	}
+	if len(fixture.store.ensured) != 0 {
+		t.Fatalf("при конфликте типов связи КИМ создаваться не должны: %+v", fixture.store.ensured)
+	}
+}
+
+func TestPipelineFallbackIncompatibleKimTypeNeedsReview(t *testing.T) {
+	fixture := newPipelineFixture(t, "extended", nil, nil, false)
+	fixture.catalog.links = nil
+	fixture.catalog.kims[fixture.kimID].AnswerType = content.AnswerTypeShort
+	fixture.resolver.number = 1
+	fixture.resolver.found = true
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+
+	if fixture.resolver.calls != 1 {
+		t.Fatalf("вызовов резолвера = %d, ожидался 1", fixture.resolver.calls)
+	}
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemNeedsReview {
+		t.Fatalf("статус элемента = %s, ожидался needs_review", item.Status)
+	}
+	if !strings.Contains(item.ReviewReason, "несовместим") {
+		t.Fatalf("причина = %q, ожидалось упоминание несовместимости", item.ReviewReason)
+	}
+	if item.TaskID != nil {
+		t.Fatal("при несовместимом номере из банка решений задание не должно создаваться")
+	}
+	if len(fixture.store.ensured) != 0 {
+		t.Fatalf("при несовместимом номере из банка решений связь КИМ не должна создаваться: %+v", fixture.store.ensured)
+	}
+	if len(fixture.store.saved) == 0 || fixture.store.saved[len(fixture.store.saved)-1] != content.ImportItemNeedsReview {
+		t.Fatalf("сохранённые статусы = %v, ожидался needs_review", fixture.store.saved)
 	}
 }
 

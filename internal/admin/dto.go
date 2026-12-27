@@ -1196,6 +1196,12 @@ type importItemConfirmRequest struct {
 	Answer string `json:"answer" form:"answer"`
 }
 
+type importItemMappingRequest struct {
+	AnswerType  string `json:"answer_type" form:"answer_type"`
+	KimNumberID string `json:"kim_number_id" form:"kim_number_id"`
+	TopicID     string `json:"topic_id" form:"topic_id"`
+}
+
 type importJobResponse struct {
 	ID             uuid.UUID                 `json:"id"`
 	Kind           string                    `json:"kind"`
@@ -1232,6 +1238,7 @@ type importReasonResponse struct {
 type importItemResponse struct {
 	ID              uuid.UUID              `json:"id"`
 	JobID           uuid.UUID              `json:"job_id"`
+	ExamYearID      uuid.UUID              `json:"exam_year_id"`
 	Source          string                 `json:"source"`
 	ExternalID      string                 `json:"external_id"`
 	ExternalGUID    string                 `json:"external_guid"`
@@ -1311,7 +1318,7 @@ func toImportJobResponses(jobs []content.ImportJob) []importJobResponse {
 
 func toImportItemResponse(item *content.ImportQueueItem) importItemResponse {
 	return importItemResponse{
-		ID: item.ID, JobID: item.JobID, Source: item.Source, ExternalID: item.ExternalID,
+		ID: item.ID, JobID: item.JobID, ExamYearID: item.ExamYearID, Source: item.Source, ExternalID: item.ExternalID,
 		ExternalGUID: item.ExternalGUID, SourceURL: item.SourceURL, Status: string(item.Status),
 		AnswerType: item.AnswerType, KesCodes: item.KesCodes, KimNumberID: item.KimNumberID,
 		TopicID: item.TopicID, Difficulty: string(item.Difficulty), MaxPrimaryScore: item.MaxPrimaryScore,

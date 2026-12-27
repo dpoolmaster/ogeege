@@ -135,6 +135,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.GET("/import/jobs/:id/items", h.listImportItems)
 	group.GET("/import/items/:id", h.getImportItem)
 	group.POST("/import/items/:id/retry", h.retryImportItem)
+	group.PUT("/import/items/:id/mapping", h.updateImportItemMapping)
 	group.POST("/import/items/:id/confirm", h.confirmImportItemAnswer)
 	group.POST("/import/matches/:id/decide", h.decideImportMatch)
 
@@ -3593,6 +3594,41 @@ func (h *Handler) retryImportItem(c *gin.Context) {
 		return
 	}
 	item, err := h.service.RetryImportItem(c.Request.Context(), actor, id)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toImportItemResponse(item))
+}
+
+func (h *Handler) updateImportItemMapping(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req importItemMappingRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	kimNumberID, err := uuid.Parse(strings.TrimSpace(req.KimNumberID))
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"kim_number_id": "некорректный идентификатор номера КИМ"})
+		return
+	}
+	topicID, err := uuid.Parse(strings.TrimSpace(req.TopicID))
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"topic_id": "некорректный идентификатор темы"})
+		return
+	}
+	item, err := h.service.UpdateImportItemMapping(c.Request.Context(), actor, id, content.ImportItemMappingInput{
+		AnswerType:  strings.TrimSpace(req.AnswerType),
+		KimNumberID: kimNumberID,
+		TopicID:     &topicID,
+	})
 	if err != nil {
 		h.writeError(c, err)
 		return

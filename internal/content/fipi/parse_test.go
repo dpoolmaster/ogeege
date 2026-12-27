@@ -83,6 +83,28 @@ func TestParseTaskFormulasGolden(t *testing.T) {
 	checkGolden(t, "testdata/task_formulas.golden", task.StatementMD)
 }
 
+func TestParseBankTaskUsesExplicitAnswerTypeParam(t *testing.T) {
+	raw := []byte(`<div id="q166F42" class="qblock">
+  <div class="cell_0"><p>Решите неравенство.</p></div>
+</div>
+<div id="i166F42">
+  <div class="task-info-content">
+    <table><tbody>
+      <tr><td class="param-name">Тип ответа:</td><td>Краткий ответ</td></tr>
+    </tbody></table>
+    <p>Пояснение к заданиям с развёрнутым ответом.</p>
+  </div>
+</div>`)
+
+	task, err := ParseTask("https://oge.fipi.ru", "https://oge.fipi.ru/bank/questions.php?qid=166F42", raw)
+	if err != nil {
+		t.Fatalf("разобрать задание: %v", err)
+	}
+	if task.AnswerType != "short" {
+		t.Fatalf("тип ответа = %q, ожидался short", task.AnswerType)
+	}
+}
+
 func TestParseBankTaskCollectsOptionImages(t *testing.T) {
 	raw := []byte(`<div id="q123" class="qblock">
   <div class="cell_0"><p>Выберите верный вариант.</p></div>

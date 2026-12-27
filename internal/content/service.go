@@ -503,7 +503,7 @@ func (s *Service) checkKimAnswerTypeChange(ctx context.Context, q db.Querier, ki
 			if err != nil {
 				return fmt.Errorf("прочитать тип проверки задания %s: %w", task.ID, err)
 			}
-			if (kind == string(AnswerTypeExtended)) != (next == AnswerTypeExtended) {
+			if !AnswerTypeCompatible(kind, next) {
 				return invalid("answer_type", fmt.Sprintf(
 					"нельзя изменить тип ответа номера КИМ: задание %s несовместимо с новым типом", task.ID,
 				))

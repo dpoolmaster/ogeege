@@ -496,7 +496,7 @@ func (s *Service) validateTask(ctx context.Context, q db.Querier, in TaskInput, 
 	if err != nil {
 		return invalid("answer_spec", "некорректные правила проверки ответа")
 	}
-	if (kind == string(AnswerTypeExtended)) != (kim.AnswerType == AnswerTypeExtended) {
+	if !AnswerTypeCompatible(kind, kim.AnswerType) {
 		return invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
 	}
 	if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {

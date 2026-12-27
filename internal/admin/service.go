@@ -129,6 +129,7 @@ type ContentAdmin interface {
 	ListImportItems(ctx context.Context, filter content.ImportItemFilter) ([]content.ImportQueueItem, error)
 	GetImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
 	RetryImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
+	UpdateImportItemMapping(ctx context.Context, id uuid.UUID, in content.ImportItemMappingInput) (*content.ImportQueueItem, error)
 	ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID, answer string, actor *uuid.UUID) (*content.ImportQueueItem, error)
 	ImportItemCounts(ctx context.Context, jobID uuid.UUID) (map[content.ImportItemStatus]int, error)
 	ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]content.ImportReasonCount, error)
@@ -2112,6 +2113,24 @@ func (s *Service) RetryImportItem(ctx context.Context, actor Actor, id uuid.UUID
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "retry", "import_item", &id, nil, item)
+
+	return item, nil
+}
+
+// UpdateImportItemMapping исправляет тип ответа, номер КИМ и тему элемента импорта.
+func (s *Service) UpdateImportItemMapping(ctx context.Context, actor Actor, id uuid.UUID, in content.ImportItemMappingInput) (*content.ImportQueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	before, err := s.content.GetImportItem(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.content.UpdateImportItemMapping(ctx, id, in)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "update_mapping", "import_item", &id, before, item)
 
 	return item, nil
 }

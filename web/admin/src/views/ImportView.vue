@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { kimNumberLabel } from '../labels'
+import { loadAllTopics, topicOptionLabel } from '../topics'
 import MarkdownView from '../components/MarkdownView.vue'
 import HelpButton from '../components/HelpButton.vue'
 
@@ -22,6 +24,10 @@ const dialog = ref(null)
 const saving = ref(false)
 const confirmAnswerValue = ref('')
 const confirming = ref(false)
+const kimNumbers = ref([])
+const topics = ref([])
+const mappingForm = reactive({ answer_type: 'short', kim_number_id: '', topic_id: '' })
+const savingMapping = ref(false)
 const cloneForm = reactive({ source_exam_year_id: '', target_exam_year_id: '' })
 const cloneResult = ref(null)
 const cloning = ref(false)
@@ -107,6 +113,17 @@ const examYearLabels = computed(() => {
 
 function label(dictionary, value) {
   return dictionary[value] || value || '—'
+}
+
+function canRetryItem(item) {
+  if (!item) return false
+  if (['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)) return true
+  return item.status === 'verified' && !item.task_id
+}
+
+function canEditMapping(item) {
+  if (!item || item.task_id) return false
+  return ['needs_review', 'mapped', 'awaiting_answer', 'verified'].includes(item.status)
 }
 
 function formatDate(value) {
@@ -320,11 +337,35 @@ async function loadItems(silent = false) {
   }
 }
 
+async function loadMappingRefs(item) {
+  const examYearID = item.exam_year_id || selectedJob.value?.exam_year_id
+  if (!examYearID) return
+  const year = examYears.value.find((row) => row.id === examYearID)
+  if (!year) return
+  const [numbers, topicList] = await Promise.all([
+    api(`/admin/kim-numbers?exam_year_id=${encodeURIComponent(examYearID)}&limit=200`),
+    loadAllTopics({ exam_id: year.exam_id })
+  ])
+  kimNumbers.value = numbers.items || []
+  topics.value = topicList || []
+}
+
+function syncMappingForm(item) {
+  mappingForm.answer_type = item.answer_type || 'short'
+  mappingForm.kim_number_id = item.kim_number_id || ''
+  mappingForm.topic_id = item.topic_id || ''
+}
+
 async function openItem(item) {
   error.value = ''
   confirmAnswerValue.value = ''
   try {
-    card.value = await api(`/admin/import/items/${item.id}`)
+    const [loadedCard] = await Promise.all([
+      api(`/admin/import/items/${item.id}`),
+      loadMappingRefs(item)
+    ])
+    card.value = loadedCard
+    syncMappingForm(card.value.item)
     dialog.value?.showModal()
   } catch (err) {
     error.value = err.message
@@ -339,6 +380,29 @@ function onDialogClose() {
   card.value = null
 }
 
+async function saveMapping() {
+  if (!card.value) return
+  error.value = ''
+  savingMapping.value = true
+  try {
+    await api(`/admin/import/items/${card.value.item.id}/mapping`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        answer_type: mappingForm.answer_type,
+        kim_number_id: mappingForm.kim_number_id,
+        topic_id: mappingForm.topic_id
+      })
+    })
+    await loadItems()
+    card.value = await api(`/admin/import/items/${card.value.item.id}`)
+    syncMappingForm(card.value.item)
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    savingMapping.value = false
+  }
+}
+
 async function confirmAnswer() {
   if (!card.value) return
   error.value = ''
@@ -351,6 +415,7 @@ async function confirmAnswer() {
     confirmAnswerValue.value = ''
     await loadItems()
     card.value = await api(`/admin/import/items/${card.value.item.id}`)
+    syncMappingForm(card.value.item)
   } catch (err) {
     error.value = err.message
   } finally {
@@ -368,6 +433,7 @@ async function retryItem(item) {  if (item.status === 'imported' && !window.conf
     await loadItems()
     if (card.value) {
       card.value = await api(`/admin/import/items/${card.value.item.id}`)
+      syncMappingForm(card.value.item)
     }
   } catch (err) {
     error.value = err.message
@@ -825,7 +891,7 @@ onUnmounted(() => {
                 target="_blank"
                 rel="noopener noreferrer"
               >Редактировать</router-link>
-              <button v-if="['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)" class="secondary" @click="retryItem(item)">Повторить</button>
+              <button v-if="canRetryItem(item)" class="secondary" @click="retryItem(item)">Повторить</button>
             </td>
           </tr>
         </tbody>
@@ -885,6 +951,7 @@ onUnmounted(() => {
       </header>
 
       <div class="review-dialog__intro">
+        <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
         <p v-if="card.item.review_reason" class="admin-notice">Причина: {{ card.item.review_reason }}</p>
         <p v-if="card.item.incomplete && card.item.task_id" class="admin-notice">
           У созданного задания нет эталонного решения или опубликованной рубрики. Доработайте задание в разделе «Задания».
@@ -892,6 +959,38 @@ onUnmounted(() => {
         <p v-else-if="card.item.incomplete" class="admin-notice">
           Элемент импорта ещё не стал заданием. Исправьте причину и нажмите «Повторить обработку».
         </p>
+        <form v-if="canEditMapping(card.item)" class="admin-form" @submit.prevent="saveMapping">
+          <h4>Сопоставление</h4>
+          <p class="admin-hint">
+            Исправьте тип ответа, номер КИМ или тему, если источник или справочник дали неверное сопоставление.
+            Тип ответа должен соответствовать типу ответа номера КИМ.
+          </p>
+          <label>
+            Тип ответа
+            <select v-model="mappingForm.answer_type" required>
+              <option value="short">Краткий ответ (short)</option>
+              <option value="choice">Выбор варианта (choice)</option>
+              <option value="extended">Развёрнутый ответ (extended)</option>
+            </select>
+          </label>
+          <label>
+            Номер КИМ
+            <select v-model="mappingForm.kim_number_id" required>
+              <option value="" disabled>Выберите номер КИМ</option>
+              <option v-for="number in kimNumbers" :key="number.id" :value="number.id">
+                {{ kimNumberLabel(number) }} — {{ number.answer_type === 'extended' ? 'развёрнутый' : 'краткий' }}
+              </option>
+            </select>
+          </label>
+          <label>
+            Тема
+            <select v-model="mappingForm.topic_id" required>
+              <option value="" disabled>Выберите тему</option>
+              <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
+            </select>
+          </label>
+          <button type="submit" :disabled="savingMapping">{{ savingMapping ? 'Сохранение...' : 'Сохранить сопоставление' }}</button>
+        </form>
         <form
           v-if="!card.item.task_id && ['needs_review', 'mapped', 'awaiting_answer', 'verified'].includes(card.item.status)"
           class="admin-form"
@@ -900,10 +999,11 @@ onUnmounted(() => {
           <p class="admin-hint">
             Если ответ подтвердить автоматически нельзя, введите его вручную — элемент станет заданием.
             Для задания с выбором укажите метку верного варианта (например, 2).
+            Для развёрнутого ответа поле можно оставить пустым.
           </p>
           <label>
             Верный ответ
-            <input v-model="confirmAnswerValue" required placeholder="например, 2,5 или 2" />
+            <input v-model="confirmAnswerValue" :required="card.item.answer_type !== 'extended'" placeholder="например, 2,5 или 2" />
           </label>
           <button type="submit" :disabled="confirming">{{ confirming ? 'Создание...' : 'Подтвердить ответ и создать задание' }}</button>
         </form>
@@ -916,7 +1016,7 @@ onUnmounted(() => {
             rel="noopener noreferrer"
           >Редактировать задание</router-link>
         </p>
-        <p v-if="['needs_review', 'failed', 'imported'].includes(card.item.status)" class="admin-actions">
+        <p v-if="canRetryItem(card.item)" class="admin-actions">
           <button @click="retryItem(card.item)">Повторить обработку</button>
         </p>
       </div>

@@ -824,13 +824,41 @@ func TestRetryImportItemRejectsProcessedItem(t *testing.T) {
 	jobID := uuid.Must(uuid.NewV7())
 	itemID := uuid.Must(uuid.NewV7())
 	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobRunning}
-	repo.items = []ImportQueueItem{{ID: itemID, JobID: jobID, Status: ImportItemVerified}}
+	repo.items = []ImportQueueItem{{ID: itemID, JobID: jobID, Status: ImportItemAwaitingAnswer}}
 	service := newImportTestService(repo, now)
 
 	_, err := service.RetryImportItem(context.Background(), itemID)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) || validationErr.Field != "status" {
 		t.Fatalf("ожидалась ошибка поля status, получено %v", err)
+	}
+}
+
+func TestRetryImportItemAllowsVerifiedWithoutTask(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{ID: jobID, Status: ImportJobCompleted, Total: 1, Processed: 1, Verified: 1}
+	repo.items = []ImportQueueItem{{
+		ID: itemID, JobID: jobID, Status: ImportItemVerified,
+		AnswerCandidate: "0", AnswerVerified: true,
+	}}
+	service := newImportTestService(repo, now)
+
+	item, err := service.RetryImportItem(context.Background(), itemID)
+	if err != nil {
+		t.Fatalf("повторить подтверждённый элемент без задания: %v", err)
+	}
+	if item.Status != ImportItemPending || item.TaskID != nil {
+		t.Fatalf("элемент = %+v, ожидался pending без задания", item)
+	}
+	if item.AnswerCandidate != "" || item.AnswerVerified {
+		t.Fatalf("ответ не очищен: %+v", item)
+	}
+	job := repo.jobs[jobID]
+	if job.Processed != 0 || job.Verified != 0 || job.Status != ImportJobRunning {
+		t.Fatalf("работа = %+v", job)
 	}
 }
 
