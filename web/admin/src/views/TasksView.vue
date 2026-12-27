@@ -518,6 +518,8 @@ const solutionImageHint = computed(() =>
   solutionImageCount.value > 0 ? `Будет передано рисунков: ${solutionImageCount.value}` : ''
 )
 
+const hasSolutionDraft = computed(() => !!(form.reference_solution_md || '').trim())
+
 function statusLabel(status) {
   return statusLabels[status] || status
 }
@@ -1583,6 +1585,7 @@ onMounted(async () => {
           <button
             type="button"
             class="admin-topic-determine"
+            :class="{ 'admin-topic-determine--ready': !!topicTask.topic_id }"
             :disabled="!topicTask.has_kim_subtopics || topicBusy || topicAccepting"
             :aria-busy="topicBusy"
             @click="determineTopic"
@@ -1748,6 +1751,7 @@ onMounted(async () => {
               <button
                 type="button"
                 class="admin-topic-determine"
+                :class="{ 'admin-topic-determine--ready': !!form.topic_id }"
                 :disabled="!canDetermineFormTopic || formTopicBusy"
                 :aria-busy="formTopicBusy"
                 :title="canDetermineFormTopic ? 'Определить тему по году и условию задания' : 'Выберите учебный год и заполните условие задания'"
@@ -1799,6 +1803,7 @@ onMounted(async () => {
               <button
                 type="button"
                 class="admin-solution-generate"
+                :class="{ 'admin-solution-generate--ready': hasSolutionDraft }"
                 :disabled="!canGenerateSolution || solutionGenerating || solutionIllustrationsBusy || formUploading"
                 :aria-busy="solutionGenerating"
                 :title="solutionAvailability || 'Сгенерировать эталонное решение по текущим данным формы'"

@@ -18,6 +18,9 @@
   --admin-solution-generate-bg: #f28c28;
   --admin-solution-generate-border: #c66a12;
   --admin-solution-generate-color: #2b1600;
+  --admin-solution-generate-ready-bg: #e7f5e9;
+  --admin-solution-generate-ready-border: #9bc7a2;
+  --admin-solution-generate-ready-color: #1f5f2c;
   --admin-theory-ready-bg: #e7f5e9;
   --admin-theory-ready-border: #9bc7a2;
   --admin-theory-ready-color: #1f5f2c;
@@ -1450,6 +1453,13 @@ body {
   background-color: var(--admin-solution-generate-bg);
   color: var(--admin-solution-generate-color);
   font-weight: 600;
+}
+
+.admin-solution-generate--ready,
+.admin-topic-determine--ready {
+  border-color: var(--admin-solution-generate-ready-border);
+  background-color: var(--admin-solution-generate-ready-bg);
+  color: var(--admin-solution-generate-ready-color);
 }
 
 .admin-solution-generate:hover,
