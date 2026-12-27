@@ -1455,6 +1455,12 @@ body {
   font-weight: 600;
 }
 
+.admin-topic-determine--missing {
+  border-color: var(--admin-status-draft-border);
+  background-color: var(--admin-status-draft-bg);
+  color: var(--admin-status-draft-color);
+}
+
 .admin-solution-generate--ready,
 .admin-topic-determine--ready {
   border-color: var(--admin-solution-generate-ready-border);

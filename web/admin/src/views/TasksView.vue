@@ -439,6 +439,11 @@ const formTopics = computed(() => {
   return topics.value.filter((topic) => topic.exam_id === year.exam_id && topic.node_type !== 'section')
 })
 
+const formTopicIsSubtopic = computed(() => {
+  const topic = topics.value.find((item) => item.id === form.topic_id)
+  return topic?.node_type === 'subtopic'
+})
+
 const canDetermineFormTopic = computed(
   () => !!form.exam_year_id && !!(form.statement_md || '').trim(),
 )
@@ -446,7 +451,9 @@ const canDetermineFormTopic = computed(
 const solutionAvailability = computed(() => {
   if (!form.exam_year_id) return 'Выберите учебный год, чтобы сгенерировать решение.'
   if (!form.kim_number_id) return 'Выберите номер КИМ, чтобы сгенерировать решение.'
-  if (!form.topic_id) return 'Выберите тему задания, чтобы сгенерировать решение.'
+  if (!form.topic_id || !formTopicIsSubtopic.value) {
+    return 'Выберите листовую тему задания (подтему), чтобы сгенерировать решение.'
+  }
   if (!(form.statement_md || '').trim()) return 'Заполните условие задания, чтобы сгенерировать решение.'
   return ''
 })
@@ -1585,7 +1592,7 @@ onMounted(async () => {
           <button
             type="button"
             class="admin-topic-determine"
-            :class="{ 'admin-topic-determine--ready': !!topicTask.topic_id }"
+            :class="topicTask.topic_is_subtopic ? 'admin-topic-determine--ready' : 'admin-topic-determine--missing'"
             :disabled="!topicTask.has_kim_subtopics || topicBusy || topicAccepting"
             :aria-busy="topicBusy"
             @click="determineTopic"
@@ -1751,7 +1758,7 @@ onMounted(async () => {
               <button
                 type="button"
                 class="admin-topic-determine"
-                :class="{ 'admin-topic-determine--ready': !!form.topic_id }"
+                :class="formTopicIsSubtopic ? 'admin-topic-determine--ready' : 'admin-topic-determine--missing'"
                 :disabled="!canDetermineFormTopic || formTopicBusy"
                 :aria-busy="formTopicBusy"
                 :title="canDetermineFormTopic ? 'Определить тему по году и условию задания' : 'Выберите учебный год и заполните условие задания'"
