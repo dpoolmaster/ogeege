@@ -1641,6 +1641,13 @@ body {
   color: var(--pico-muted-color);
 }
 
+.review-work__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 .review-draft {
   margin: 0.75rem 0;
   padding: 0.6rem 0.75rem;
