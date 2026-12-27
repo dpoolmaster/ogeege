@@ -504,6 +504,7 @@ type DetermineTaskKimInput struct {
 	Subject             string
 	TrackTitle          string
 	ExamYear            int
+	KimAnswerType       string
 	StatementMD         string
 	Options             []string
 	AnswerDisplay       string

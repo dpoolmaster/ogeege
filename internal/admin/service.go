@@ -81,7 +81,7 @@ type ContentAdmin interface {
 	CreateTask(ctx context.Context, in content.TaskInput) (*content.Task, error)
 	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
 	GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*content.TaskTopicData, error)
-	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error)
+	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID, answerType content.AnswerType) (*content.TaskTopicFormData, error)
 	BuildTaskSolutionContext(ctx context.Context, in content.TaskSolutionInput) (*content.TaskSolutionContext, error)
 	GetActiveRubric(ctx context.Context, kimNumberID, examYearID uuid.UUID) (*content.Rubric, error)
 	ListTopicFopBranches(ctx context.Context, examYearID, topicID uuid.UUID) ([]content.TopicFopBranch, error)

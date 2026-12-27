@@ -846,7 +846,11 @@ func (s *Service) ListTopicFopBranches(ctx context.Context, examYearID, topicID 
 	}
 	kimByNumber := make(map[int]TopicKimNumber, len(numbers))
 	for _, number := range numbers {
-		kimByNumber[number.Number] = TopicKimNumber{KimNumberID: number.ID, Number: number.Number}
+		kimByNumber[number.Number] = TopicKimNumber{
+			KimNumberID: number.ID,
+			Number:      number.Number,
+			AnswerType:  number.AnswerType,
+		}
 	}
 	type branchKey struct {
 		documentID  uuid.UUID

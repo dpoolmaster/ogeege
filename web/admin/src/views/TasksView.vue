@@ -232,6 +232,18 @@ const formAnswerTypeCode = computed(() => {
   return number?.answer_type || ''
 })
 
+// Ожидаемый тип ответа при определении темы: выбранный КИМ, а без него —
+// правило совместимости вида проверки (extended требует развёрнутый, остальные — краткий).
+const formDetermineAnswerTypeCode = computed(() => {
+  const number = kimNumbers.value.find((item) => item.id === form.kim_number_id)
+  if (number) return number.answer_type || 'short'
+  return answerSpec.kind === 'extended' ? 'extended' : 'short'
+})
+
+const formDetermineAnswerTypeLabel = computed(
+  () => answerTypeLabels[formDetermineAnswerTypeCode.value] || formDetermineAnswerTypeCode.value,
+)
+
 const shortKinds = ['number', 'text', 'digits', 'interval', 'choice']
 
 const kindLabels = {
@@ -698,6 +710,9 @@ async function determineFormTopic() {
   const seq = ++formTopicRequestSeq
   const yearID = form.exam_year_id
   const statement = form.statement_md
+  const kimID = form.kim_number_id
+  const answerKind = answerSpec.kind
+  const expectedAnswerType = formDetermineAnswerTypeCode.value
   formTopicBusy.value = true
   formTopicError.value = ''
   formTopicHint.value = ''
@@ -706,24 +721,60 @@ async function determineFormTopic() {
       method: 'POST',
       body: JSON.stringify({
         exam_year_id: yearID,
-        kim_number_id: form.kim_number_id || '',
+        kim_number_id: kimID || '',
+        answer_kind: answerKind,
         statement_md: statement,
         options: form.options.map((option) => option.content_md || '').filter((text) => text.trim() !== ''),
         answer_display: form.answer_display,
         reference_solution_md: form.reference_solution_md
       })
     })
-    if (!dialog.value?.open || form.exam_year_id !== yearID || form.statement_md !== statement) return
-    form.topic_id = data.topic_id
+    if (
+      !dialog.value?.open ||
+      form.exam_year_id !== yearID ||
+      form.statement_md !== statement ||
+      form.kim_number_id !== kimID ||
+      answerSpec.kind !== answerKind
+    ) {
+      return
+    }
+    let nextKim = null
     if (data.kim_number_id) {
-      form.kim_number_id = data.kim_number_id
-      formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Назначен КИМ №${data.kim_number}.`
+      nextKim = kimNumbers.value.find(
+        (item) =>
+          item.id === data.kim_number_id &&
+          item.exam_year_id === yearID &&
+          (item.answer_type || 'short') === expectedAnswerType,
+      )
+      if (!nextKim) {
+        formTopicError.value = 'Сервер вернул номер КИМ другого типа ответа — тема и номер КИМ не изменены.'
+        return
+      }
+    }
+    form.topic_id = data.topic_id
+    if (nextKim) {
+      form.kim_number_id = nextKim.id
+      formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Назначен КИМ №${data.kim_number}. Тип ответа не изменён: ${answerTypeLabels[expectedAnswerType] || expectedAnswerType}.`
+    } else if (form.kim_number_id) {
+      formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Выбранный КИМ сохранён; тип ответа не изменён.`
     } else {
       formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Связанный КИМ не найден — выберите номер КИМ вручную.`
     }
   } catch (err) {
-    if (!dialog.value?.open || form.exam_year_id !== yearID || form.statement_md !== statement) return
-    formTopicError.value = err.message || 'Не удалось определить тему'
+    if (
+      !dialog.value?.open ||
+      form.exam_year_id !== yearID ||
+      form.statement_md !== statement ||
+      form.kim_number_id !== kimID ||
+      answerSpec.kind !== answerKind
+    ) {
+      return
+    }
+    const message = err.message || 'Не удалось определить тему'
+    formTopicError.value =
+      err.code === 'no_compatible_topics'
+        ? `${message}. Проверьте связи тем с номерами КИМ в разделе «Номера КИМ».`
+        : message
   } finally {
     if (seq === formTopicRequestSeq) formTopicBusy.value = false
   }
@@ -1761,7 +1812,7 @@ onMounted(async () => {
                 :class="formTopicIsSubtopic ? 'admin-topic-determine--ready' : 'admin-topic-determine--missing'"
                 :disabled="!canDetermineFormTopic || formTopicBusy"
                 :aria-busy="formTopicBusy"
-                :title="canDetermineFormTopic ? 'Определить тему по году и условию задания' : 'Выберите учебный год и заполните условие задания'"
+                :title="canDetermineFormTopic ? `Определить тему по году и условию задания (тип ответа: ${formDetermineAnswerTypeLabel})` : 'Выберите учебный год и заполните условие задания'"
                 @click="determineFormTopic"
               >
                 {{ formTopicBusy ? 'Определение темы...' : 'Определить тему' }}
@@ -1769,6 +1820,9 @@ onMounted(async () => {
             </div>
             <span v-if="!canDetermineFormTopic" class="admin-hint">
               Выберите учебный год и заполните условие задания, чтобы определить тему.
+            </span>
+            <span v-if="canDetermineFormTopic && !formTopicBusy" class="admin-hint">
+              Поиск идёт только по темам и номерам КИМ типа «{{ formDetermineAnswerTypeLabel }}». Тип ответа не меняется.
             </span>
             <span v-if="formTopicBusy" class="admin-hint" role="status" aria-live="polite">Запрос к AI выполняется...</span>
             <p v-if="formTopicError" class="admin-error" role="alert">{{ formTopicError }}</p>

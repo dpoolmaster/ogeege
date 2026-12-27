@@ -33,6 +33,8 @@ type taskTopicRepo struct {
 	kimElementsErr  error
 	examKimNumbers  []KimNumber
 	examNumbersErr  error
+	kimTopics       []KimTopic
+	kimTopicsErr    error
 	versions        []*TaskVersion
 	updateCalls     int
 	updatedTopic    uuid.UUID
@@ -121,6 +123,13 @@ func (r *taskTopicRepo) ListKimNumbers(_ context.Context, _ db.Querier, _ KimNum
 	return r.examKimNumbers, nil
 }
 
+func (r *taskTopicRepo) ListKimTopicsByExamYear(_ context.Context, _ db.Querier, _ uuid.UUID) ([]KimTopic, error) {
+	if r.kimTopicsErr != nil {
+		return nil, r.kimTopicsErr
+	}
+	return r.kimTopics, nil
+}
+
 func (r *taskTopicRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) (*Topic, error) {
 	topic, ok := r.topics[id]
 	if !ok {
@@ -167,6 +176,7 @@ func TestGetTaskTopicFormDataReturnsYearExamAndTopics(t *testing.T) {
 	yearID := uuid.Must(uuid.NewV7())
 	sectionID := uuid.Must(uuid.NewV7())
 	topicID := uuid.Must(uuid.NewV7())
+	kimID := uuid.Must(uuid.NewV7())
 	repo := newTaskTopicRepo()
 	repo.exam = &Exam{ID: examID, Code: "oge_math", Title: "ОГЭ математика", Subject: "math"}
 	repo.year = &ExamYear{ID: yearID, ExamID: examID, Year: 2026}
@@ -174,9 +184,11 @@ func TestGetTaskTopicFormDataReturnsYearExamAndTopics(t *testing.T) {
 		{ID: sectionID, ExamID: examID, Code: "1", Title: "Числа", NodeType: NodeSection},
 		{ID: topicID, ExamID: examID, ParentID: &sectionID, Code: "1.2", Title: "Обыкновенные дроби", NodeType: NodeTopic},
 	}
+	repo.examKimNumbers = []KimNumber{{ID: kimID, ExamYearID: yearID, Number: 1, AnswerType: AnswerTypeShort}}
+	repo.kimTopics = []KimTopic{{KimNumberID: kimID, TopicID: topicID, Weight: 1}}
 	service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	data, err := service.GetTaskTopicFormData(context.Background(), yearID)
+	data, err := service.GetTaskTopicFormData(context.Background(), yearID, AnswerTypeShort)
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -184,12 +196,82 @@ func TestGetTaskTopicFormDataReturnsYearExamAndTopics(t *testing.T) {
 		data.Topics[1].Code != "1.2" || data.Topics[1].NodeType != NodeTopic {
 		t.Fatalf("данные формы = %+v", data)
 	}
+	if _, ok := data.CompatibleTopicIDs[topicID]; !ok || len(data.CompatibleTopicIDs) != 1 {
+		t.Fatalf("совместимые темы = %+v", data.CompatibleTopicIDs)
+	}
+}
+
+func TestGetTaskTopicFormDataCompatibleTopicsByAnswerType(t *testing.T) {
+	examID := uuid.Must(uuid.NewV7())
+	yearID := uuid.Must(uuid.NewV7())
+	sectionID := uuid.Must(uuid.NewV7())
+	branchID := uuid.Must(uuid.NewV7())
+	shortSubtopicID := uuid.Must(uuid.NewV7())
+	emptyTypeTopicID := uuid.Must(uuid.NewV7())
+	extendedTopicID := uuid.Must(uuid.NewV7())
+	shortKimID := uuid.Must(uuid.NewV7())
+	emptyKimID := uuid.Must(uuid.NewV7())
+	extendedKimID := uuid.Must(uuid.NewV7())
+	foreignKimID := uuid.Must(uuid.NewV7())
+
+	repo := newTaskTopicRepo()
+	repo.exam = &Exam{ID: examID, Subject: "math"}
+	repo.year = &ExamYear{ID: yearID, ExamID: examID, Year: 2026}
+	repo.examTopics = []Topic{
+		{ID: sectionID, ExamID: examID, Code: "1", Title: "Числа", NodeType: NodeSection},
+		{ID: branchID, ExamID: examID, ParentID: &sectionID, Code: "1.1", Title: "Дроби", NodeType: NodeTopic},
+		{ID: shortSubtopicID, ExamID: examID, ParentID: &branchID, Code: "1.1.1", Title: "Сложение", NodeType: NodeSubtopic},
+		{ID: emptyTypeTopicID, ExamID: examID, ParentID: &sectionID, Code: "1.2", Title: "Проценты", NodeType: NodeTopic},
+		{ID: extendedTopicID, ExamID: examID, ParentID: &sectionID, Code: "1.3", Title: "Доказательства", NodeType: NodeTopic},
+	}
+	repo.examKimNumbers = []KimNumber{
+		{ID: shortKimID, ExamYearID: yearID, Number: 1, AnswerType: AnswerTypeShort},
+		{ID: emptyKimID, ExamYearID: yearID, Number: 2, AnswerType: ""},
+		{ID: extendedKimID, ExamYearID: yearID, Number: 20, AnswerType: AnswerTypeExtended},
+	}
+	repo.kimTopics = []KimTopic{
+		{KimNumberID: shortKimID, TopicID: branchID, Weight: 1},
+		{KimNumberID: shortKimID, TopicID: shortSubtopicID, Weight: 1},
+		{KimNumberID: emptyKimID, TopicID: emptyTypeTopicID, Weight: 1},
+		{KimNumberID: extendedKimID, TopicID: extendedTopicID, Weight: 1},
+		{KimNumberID: foreignKimID, TopicID: shortSubtopicID, Weight: 1},
+	}
+
+	tests := []struct {
+		name      string
+		answer    AnswerType
+		wantTopic []uuid.UUID
+	}{
+		{name: "short включает short и пустой тип, исключает развёрнутый и не-листья", answer: AnswerTypeShort, wantTopic: []uuid.UUID{shortSubtopicID, emptyTypeTopicID}},
+		{name: "extended включает только развёрнутый", answer: AnswerTypeExtended, wantTopic: []uuid.UUID{extendedTopicID}},
+		{name: "пустой ожидаемый тип трактуется как short", answer: "", wantTopic: []uuid.UUID{shortSubtopicID, emptyTypeTopicID}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
+			data, err := service.GetTaskTopicFormData(context.Background(), yearID, tt.answer)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if len(data.CompatibleTopicIDs) != len(tt.wantTopic) {
+				t.Fatalf("совместимые темы = %+v, ожидались %v", data.CompatibleTopicIDs, tt.wantTopic)
+			}
+			for _, topicID := range tt.wantTopic {
+				if _, ok := data.CompatibleTopicIDs[topicID]; !ok {
+					t.Fatalf("в совместимых темах нет %s: %+v", topicID, data.CompatibleTopicIDs)
+				}
+			}
+			if len(data.Topics) != 5 {
+				t.Fatalf("дерево тем должно сохраняться полностью: %+v", data.Topics)
+			}
+		})
+	}
 }
 
 func TestGetTaskTopicFormDataMissingYear(t *testing.T) {
 	service := NewService(newTaskTopicRepo(), nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	_, err := service.GetTaskTopicFormData(context.Background(), uuid.Must(uuid.NewV7()))
+	_, err := service.GetTaskTopicFormData(context.Background(), uuid.Must(uuid.NewV7()), AnswerTypeShort)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ошибка = %v, ожидалась ErrNotFound", err)
 	}
@@ -208,8 +290,8 @@ func TestListTopicFopBranches(t *testing.T) {
 		{ContentCode: "146.9.9", FopDocumentID: docID, Depth: 0, NodeType: "section", Code: "146.9.9", Text: "Без связей КИМ"},
 	}
 	repo.examKimNumbers = []KimNumber{
-		{ID: kim20ID, Number: 20},
-		{ID: kim12ID, Number: 12},
+		{ID: kim20ID, Number: 20, AnswerType: AnswerTypeExtended},
+		{ID: kim12ID, Number: 12, AnswerType: AnswerTypeShort},
 	}
 	repo.kimElements = []KimContentElement{
 		{FopDocumentID: docID, ContentCode: "146.5.2.2", KimNumber: 20},
@@ -229,8 +311,9 @@ func TestListTopicFopBranches(t *testing.T) {
 	if branch.ContentCode != "146.5.2.2" || len(branch.Nodes) != 2 ||
 		branch.Nodes[0].Text != "Алгебраические выражения" || branch.Nodes[1].Depth != 1 ||
 		len(branch.KimNumbers) != 2 || branch.KimNumbers[0].Number != 12 ||
-		branch.KimNumbers[0].KimNumberID != kim12ID || branch.KimNumbers[1].Number != 20 ||
-		branch.KimNumbers[1].KimNumberID != kim20ID {
+		branch.KimNumbers[0].KimNumberID != kim12ID || branch.KimNumbers[0].AnswerType != AnswerTypeShort ||
+		branch.KimNumbers[1].Number != 20 || branch.KimNumbers[1].KimNumberID != kim20ID ||
+		branch.KimNumbers[1].AnswerType != AnswerTypeExtended {
 		t.Fatalf("ветка = %+v", branch)
 	}
 	if repo.branchNodeCalls != 1 || repo.branchYearID != yearID || repo.branchTopicID != topicID {

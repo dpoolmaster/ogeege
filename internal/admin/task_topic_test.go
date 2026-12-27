@@ -22,6 +22,9 @@ type taskTopicContent struct {
 	dataErr          error
 	formData         *content.TaskTopicFormData
 	formDataErr      error
+	formAnswerType   content.AnswerType
+	kimNumber        *content.KimNumber
+	kimNumberErr     error
 	branches         []content.TopicFopBranch
 	branchErr        error
 	branchCalls      int
@@ -47,7 +50,8 @@ func (f *taskTopicContent) GetTaskTopicData(_ context.Context, taskID uuid.UUID)
 	return f.data, nil
 }
 
-func (f *taskTopicContent) GetTaskTopicFormData(_ context.Context, examYearID uuid.UUID) (*content.TaskTopicFormData, error) {
+func (f *taskTopicContent) GetTaskTopicFormData(_ context.Context, examYearID uuid.UUID, answerType content.AnswerType) (*content.TaskTopicFormData, error) {
+	f.formAnswerType = answerType
 	if f.formDataErr != nil {
 		return nil, f.formDataErr
 	}
@@ -55,6 +59,17 @@ func (f *taskTopicContent) GetTaskTopicFormData(_ context.Context, examYearID uu
 		return nil, content.ErrNotFound
 	}
 	return f.formData, nil
+}
+
+func (f *taskTopicContent) GetKimNumber(_ context.Context, id uuid.UUID) (*content.KimNumber, error) {
+	if f.kimNumberErr != nil {
+		return nil, f.kimNumberErr
+	}
+	if f.kimNumber == nil || f.kimNumber.ID != id {
+		return nil, content.ErrNotFound
+	}
+	copied := *f.kimNumber
+	return &copied, nil
 }
 
 func (f *taskTopicContent) ListTopicFopBranches(_ context.Context, examYearID, topicID uuid.UUID) ([]content.TopicFopBranch, error) {
@@ -430,6 +445,9 @@ func newTaskTopicFormFixture(yearID uuid.UUID) taskTopicFormFixture {
 		data: &content.TaskTopicFormData{
 			Exam:     content.Exam{ID: examID, Code: "oge_math", Title: "ОГЭ математика", Subject: "math"},
 			ExamYear: content.ExamYear{ID: yearID, ExamID: examID, Year: 2026},
+			CompatibleTopicIDs: map[uuid.UUID]struct{}{
+				sub1ID: {}, sub2ID: {}, branchNoChildrenID: {},
+			},
 			Topics: []content.Topic{
 				{ID: sectionID, ExamID: examID, Code: "1", Title: "Числа", NodeType: content.NodeSection},
 				{ID: branchID, ExamID: examID, ParentID: &sectionID, Code: "1.2", Title: "Обыкновенные дроби", NodeType: content.NodeTopic},
@@ -481,9 +499,13 @@ func TestDetermineTaskTopicFormTwoStep(t *testing.T) {
 	branchInput := determiner.branchInput
 	if branchInput.Subject != "math" || branchInput.TrackTitle != "ОГЭ математика" ||
 		branchInput.ExamYear != 2026 || branchInput.StatementMD != "Найдите 20% от числа 40" ||
-		branchInput.AnswerKind != "" || branchInput.KimNumber != 0 || len(branchInput.Options) != 2 ||
+		branchInput.AnswerKind != "" || branchInput.KimAnswerType != "short" ||
+		branchInput.KimNumber != 0 || len(branchInput.Options) != 2 ||
 		branchInput.AnswerDisplay != "8" || branchInput.ReferenceSolutionMD != "40 * 0.2 = 8" {
 		t.Fatalf("вход первого шага = %+v", branchInput)
+	}
+	if contentAdmin.formAnswerType != content.AnswerTypeShort {
+		t.Fatalf("ожидаемый тип ответа = %q", contentAdmin.formAnswerType)
 	}
 	if len(branchInput.Candidates) != 2 || branchInput.Candidates[0].Code != "1" ||
 		branchInput.Candidates[0].Title != "Числа" || branchInput.Candidates[0].ParentContext != "" ||
@@ -645,6 +667,371 @@ func TestDetermineTaskTopicFormChoosesKimByLLM(t *testing.T) {
 	}
 }
 
+func TestDetermineTaskTopicFormAnswerTypeSource(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	otherYearID := uuid.Must(uuid.NewV7())
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	newDeterminer := func() *taskTopicAI {
+		return &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "topic-model"},
+		}
+	}
+
+	t.Run("тип из выбранного КИМ extended", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{
+			formData:  fixture.data,
+			kimNumber: &content.KimNumber{ID: formKimID, ExamYearID: yearID, Number: 20, AnswerType: content.AnswerTypeExtended},
+		}
+		determiner := newDeterminer()
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, KimNumberID: &formKimID, StatementMD: "Докажите утверждение",
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if suggestion.TopicID != fixture.sub2ID || suggestion.KimNumberID != nil || suggestion.KimNumber != 0 {
+			t.Fatalf("предложение = %+v", suggestion)
+		}
+		if contentAdmin.formAnswerType != content.AnswerTypeExtended ||
+			determiner.branchInput.KimAnswerType != "extended" ||
+			determiner.subtopicInput.KimAnswerType != "extended" {
+			t.Fatalf("тип ответа не передан: form=%q branch=%q subtopic=%q",
+				contentAdmin.formAnswerType, determiner.branchInput.KimAnswerType, determiner.subtopicInput.KimAnswerType)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"answer_type":"extended"`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("вид проверки extended без выбранного КИМ", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := newDeterminer()
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, AnswerKind: "extended", StatementMD: "Докажите утверждение",
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if contentAdmin.formAnswerType != content.AnswerTypeExtended ||
+			determiner.branchInput.KimAnswerType != "extended" {
+			t.Fatalf("тип ответа = %q / %q", contentAdmin.formAnswerType, determiner.branchInput.KimAnswerType)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"answer_type":"extended"`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("вид проверки number без выбранного КИМ даёт short", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := newDeterminer()
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, AnswerKind: "number", StatementMD: "Найдите значение",
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if contentAdmin.formAnswerType != content.AnswerTypeShort ||
+			determiner.branchInput.KimAnswerType != "short" {
+			t.Fatalf("тип ответа = %q / %q", contentAdmin.formAnswerType, determiner.branchInput.KimAnswerType)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"answer_type":"short"`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("выбранный КИМ другого учебного года отклоняется", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{
+			formData:  fixture.data,
+			kimNumber: &content.KimNumber{ID: formKimID, ExamYearID: otherYearID, Number: 20, AnswerType: content.AnswerTypeExtended},
+		}
+		determiner := &taskTopicAI{}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, KimNumberID: &formKimID, StatementMD: "Условие",
+		})
+		var validationErr *content.ValidationError
+		if !errors.As(err, &validationErr) || validationErr.Field != "kim_number_id" {
+			t.Fatalf("ошибка = %v, ожидалась ошибка валидации kim_number_id", err)
+		}
+		if determiner.branchCalls != 0 || contentAdmin.formAnswerType != "" {
+			t.Fatalf("AI вызван или данные формы запрошены: calls=%d type=%q", determiner.branchCalls, contentAdmin.formAnswerType)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("выбранный КИМ не найден", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		service, _ := newTaskTopicService(contentAdmin, &taskTopicAI{})
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, KimNumberID: &formKimID, StatementMD: "Условие",
+		})
+		var validationErr *content.ValidationError
+		if !errors.As(err, &validationErr) || validationErr.Field != "kim_number_id" {
+			t.Fatalf("ошибка = %v, ожидалась ошибка валидации kim_number_id", err)
+		}
+	})
+
+	t.Run("ошибка чтения выбранного КИМа", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{formData: fixture.data, kimNumberErr: errors.New("база недоступна")}
+		service, _ := newTaskTopicService(contentAdmin, &taskTopicAI{})
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, KimNumberID: &formKimID, StatementMD: "Условие",
+		})
+		var validationErr *content.ValidationError
+		if err == nil || errors.As(err, &validationErr) {
+			t.Fatalf("ошибка = %v, ожидалась системная ошибка", err)
+		}
+	})
+}
+
+func TestDetermineTaskTopicFormFiltersCompatibleTopics(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	copyWithCompatible := func(ids ...uuid.UUID) *content.TaskTopicFormData {
+		copied := *fixture.data
+		copied.CompatibleTopicIDs = make(map[uuid.UUID]struct{}, len(ids))
+		for _, id := range ids {
+			copied.CompatibleTopicIDs[id] = struct{}{}
+		}
+		return &copied
+	}
+
+	t.Run("раздел без совместимых тем не передаётся модели", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: copyWithCompatible(fixture.sub2ID)}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "topic-model"},
+		}
+		service, _ := newTaskTopicService(contentAdmin, determiner)
+
+		suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, StatementMD: "Условие",
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if suggestion.TopicID != fixture.sub2ID {
+			t.Fatalf("предложение = %+v", suggestion)
+		}
+		if len(determiner.branchInput.Candidates) != 1 || determiner.branchInput.Candidates[0].Code != "1" {
+			t.Fatalf("разделы для модели = %+v", determiner.branchInput.Candidates)
+		}
+		if len(determiner.subtopicInput.Candidates) != 1 || determiner.subtopicInput.Candidates[0].Code != "1.2.2" {
+			t.Fatalf("листья для модели = %+v", determiner.subtopicInput.Candidates)
+		}
+	})
+
+	t.Run("лист без подтем остаётся кандидатом своего раздела", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: copyWithCompatible(fixture.branchNoChildrenID)}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "2", Model: "section-model"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "2.1", Model: "topic-model"},
+		}
+		service, _ := newTaskTopicService(contentAdmin, determiner)
+
+		suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, StatementMD: "Условие",
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if suggestion.TopicID != fixture.branchNoChildrenID {
+			t.Fatalf("предложение = %+v", suggestion)
+		}
+		if len(determiner.branchInput.Candidates) != 1 || determiner.branchInput.Candidates[0].Code != "2" {
+			t.Fatalf("разделы для модели = %+v", determiner.branchInput.Candidates)
+		}
+		if len(determiner.subtopicInput.Candidates) != 1 || determiner.subtopicInput.Candidates[0].Code != "2.1" {
+			t.Fatalf("листья для модели = %+v", determiner.subtopicInput.Candidates)
+		}
+	})
+
+	t.Run("нет листьев для типа ответа", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: copyWithCompatible()}
+		determiner := &taskTopicAI{}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, AnswerKind: "extended", StatementMD: "Условие",
+		})
+		if !errors.Is(err, ErrNoCompatibleTopics) {
+			t.Fatalf("ошибка = %v, ожидалась ErrNoCompatibleTopics", err)
+		}
+		if !strings.Contains(err.Error(), "развёрнутый ответ") {
+			t.Fatalf("в ошибке нет типа ответа: %v", err)
+		}
+		if determiner.branchCalls != 0 {
+			t.Fatalf("модель вызвана %d раз", determiner.branchCalls)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"answer_type":"extended"`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+}
+
+func TestDetermineTaskTopicFormFiltersKimBranchesByAnswerType(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	shortKimID := uuid.Must(uuid.NewV7())
+	emptyKimID := uuid.Must(uuid.NewV7())
+	extendedKimID := uuid.Must(uuid.NewV7())
+	extended20ID := uuid.Must(uuid.NewV7())
+
+	branches := []content.TopicFopBranch{
+		{
+			ContentCode: "146.1.1.1",
+			KimNumbers: []content.TopicKimNumber{
+				{KimNumberID: shortKimID, Number: 1, AnswerType: content.AnswerTypeShort},
+			},
+			Nodes: []content.TopicFopBranchNode{{Depth: 0, Text: "Только краткий"}},
+		},
+		{
+			ContentCode: "146.5.2.2",
+			KimNumbers: []content.TopicKimNumber{
+				{KimNumberID: shortKimID, Number: 1, AnswerType: content.AnswerTypeShort},
+				{KimNumberID: extendedKimID, Number: 12, AnswerType: content.AnswerTypeExtended},
+				{KimNumberID: emptyKimID, Number: 13, AnswerType: ""},
+			},
+			Nodes: []content.TopicFopBranchNode{{Depth: 0, Text: "Алгебраические выражения"}},
+		},
+		{
+			ContentCode: "146.4.3.4",
+			KimNumbers: []content.TopicKimNumber{
+				{KimNumberID: extended20ID, Number: 20, AnswerType: content.AnswerTypeExtended},
+			},
+			Nodes: []content.TopicFopBranchNode{{Depth: 0, Text: "Доказательства"}},
+		},
+	}
+
+	t.Run("модель получает только совместимые ветки и номера", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data, branches: branches}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "m1"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "m2"},
+			kimResult:      &ai.DetermineTaskKimResult{FopCode: "146.5.2.2", KimNumber: 12, Model: "m3"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, AnswerKind: "extended", StatementMD: "Докажите утверждение",
+		})
+		if err != nil {
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+		if suggestion.KimNumberID == nil || *suggestion.KimNumberID != extendedKimID || suggestion.KimNumber != 12 {
+			t.Fatalf("предложение = %+v", suggestion)
+		}
+		if determiner.branchInput.KimAnswerType != "extended" ||
+			determiner.subtopicInput.KimAnswerType != "extended" ||
+			determiner.kimInput.KimAnswerType != "extended" {
+			t.Fatalf("тип ответа AI-входов = %q / %q / %q",
+				determiner.branchInput.KimAnswerType, determiner.subtopicInput.KimAnswerType, determiner.kimInput.KimAnswerType)
+		}
+		if len(determiner.kimInput.Branches) != 2 {
+			t.Fatalf("ветки для модели = %+v", determiner.kimInput.Branches)
+		}
+		first := determiner.kimInput.Branches[0]
+		if first.ContentCode != "146.5.2.2" || len(first.KimNumbers) != 1 || first.KimNumbers[0] != 12 {
+			t.Fatalf("первая ветка = %+v", first)
+		}
+		second := determiner.kimInput.Branches[1]
+		if second.ContentCode != "146.4.3.4" || len(second.KimNumbers) != 1 || second.KimNumbers[0] != 20 {
+			t.Fatalf("вторая ветка = %+v", second)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"answer_type":"extended"`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("модель вернула отфильтрованный КИМ другого типа", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data, branches: branches}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "m1"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "m2"},
+			kimResult:      &ai.DetermineTaskKimResult{FopCode: "146.5.2.2", KimNumber: 13, Model: "m3"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+		_, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+			ExamYearID: yearID, AnswerKind: "extended", StatementMD: "Докажите утверждение",
+		})
+		if !errors.Is(err, ErrInvalidKimSuggestion) {
+			t.Fatalf("ошибка = %v, ожидалась ErrInvalidKimSuggestion", err)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"success":false`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+}
+
+func TestDetermineTaskTopicFormKeepsSelectedKimWithoutCompatibleBranches(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+	formKimID := uuid.Must(uuid.NewV7())
+	shortKimID := uuid.Must(uuid.NewV7())
+	contentAdmin := &taskTopicContent{
+		formData:  fixture.data,
+		kimNumber: &content.KimNumber{ID: formKimID, ExamYearID: yearID, Number: 20, AnswerType: content.AnswerTypeExtended},
+		branches: []content.TopicFopBranch{{
+			ContentCode: "1.2.2",
+			KimNumbers: []content.TopicKimNumber{
+				{KimNumberID: shortKimID, Number: 1, AnswerType: content.AnswerTypeShort},
+			},
+			Nodes: []content.TopicFopBranchNode{{Depth: 0, Text: "Только краткий"}},
+		}},
+		kimLinked: func(kimNumberID, topicID uuid.UUID) bool {
+			return kimNumberID == formKimID && topicID == fixture.sub2ID
+		},
+	}
+	determiner := &taskTopicAI{
+		branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+		subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "topic-model"},
+	}
+	service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+
+	suggestion, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+		ExamYearID: yearID, KimNumberID: &formKimID, StatementMD: "Докажите утверждение",
+	})
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if suggestion.TopicID != fixture.sub2ID || suggestion.KimNumberID != nil || suggestion.KimNumber != 0 {
+		t.Fatalf("предложение = %+v", suggestion)
+	}
+	if determiner.kimCalls != 0 {
+		t.Fatalf("выбор КИМ моделью вызван %d раз", determiner.kimCalls)
+	}
+	if contentAdmin.linkCalls != 1 {
+		t.Fatalf("проверок связи = %d", contentAdmin.linkCalls)
+	}
+	after := string(auditRepo.entries[0].After)
+	if !strings.Contains(after, `"answer_type":"extended"`) || strings.Contains(after, `"kim_number_id"`) {
+		t.Fatalf("аудит = %s", after)
+	}
+}
+
 func TestDetermineTaskTopicFormKimSelectionErrors(t *testing.T) {
 	yearID := uuid.Must(uuid.NewV7())
 	fixture := newTaskTopicFormFixture(yearID)
@@ -794,7 +1181,8 @@ func TestDetermineTaskTopicFormRetriesUnlinkedTopic(t *testing.T) {
 	t.Run("ветки ФОП без КИМ: проверяется выбранный в форме КИМ", func(t *testing.T) {
 		formKimID := uuid.Must(uuid.NewV7())
 		contentAdmin := &taskTopicContent{
-			formData: fixture.data,
+			formData:  fixture.data,
+			kimNumber: &content.KimNumber{ID: formKimID, ExamYearID: yearID, Number: 18, AnswerType: content.AnswerTypeShort},
 			kimLinked: func(kimNumberID, topicID uuid.UUID) bool {
 				return kimNumberID == formKimID && topicID == fixture.sub1ID
 			},
@@ -956,7 +1344,7 @@ func TestDetermineTaskTopicFormErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("в разделе нет тем", func(t *testing.T) {
+	t.Run("нет совместимых тем", func(t *testing.T) {
 		empty := *fixture.data
 		empty.Topics = []content.Topic{{ID: fixture.sectionID, ExamID: empty.Exam.ID, Code: "1", Title: "Числа", NodeType: content.NodeSection}}
 		contentAdmin := &taskTopicContent{formData: &empty}
@@ -964,10 +1352,13 @@ func TestDetermineTaskTopicFormErrors(t *testing.T) {
 		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
 		_, err := service.DetermineTaskTopicForm(context.Background(), Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist},
 			TaskTopicFormInput{ExamYearID: yearID, StatementMD: "Условие"})
-		if !errors.Is(err, ErrEmptyTopicCatalog) {
-			t.Fatalf("ошибка = %v, ожидалась ErrEmptyTopicCatalog", err)
+		if !errors.Is(err, ErrNoCompatibleTopics) {
+			t.Fatalf("ошибка = %v, ожидалась ErrNoCompatibleTopics", err)
 		}
-		if determiner.branchCalls != 1 || determiner.subtopicCalls != 0 || len(auditRepo.entries) != 1 {
+		if !strings.Contains(err.Error(), "краткий ответ") {
+			t.Fatalf("в ошибке нет типа ответа: %v", err)
+		}
+		if determiner.branchCalls != 0 || determiner.subtopicCalls != 0 || len(auditRepo.entries) != 1 {
 			t.Fatalf("вызовы=%d/%d аудит=%+v", determiner.branchCalls, determiner.subtopicCalls, auditRepo.entries)
 		}
 	})
@@ -1078,7 +1469,8 @@ func TestDetermineTaskTopicFormHandler(t *testing.T) {
 	t.Run("успешное определение с уже выбранным КИМ", func(t *testing.T) {
 		formKimID := uuid.Must(uuid.NewV7())
 		contentAdmin := &taskTopicContent{
-			formData: fixture.data,
+			formData:  fixture.data,
+			kimNumber: &content.KimNumber{ID: formKimID, ExamYearID: yearID, Number: 18, AnswerType: content.AnswerTypeShort},
 			kimLinked: func(kimNumberID, topicID uuid.UUID) bool {
 				return kimNumberID == formKimID && topicID == fixture.sub1ID
 			},
@@ -1106,6 +1498,66 @@ func TestDetermineTaskTopicFormHandler(t *testing.T) {
 		if response.TopicID != fixture.sub1ID || response.Code != "1.2.1" ||
 			response.KimNumberID != nil || response.KimNumber != 0 {
 			t.Fatalf("ответ = %+v", response)
+		}
+	})
+
+	t.Run("answer_kind передаётся в сервис", func(t *testing.T) {
+		contentAdmin := &taskTopicContent{formData: fixture.data}
+		determiner := &taskTopicAI{
+			branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+			subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "topic-model"},
+		}
+		service, auditRepo := newTaskTopicService(contentAdmin, determiner)
+		router := newAdminRouter(methodist, contentAdmin, service)
+		body := `{"exam_year_id":"` + yearID.String() + `","answer_kind":"extended","statement_md":"Докажите утверждение"}`
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if contentAdmin.formAnswerType != content.AnswerTypeExtended ||
+			determiner.branchInput.KimAnswerType != "extended" {
+			t.Fatalf("тип ответа = %q / %q", contentAdmin.formAnswerType, determiner.branchInput.KimAnswerType)
+		}
+		if len(auditRepo.entries) != 1 || !strings.Contains(string(auditRepo.entries[0].After), `"answer_type":"extended"`) {
+			t.Fatalf("аудит = %+v", auditRepo.entries)
+		}
+	})
+
+	t.Run("выбранный КИМ другого учебного года", func(t *testing.T) {
+		formKimID := uuid.Must(uuid.NewV7())
+		contentAdmin := &taskTopicContent{
+			formData:  fixture.data,
+			kimNumber: &content.KimNumber{ID: formKimID, ExamYearID: uuid.Must(uuid.NewV7()), Number: 18, AnswerType: content.AnswerTypeShort},
+		}
+		determiner := &taskTopicAI{}
+		service, _ := newTaskTopicService(contentAdmin, determiner)
+		router := newAdminRouter(methodist, contentAdmin, service)
+		body := `{"exam_year_id":"` + yearID.String() + `","kim_number_id":"` + formKimID.String() + `","statement_md":"Условие"}`
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", body)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "kim_number_id") {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if determiner.branchCalls != 0 {
+			t.Fatal("AI вызван при чужом учебном годе КИМа")
+		}
+	})
+
+	t.Run("нет совместимых тем", func(t *testing.T) {
+		filtered := *fixture.data
+		filtered.CompatibleTopicIDs = map[uuid.UUID]struct{}{}
+		contentAdmin := &taskTopicContent{formData: &filtered}
+		determiner := &taskTopicAI{}
+		service, _ := newTaskTopicService(contentAdmin, determiner)
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/tasks/determine-topic", validBody)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "no_compatible_topics") {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if determiner.branchCalls != 0 {
+			t.Fatal("AI вызван при отсутствии совместимых тем")
 		}
 	})
 

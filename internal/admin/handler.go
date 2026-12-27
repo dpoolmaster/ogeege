@@ -1426,6 +1426,7 @@ func (h *Handler) determineTaskTopicForm(c *gin.Context) {
 	suggestion, err := h.service.DetermineTaskTopicForm(c.Request.Context(), actor, TaskTopicFormInput{
 		ExamYearID:          examYearID,
 		KimNumberID:         kimNumberID,
+		AnswerKind:          req.AnswerKind,
 		StatementMD:         req.StatementMD,
 		Options:             req.Options,
 		AnswerDisplay:       req.AnswerDisplay,
@@ -3082,6 +3083,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "no_topic_candidates", err.Error())
 	case errors.Is(err, ErrEmptyTopicCatalog):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "empty_topic_catalog", err.Error())
+	case errors.Is(err, ErrNoCompatibleTopics):
+		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "no_compatible_topics", err.Error())
 	case errors.Is(err, ErrInvalidTopicSuggestion):
 		httpserver.AbortWithError(c, http.StatusUnprocessableEntity, "invalid_topic_suggestion", err.Error())
 	case errors.Is(err, ErrInvalidKimSuggestion):

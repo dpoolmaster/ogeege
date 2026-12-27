@@ -212,6 +212,7 @@ type KimTopic struct {
 type TopicKimNumber struct {
 	KimNumberID uuid.UUID
 	Number      int
+	AnswerType  AnswerType
 }
 
 // TopicFopBranchNode — узел ветки ФОП от целевого элемента содержания.
@@ -423,10 +424,13 @@ type TaskTopicData struct {
 
 // TaskTopicFormData содержит трек, учебный год и рубрикатор тем для
 // определения темы по данным формы задания без номера КИМ.
+// CompatibleTopicIDs — множество листовых тем, связанных с номерами КИМ
+// выбранного учебного года и ожидаемого типа ответа.
 type TaskTopicFormData struct {
-	Exam     Exam
-	ExamYear ExamYear
-	Topics   []Topic
+	Exam               Exam
+	ExamYear           ExamYear
+	Topics             []Topic
+	CompatibleTopicIDs map[uuid.UUID]struct{}
 }
 
 // TaskAttachment — изображение задания.

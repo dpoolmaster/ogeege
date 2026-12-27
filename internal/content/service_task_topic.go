@@ -49,8 +49,9 @@ func (s *Service) GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*Task
 }
 
 // GetTaskTopicFormData возвращает трек, учебный год и все темы рубрикатора
-// для определения темы по форме задания без номера КИМ.
-func (s *Service) GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID) (*TaskTopicFormData, error) {
+// для определения темы по форме задания без номера КИМ, а также множество
+// листовых тем, связанных с номерами КИМ того же года и ожидаемого типа ответа.
+func (s *Service) GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID, answerType AnswerType) (*TaskTopicFormData, error) {
 	year, err := s.repo.GetExamYear(ctx, s.db, examYearID)
 	if err != nil {
 		return nil, fmt.Errorf("прочитать учебный год: %w", err)
@@ -63,8 +64,63 @@ func (s *Service) GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID
 	if err != nil {
 		return nil, err
 	}
+	numbers, err := s.repo.ListKimNumbers(ctx, s.db, KimNumberFilter{ExamYearID: &examYearID, Limit: 200})
+	if err != nil {
+		return nil, fmt.Errorf("прочитать номера КИМ учебного года: %w", err)
+	}
+	expected := RequiredKimAnswerType(string(answerType))
+	compatibleKimIDs := make(map[uuid.UUID]struct{}, len(numbers))
+	for _, number := range numbers {
+		if RequiredKimAnswerType(string(number.AnswerType)) == expected {
+			compatibleKimIDs[number.ID] = struct{}{}
+		}
+	}
+	linkedTopicIDs := make(map[uuid.UUID]struct{})
+	if len(compatibleKimIDs) > 0 {
+		links, linkErr := s.repo.ListKimTopicsByExamYear(ctx, s.db, examYearID)
+		if linkErr != nil {
+			return nil, fmt.Errorf("прочитать связи тем с номерами КИМ: %w", linkErr)
+		}
+		for _, link := range links {
+			if _, ok := compatibleKimIDs[link.KimNumberID]; ok {
+				linkedTopicIDs[link.TopicID] = struct{}{}
+			}
+		}
+	}
+	compatibleTopicIDs := taskTopicFormCompatibleTopicIDs(topics, linkedTopicIDs)
 
-	return &TaskTopicFormData{Exam: *exam, ExamYear: *year, Topics: topics}, nil
+	return &TaskTopicFormData{
+		Exam: *exam, ExamYear: *year, Topics: topics, CompatibleTopicIDs: compatibleTopicIDs,
+	}, nil
+}
+
+// taskTopicFormCompatibleTopicIDs оставляет только листовые темы рубрикатора,
+// связанные с номерами КИМ ожидаемого типа ответа.
+func taskTopicFormCompatibleTopicIDs(topics []Topic, linkedTopicIDs map[uuid.UUID]struct{}) map[uuid.UUID]struct{} {
+	result := make(map[uuid.UUID]struct{})
+	if len(linkedTopicIDs) == 0 {
+		return result
+	}
+	hasNonSectionChild := make(map[uuid.UUID]struct{}, len(topics))
+	for _, topic := range topics {
+		if topic.NodeType != NodeSection && topic.ParentID != nil {
+			hasNonSectionChild[*topic.ParentID] = struct{}{}
+		}
+	}
+	for _, topic := range topics {
+		if topic.NodeType == NodeSection {
+			continue
+		}
+		if _, linked := linkedTopicIDs[topic.ID]; !linked {
+			continue
+		}
+		if _, branch := hasNonSectionChild[topic.ID]; branch {
+			continue
+		}
+		result[topic.ID] = struct{}{}
+	}
+
+	return result
 }
 
 // SetTaskTopic сохраняет тему задания после серверной проверки. Для

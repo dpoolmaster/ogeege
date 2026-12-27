@@ -52,6 +52,10 @@ var ErrInvalidTopicSuggestion = errors.New("модель предложила н
 // ErrEmptyTopicCatalog возвращается, когда в рубрикаторе трека нет тем для определения.
 var ErrEmptyTopicCatalog = errors.New("в рубрикаторе трека нет тем для определения")
 
+// ErrNoCompatibleTopics возвращается, когда в рубрикаторе нет тем, связанных с
+// номерами КИМ выбранного типа ответа.
+var ErrNoCompatibleTopics = errors.New("в рубрикаторе трека нет тем для выбранного типа ответа КИМ")
+
 // ErrInvalidKimSuggestion возвращается, когда модель предложила номер КИМ вне списка кандидатов.
 var ErrInvalidKimSuggestion = errors.New("модель предложила недопустимый номер КИМ")
 
@@ -68,11 +72,14 @@ type TaskTopicSuggestion struct {
 }
 
 // TaskTopicFormInput содержит данные формы задания для определения темы.
-// KimNumberID — уже выбранный в форме номер КИМ; он используется только для
-// проверки связи, если ветки ФОП не дали собственного номера КИМ.
+// KimNumberID — уже выбранный в форме номер КИМ; по его типу ответа
+// определяется ожидаемый тип, а сам номер сохраняется, если ветки ФОП не
+// дали совместимого номера. AnswerKind — вид проверки ответа из формы,
+// который задаёт тип ответа, когда номер КИМ ещё не выбран.
 type TaskTopicFormInput struct {
 	ExamYearID          uuid.UUID
 	KimNumberID         *uuid.UUID
+	AnswerKind          string
 	StatementMD         string
 	Options             []string
 	AnswerDisplay       string
