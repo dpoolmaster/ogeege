@@ -127,6 +127,9 @@ type Repository interface {
 
 	CreateImportJob(ctx context.Context, q db.Querier, job *ImportJob) error
 	UpdateImportJob(ctx context.Context, q db.Querier, job *ImportJob) error
+	AdjustImportJobCounters(ctx context.Context, q db.Querier, id uuid.UUID, delta ImportJobCounterDelta, now time.Time) error
+	RecordImportJobProcessed(ctx context.Context, q db.Querier, id uuid.UUID, status ImportItemStatus, day time.Time, maxItemsPerDay int, now time.Time) (*ImportJob, error)
+	MarkImportJobLimitReached(ctx context.Context, q db.Querier, id uuid.UUID, reason string, now time.Time) error
 	GetImportJob(ctx context.Context, q db.Querier, id uuid.UUID) (*ImportJob, error)
 	GetActiveImportJob(ctx context.Context, q db.Querier) (*ImportJob, error)
 	ListImportJobs(ctx context.Context, q db.Querier, filter ImportJobFilter) ([]ImportJob, error)

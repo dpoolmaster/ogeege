@@ -72,6 +72,67 @@ func (r *importTestRepo) UpdateImportJob(_ context.Context, _ db.Querier, job *I
 	return nil
 }
 
+func (r *importTestRepo) AdjustImportJobCounters(_ context.Context, _ db.Querier, id uuid.UUID, delta ImportJobCounterDelta, now time.Time) error {
+	job, ok := r.jobs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	job.Processed = clampNonNegative(job.Processed + delta.Processed)
+	job.Verified = clampNonNegative(job.Verified + delta.Verified)
+	job.NeedsReview = clampNonNegative(job.NeedsReview + delta.NeedsReview)
+	job.Failed = clampNonNegative(job.Failed + delta.Failed)
+	job.UpdatedAt = now
+
+	return nil
+}
+
+func (r *importTestRepo) RecordImportJobProcessed(_ context.Context, _ db.Querier, id uuid.UUID, status ImportItemStatus, day time.Time, maxItemsPerDay int, now time.Time) (*ImportJob, error) {
+	job, ok := r.jobs[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if job.DailyDate == nil || !job.DailyDate.Equal(day) {
+		job.DailyProcessed = 0
+		job.DailyDate = &day
+	}
+	job.DailyProcessed++
+	job.Processed++
+	switch status {
+	case ImportItemVerified:
+		job.Verified++
+	case ImportItemNeedsReview:
+		job.NeedsReview++
+	case ImportItemFailed:
+		job.Failed++
+	}
+	if maxItemsPerDay > 0 && job.DailyProcessed >= maxItemsPerDay {
+		job.LimitReached = true
+	}
+	job.UpdatedAt = now
+
+	return job, nil
+}
+
+func (r *importTestRepo) MarkImportJobLimitReached(_ context.Context, _ db.Querier, id uuid.UUID, reason string, now time.Time) error {
+	job, ok := r.jobs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	job.LimitReached = true
+	job.LastError = reason
+	job.UpdatedAt = now
+
+	return nil
+}
+
+func clampNonNegative(value int) int {
+	if value < 0 {
+		return 0
+	}
+
+	return value
+}
+
 func (r *importTestRepo) DeleteImportJob(_ context.Context, _ db.Querier, id uuid.UUID) error {
 	if _, ok := r.jobs[id]; !ok {
 		return ErrNotFound

@@ -178,25 +178,16 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 			job.Settings.SdamgiaURL = preset.SdamgiaURL
 		}
 	}
-	if job.Processed > 0 {
-		job.Processed--
-	}
+	delta := ImportJobCounterDelta{Processed: -1}
 	switch previous {
 	case ImportItemNeedsReview:
-		if job.NeedsReview > 0 {
-			job.NeedsReview--
-		}
+		delta.NeedsReview = -1
 	case ImportItemFailed:
-		if job.Failed > 0 {
-			job.Failed--
-		}
+		delta.Failed = -1
 	case ImportItemImported, ImportItemVerified:
-		if job.Verified > 0 {
-			job.Verified--
-		}
+		delta.Verified = -1
 	}
-	job.UpdatedAt = now
-	if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
+	if err := s.repo.AdjustImportJobCounters(ctx, s.db, job.ID, delta, now); err != nil {
 		return nil, err
 	}
 	if job.Status == ImportJobCompleted || job.Status == ImportJobFailed {
@@ -337,15 +328,15 @@ func (s *Service) PauseImportJobForLimit(ctx context.Context, id uuid.UUID, reas
 		return job, nil
 	}
 	now := s.clock.Now()
-	job.LimitReached = true
-	job.LastError = reason
-	job.UpdatedAt = now
-	if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
+	if err := s.repo.MarkImportJobLimitReached(ctx, s.db, id, reason, now); err != nil {
 		return nil, err
 	}
 	if err := s.repo.SetImportJobStatus(ctx, s.db, id, ImportJobPaused, reason, now); err != nil {
 		return nil, err
 	}
+	job.LimitReached = true
+	job.LastError = reason
+	job.UpdatedAt = now
 	job.Status = ImportJobPaused
 
 	return job, nil
@@ -439,27 +430,20 @@ func (s *Service) FindDuplicateTask(ctx context.Context, examYearID uuid.UUID, s
 // RecordProcessedItem обновляет суточные и общие счётчики работы.
 func (s *Service) RecordProcessedItem(ctx context.Context, job *ImportJob, status ImportItemStatus) error {
 	now := s.clock.Now()
-	day := dayStart(now)
-	if job.DailyDate == nil || !job.DailyDate.Equal(day) {
-		job.DailyProcessed = 0
-		job.DailyDate = &day
+	updated, err := s.repo.RecordImportJobProcessed(ctx, s.db, job.ID, status, dayStart(now), job.Settings.MaxItemsPerDay, now)
+	if err != nil {
+		return err
 	}
-	job.DailyProcessed++
-	job.Processed++
-	switch status {
-	case ImportItemVerified:
-		job.Verified++
-	case ImportItemNeedsReview:
-		job.NeedsReview++
-	case ImportItemFailed:
-		job.Failed++
-	}
-	if job.Settings.MaxItemsPerDay > 0 && job.DailyProcessed >= job.Settings.MaxItemsPerDay {
-		job.LimitReached = true
-	}
+	job.Processed = updated.Processed
+	job.Verified = updated.Verified
+	job.NeedsReview = updated.NeedsReview
+	job.Failed = updated.Failed
+	job.DailyProcessed = updated.DailyProcessed
+	job.DailyDate = updated.DailyDate
+	job.LimitReached = updated.LimitReached
 	job.UpdatedAt = now
 
-	return s.repo.UpdateImportJob(ctx, s.db, job)
+	return nil
 }
 
 // DailyLimitReached сообщает, достигнут ли суточный предел работы.
@@ -612,12 +596,8 @@ func (s *Service) ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID,
 	}
 
 	if previousStatus == ImportItemNeedsReview {
-		if job.NeedsReview > 0 {
-			job.NeedsReview--
-		}
-		job.Verified++
-		job.UpdatedAt = s.clock.Now()
-		if err := s.repo.UpdateImportJob(ctx, s.db, job); err != nil {
+		delta := ImportJobCounterDelta{NeedsReview: -1, Verified: 1}
+		if err := s.repo.AdjustImportJobCounters(ctx, s.db, job.ID, delta, s.clock.Now()); err != nil {
 			return nil, err
 		}
 	}

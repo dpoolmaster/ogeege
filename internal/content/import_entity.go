@@ -175,6 +175,14 @@ type ImportJob struct {
 	UpdatedAt      time.Time
 }
 
+// ImportJobCounterDelta — изменение счётчиков работы импорта.
+type ImportJobCounterDelta struct {
+	Processed   int
+	Verified    int
+	NeedsReview int
+	Failed      int
+}
+
 // ImportImage — изображение условия из источника.
 type ImportImage struct {
 	URL string `json:"url"`

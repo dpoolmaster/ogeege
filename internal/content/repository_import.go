@@ -53,17 +53,38 @@ UPDATE content.import_jobs
 SET settings = $2::jsonb,
     cursor = $3::jsonb,
     total = $4,
-    processed = $5,
-    verified = $6,
-    needs_review = $7,
-    failed = $8,
-    daily_processed = $9,
-    daily_date = $10,
-    limit_reached = $11,
-    last_error = $12,
-    started_at = $13,
-    finished_at = $14,
-    updated_at = $15
+    updated_at = $5
+WHERE id = $1
+`
+
+const adjustImportJobCountersQuery = `
+UPDATE content.import_jobs
+SET processed = GREATEST(processed + $2, 0),
+    verified = GREATEST(verified + $3, 0),
+    needs_review = GREATEST(needs_review + $4, 0),
+    failed = GREATEST(failed + $5, 0),
+    updated_at = $6
+WHERE id = $1
+`
+
+const recordImportJobProcessedQuery = `
+UPDATE content.import_jobs
+SET daily_processed = CASE WHEN daily_date = $2::date THEN daily_processed + 1 ELSE 1 END,
+    daily_date = $2::date,
+    processed = processed + 1,
+    verified = verified + CASE WHEN $3 = 'verified' THEN 1 ELSE 0 END,
+    needs_review = needs_review + CASE WHEN $3 = 'needs_review' THEN 1 ELSE 0 END,
+    failed = failed + CASE WHEN $3 = 'failed' THEN 1 ELSE 0 END,
+    limit_reached = limit_reached OR ($4 > 0 AND (CASE WHEN daily_date = $2::date THEN daily_processed + 1 ELSE 1 END) >= $4),
+    updated_at = $5
+WHERE id = $1
+RETURNING ` + importJobColumns
+
+const markImportJobLimitReachedQuery = `
+UPDATE content.import_jobs
+SET limit_reached = true,
+    last_error = $2,
+    updated_at = $3
 WHERE id = $1
 `
 
@@ -97,6 +118,7 @@ const setImportJobStatusQuery = `
 UPDATE content.import_jobs
 SET status = $2,
     last_error = $3,
+    limit_reached = CASE WHEN $2 = 'running' THEN false ELSE limit_reached END,
     started_at = CASE WHEN $2 = 'running' AND started_at IS NULL THEN $4 ELSE started_at END,
     finished_at = CASE WHEN $2 IN ('completed', 'failed', 'cancelled') THEN $4 ELSE NULL END,
     updated_at = $4
@@ -138,11 +160,41 @@ func (r *PgRepository) UpdateImportJob(ctx context.Context, q db.Querier, job *I
 		return fmt.Errorf("сериализовать курсор импорта: %w", err)
 	}
 	if _, err := q.Exec(ctx, updateImportJobQuery,
-		job.ID, settings, cursor, job.Total, job.Processed, job.Verified, job.NeedsReview,
-		job.Failed, job.DailyProcessed, job.DailyDate, job.LimitReached, job.LastError,
-		job.StartedAt, job.FinishedAt, job.UpdatedAt,
+		job.ID, settings, cursor, job.Total, job.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить работу импорта", err)
+	}
+
+	return nil
+}
+
+// AdjustImportJobCounters атомарно меняет счётчики работы импорта.
+func (r *PgRepository) AdjustImportJobCounters(ctx context.Context, q db.Querier, id uuid.UUID, delta ImportJobCounterDelta, now time.Time) error {
+	if _, err := q.Exec(ctx, adjustImportJobCountersQuery,
+		id, delta.Processed, delta.Verified, delta.NeedsReview, delta.Failed, now,
+	); err != nil {
+		return wrapWriteError("изменить счётчики работы импорта", err)
+	}
+
+	return nil
+}
+
+// RecordImportJobProcessed атомарно учитывает обработанный элемент и возвращает работу.
+func (r *PgRepository) RecordImportJobProcessed(ctx context.Context, q db.Querier, id uuid.UUID, status ImportItemStatus, day time.Time, maxItemsPerDay int, now time.Time) (*ImportJob, error) {
+	job, err := scanImportJob(q.QueryRow(ctx, recordImportJobProcessedQuery,
+		id, day, string(status), maxItemsPerDay, now,
+	))
+	if err != nil {
+		return nil, wrapWriteError("учесть обработанный элемент импорта", err)
+	}
+
+	return job, nil
+}
+
+// MarkImportJobLimitReached фиксирует достижение суточного предела.
+func (r *PgRepository) MarkImportJobLimitReached(ctx context.Context, q db.Querier, id uuid.UUID, reason string, now time.Time) error {
+	if _, err := q.Exec(ctx, markImportJobLimitReachedQuery, id, reason, now); err != nil {
+		return wrapWriteError("зафиксировать предел работы импорта", err)
 	}
 
 	return nil
