@@ -2,7 +2,11 @@ package fipi
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -532,7 +536,7 @@ func TestListURL(t *testing.T) {
 			name:     "адрес по умолчанию",
 			settings: content.ImportJobSettings{ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0", PageSize: 50},
 			cursor:   content.ImportCursor{Page: 2},
-			want:     "https://oge.fipi.ru/bank/questions.php?page=2&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0",
+			want:     "https://oge.fipi.ru/bank/questions.php?page=2&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0&search=1",
 		},
 		{
 			name: "шаблон ссылки",
@@ -542,7 +546,7 @@ func TestListURL(t *testing.T) {
 				KesCodes:    []string{"1.1", "1.2"},
 			},
 			cursor: content.ImportCursor{Page: 0},
-			want:   "https://example.invalid/list?kes=1.1%2C1.2&page=0&proj=ABC",
+			want:   "https://example.invalid/list?kes=1.1%2C1.2&page=0&proj=ABC&search=1",
 		},
 		{
 			name: "готовая ссылка банка подменяет страницу",
@@ -552,7 +556,7 @@ func TestListURL(t *testing.T) {
 				PageSize:    50,
 			},
 			cursor: content.ImportCursor{Page: 0},
-			want:   "https://oge.fipi.ru/bank/questions.php?page=0&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0",
+			want:   "https://oge.fipi.ru/bank/questions.php?page=0&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0&search=1",
 		},
 		{
 			name: "размер страницы ограничен возможностями банка",
@@ -562,7 +566,17 @@ func TestListURL(t *testing.T) {
 				PageSize:    200,
 			},
 			cursor: content.ImportCursor{Page: 5},
-			want:   "https://oge.fipi.ru/bank/questions.php?page=5&pagesize=100&proj=DE0E276E497AB3784C3FC4CC20248DC0",
+			want:   "https://oge.fipi.ru/bank/questions.php?page=5&pagesize=100&proj=DE0E276E497AB3784C3FC4CC20248DC0&search=1",
+		},
+		{
+			name: "режим списка задаётся явно поверх ссылки с поиском",
+			settings: content.ImportJobSettings{
+				ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0",
+				ListURL:     "https://oge.fipi.ru/bank/questions.php?proj={project}&page={page}&search=0",
+				PageSize:    50,
+			},
+			cursor: content.ImportCursor{Page: 1},
+			want:   "https://oge.fipi.ru/bank/questions.php?page=1&pagesize=50&proj=DE0E276E497AB3784C3FC4CC20248DC0&search=1",
 		},
 	}
 
@@ -573,6 +587,108 @@ func TestListURL(t *testing.T) {
 				t.Fatalf("listURL = %q, ожидалось %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHTTPListerIgnoresSavedSessionSearch(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/bank_questions.html")
+	if err != nil {
+		t.Fatalf("прочитать фикстуру: %v", err)
+	}
+	fullList := strings.Replace(string(fixture), "setQCount(2, 1, 10)", "setQCount(3884, 1, 50)", 1)
+	if fullList == string(fixture) {
+		t.Fatal("в фикстуре не найден счётчик заданий")
+	}
+
+	const filteredList = `<div id="q45B944" class="qblock">
+  <form><input type="hidden" name="guid" value="00048BBEB81FA06F4CD9D713B8A500DE"></form>
+  <div class="cell_0"><p>Задание.</p></div>
+</div>
+<div id="i45B944">
+  <div class="task-info-content"><table><tbody>
+    <tr><td class="param-name">КЭС:</td><td>7 Геометрия</td></tr>
+    <tr><td class="param-name">Тип ответа:</td><td>Краткий ответ</td></tr>
+  </tbody></table></div>
+  <div class="id-text">Номер: <span>45B944</span></div>
+</div>
+<script>window.parent.setQCount(1, 1, 50);</script>`
+
+	var (
+		mu      sync.Mutex
+		session = make(map[string]string)
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bank/questions.php" {
+			http.NotFound(w, r)
+			return
+		}
+		sessionID := ""
+		if cookie, err := r.Cookie("PHPSESSID"); err == nil {
+			sessionID = cookie.Value
+		}
+		if sessionID == "" {
+			sessionID = "test-session"
+			http.SetCookie(w, &http.Cookie{Name: "PHPSESSID", Value: sessionID, Path: "/"})
+		}
+		if r.Method == http.MethodPost {
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("разобрать форму: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if r.PostForm.Get("search") == "1" {
+				mu.Lock()
+				session[sessionID] = r.PostForm.Get("qid")
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(fullList))
+			return
+		}
+		mu.Lock()
+		savedQID := session[sessionID]
+		mu.Unlock()
+		if r.URL.Query().Get("search") == "1" || savedQID == "" {
+			_, _ = w.Write([]byte(fullList))
+			return
+		}
+		_, _ = w.Write([]byte(filteredList))
+	}))
+	defer server.Close()
+
+	client := NewClient(Options{
+		BaseURL:     server.URL,
+		MaxAttempts: 1,
+		Sleep:       func(context.Context, time.Duration) error { return nil },
+	})
+	fetcher := NewHTTPFetcher(client, server.URL)
+	taskURL := server.URL + "/bank/questions.php?proj=DE0E276E497AB3784C3FC4CC20248DC0&qid=45B944"
+	if _, err := fetcher.Fetch(context.Background(), taskURL); err != nil {
+		t.Fatalf("загрузить задание: %v", err)
+	}
+	mu.Lock()
+	savedQID := session["test-session"]
+	mu.Unlock()
+	if savedQID != "45B944" {
+		t.Fatalf("в сессии сохранён qid %q, ожидался 45B944", savedQID)
+	}
+
+	lister := NewHTTPLister(client, server.URL)
+	job := &content.ImportJob{
+		Settings: content.ImportJobSettings{
+			ProjectGUID: "DE0E276E497AB3784C3FC4CC20248DC0",
+			PageSize:    50,
+		},
+		Cursor: content.ImportCursor{Page: 6},
+	}
+	entries, exhausted, err := lister.List(context.Background(), job)
+	if err != nil {
+		t.Fatalf("получить следующую страницу списка: %v", err)
+	}
+	if exhausted {
+		t.Fatal("источник преждевременно признан исчерпанным")
+	}
+	if len(entries) != 2 {
+		t.Fatalf("записей = %d, ожидалось 2", len(entries))
 	}
 }
 

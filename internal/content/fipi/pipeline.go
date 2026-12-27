@@ -560,6 +560,9 @@ func listURL(baseURL string, job *content.ImportJob) string {
 		return raw
 	}
 	query := parsed.Query()
+	// Банк хранит поиск по qid в сессии (PHPSESSID) и без явного режима
+	// списка отдаёт результат последнего поиска задания вместо страницы.
+	query.Set("search", "1")
 	if !hasPage {
 		query.Set("page", page)
 	}
