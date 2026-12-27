@@ -999,9 +999,19 @@ function onDialogClose() {
   clearTaskIdQuery()
 }
 
+function syncTaskIdQuery(taskId) {
+  if (String(route.query.task_id || '') === taskId) return
+  const query = { ...route.query }
+  query.task_id = taskId
+  router.replace({ query })
+}
+
 function edit(item) {
   resetOptionState()
   editingId.value = item.id
+  openedTaskId.value = item.id
+  requestedTaskId.value = item.id
+  syncTaskIdQuery(item.id)
   form.exam_year_id = item.exam_year_id
   form.kim_number_id = item.kim_number_id
   form.topic_id = item.topic_id || ''
