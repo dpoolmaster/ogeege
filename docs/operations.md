@@ -151,9 +151,47 @@ CSRF включается глобально в `httpserver.NewRouter` для в
 
 Требования к окружению:
 
-- Установлен Chromium и шрифты с кириллицей: `sudo apt install chromium fonts-dejavu-core fonts-liberation`. Шрифты нужны для подписей и формул в `<text>` внутри SVG.
-- Бинарник из `CHROME_PATH` доступен сервису; проверки при старте нет, отсутствие бинарника даёт понятную ошибку при первой генерации решения с SVG-рисунком.
-- Dockerfile не добавляется: сервер разворачивается бинарём на хосте, Chromium и шрифты ставятся системно.
+- Установлен Chromium или Google Chrome и шрифты с кириллицей. Шрифты нужны для подписей и формул в `<text>` внутри SVG.
+- Бинарник из `CHROME_PATH` доступен пользователю сервиса; проверки при старте нет.
+- Dockerfile не добавляется: сервер разворачивается бинарём на хосте, браузер и шрифты ставятся системно.
+
+Установка:
+
+- Google Chrome: установите пакет Chrome (`.deb`), затем задайте `CHROME_PATH=google-chrome` или абсолютный путь, например `CHROME_PATH=/usr/bin/google-chrome`. Шрифты: `sudo apt install fonts-dejavu-core fonts-liberation`.
+- Chromium: `sudo apt install chromium fonts-dejavu-core fonts-liberation`.
+- По умолчанию `CHROME_PATH=chromium`. Если в системе установлен только Google Chrome, а `CHROME_PATH` не задан, первая генерация решения с SVG-рисунком завершится ошибкой: укажите `CHROME_PATH=google-chrome` или абсолютный путь к бинарнику.
+- В Ubuntu пакет `chromium` из `apt` может ставиться как snap-обёртка (`/snap/bin/chromium`). Snap-обёртка зависит от `snapd` и ограничений confinement и может не запускаться под пользователем сервиса или не иметь доступа к временному каталогу. В этом случае установите Google Chrome или Chromium не из snap и укажите фактический бинарник в `CHROME_PATH`.
+- Бинарник должен запускаться от того же пользователя, под которым работает сервис; проверьте это командами ниже через `sudo -u <service_user>`.
+
+Если бинарник не найден, первая генерация решения с SVG-рисунком завершается ошибкой: в интерфейсе показывается общее сообщение «не удалось растеризовать SVG-рисунок в PNG», а конкретная причина вида `не найден Chromium по пути "chromium"` пишется в лог сервера (`slog.Warn` с полями `error` и `number`), поэтому диагностика ведётся по логу сервера.
+
+Проверка после установки (команды выполняются на сервере без запуска приложения от пользователя сервиса, например через `sudo -u <service_user>`):
+
+```bash
+# 1. Бинарник по CHROME_PATH: путь и версия
+command -v "${CHROME_PATH:-chromium}"
+"${CHROME_PATH:-chromium}" --version
+readlink -f "$(command -v "${CHROME_PATH:-chromium}")"
+
+# 2. Шрифты с кириллицей
+fc-list | grep -Ei 'dejavu|liberation'
+dpkg -l fonts-dejavu-core fonts-liberation
+
+# 3. Временный каталог TMPDIR доступен на запись
+echo "TMPDIR=${TMPDIR:-/tmp}"
+test -w "${TMPDIR:-/tmp}" && tmp=$(mktemp -d) && echo "temp ok: $tmp" && rmdir "$tmp"
+
+# 4. Smoke-проверка headless-запуска и растеризации SVG в PNG
+tmp=$(mktemp -d)
+mkdir -p "$tmp/profile"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#ffffff"/><text x="10" y="60" font-family="DejaVu Sans" font-size="24">Проверка</text></svg>' > "$tmp/in.svg"
+printf '<!DOCTYPE html><html><body style="margin:0"><img src="in.svg" width="200" height="100"></body></html>' > "$tmp/capture.html"
+"${CHROME_PATH:-chromium}" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --hide-scrollbars --default-background-color=FFFFFFFF --allow-file-access-from-files --no-first-run --no-default-browser-check --user-data-dir="$tmp/profile" --window-size=200,100 --screenshot="$tmp/out.png" "file://$tmp/capture.html"
+file "$tmp/out.png"
+rm -rf "$tmp"
+```
+
+Ожидаемый результат smoke-проверки: файл `out.png` создан, `file` сообщает `PNG image data`, команда завершается без ошибок быстрее `CHROME_TIMEOUT_SECONDS`. Если сервис запускается с собственным `TMPDIR`, подставьте его значение в проверки: приложение создаёт в `TMPDIR` (по умолчанию `/tmp`) каталог `chromium-svg-*` с профилем и временными файлами и удаляет его после запуска.
 
 Ограничения и поведение:
 
