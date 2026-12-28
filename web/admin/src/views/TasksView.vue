@@ -1412,6 +1412,15 @@ function onEditorError(message) {
   formError.value = message
 }
 
+const listQueryKeys = ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query', 'incomplete', 'page', 'page_size']
+
+function listQuerySignature(query) {
+  return listQueryKeys.map((key) => {
+    const value = query[key]
+    return Array.isArray(value) ? value.join(',') : String(value ?? '')
+  }).join('\u0000')
+}
+
 function applyRouteQuery() {
   for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
     filter[key] = route.query[key] ? String(route.query[key]) : ''
@@ -1424,9 +1433,14 @@ function applyRouteQuery() {
 
 watch(
   () => route.query,
-  async () => {
+  async (query, previousQuery) => {
+    // task_id меняется при открытии и закрытии формы — список в этом случае
+    // перезагружать не нужно, иначе он схлопывается и страница прыгает вверх.
+    const reloadList = listQuerySignature(query) !== listQuerySignature(previousQuery || {})
     applyRouteQuery()
-    load()
+    if (reloadList) {
+      load()
+    }
     await openRequestedTask()
   },
 )
@@ -1506,7 +1520,7 @@ onMounted(async () => {
       </template>
     </nav>
 
-    <p v-if="loading" aria-busy="true">Загрузка...</p>
+    <p v-if="loading && items.length === 0" aria-busy="true">Загрузка...</p>
     <p v-else-if="listError" class="admin-error" role="alert">{{ listError }}</p>
     <p v-else-if="items.length === 0" class="admin-empty">
       <template v-if="total > 0">На этой странице заданий нет. Всего заданий: {{ total }}. Вернитесь на первую страницу.</template>
