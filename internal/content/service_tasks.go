@@ -430,6 +430,14 @@ func (s *Service) AddTaskAttachment(ctx context.Context, taskID uuid.UUID, in Ta
 	if !storage.ValidImageKey(in.StorageKey) {
 		return nil, invalid("storage_key", "некорректный ключ изображения")
 	}
+	localURL := "/media/" + in.StorageKey
+	if strings.TrimSpace(in.URL) != "" && strings.TrimSpace(in.URL) != localURL {
+		return nil, invalid("url", "вложение должно храниться локально: внешние адреса не допускаются")
+	}
+	alt := strings.TrimSpace(in.Alt)
+	if alt == "" {
+		return nil, invalid("alt", "описание изображения обязательно")
+	}
 
 	id, err := ids.New()
 	if err != nil {
@@ -440,8 +448,8 @@ func (s *Service) AddTaskAttachment(ctx context.Context, taskID uuid.UUID, in Ta
 		TaskID:     taskID,
 		Kind:       in.Kind,
 		StorageKey: in.StorageKey,
-		URL:        "/media/" + in.StorageKey,
-		Alt:        strings.TrimSpace(in.Alt),
+		URL:        localURL,
+		Alt:        alt,
 		CreatedAt:  s.clock.Now(),
 	}
 

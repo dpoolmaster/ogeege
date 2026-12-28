@@ -990,6 +990,24 @@ table th {
 	color: var(--v-err);
 }
 
+.v-result__details {
+	margin-top: var(--v-space-3);
+	overflow-wrap: anywhere;
+}
+
+.v-result__details > :first-child {
+	margin-top: 0;
+}
+
+.v-result__details > :last-child {
+	margin-bottom: 0;
+}
+
+.v-result__details img {
+	max-width: 100%;
+	height: auto;
+}
+
 .v-crumbs ol {
 	display: flex;
 	flex-wrap: wrap;
@@ -1114,6 +1132,7 @@ table th {
 	grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
 	gap: var(--v-space-5);
 	align-items: start;
+	min-width: 0;
 }
 
 .v-task-statement {
@@ -1121,6 +1140,7 @@ table th {
 	border: 1px solid var(--v-line);
 	border-radius: var(--v-r-card);
 	padding: var(--v-space-5);
+	min-width: 0;
 }
 
 .v-task-statement__meta {
@@ -1128,6 +1148,15 @@ table th {
 	flex-wrap: wrap;
 	gap: var(--v-space-2);
 	margin-bottom: var(--v-space-2);
+	min-width: 0;
+	max-width: 100%;
+}
+
+/* Длинное название темы в карточке задания переносится, а не расширяет страницу. */
+.v-task-statement__meta .v-badge {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	max-width: 100%;
 }
 
 .v-answer-panel {
@@ -1137,6 +1166,7 @@ table th {
 	border: 1px solid var(--v-line);
 	border-radius: var(--v-r-card);
 	padding: var(--v-space-4);
+	min-width: 0;
 }
 
 .v-prose {

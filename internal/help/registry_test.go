@@ -48,6 +48,15 @@ func TestRegistryCompleteness(t *testing.T) {
 	} else if section.Title != "Связи КИМ и ФОП" || len(section.Roles) != 2 {
 		t.Fatalf("раздел admin-kim-fop = %+v", section)
 	}
+	tasksDoc, err := fs.ReadFile(Docs(), "docs/admin-tasks.md")
+	if err != nil {
+		t.Fatalf("прочитать справку заданий: %v", err)
+	}
+	for _, fragment := range []string{"Описание изображения", "alt", "внешние URL"} {
+		if !strings.Contains(string(tasksDoc), fragment) {
+			t.Fatalf("справка заданий не описывает %q", fragment)
+		}
+	}
 	if section, ok := Lookup("admin-ai-models"); !ok {
 		t.Fatal("раздел admin-ai-models не зарегистрирован")
 	} else if section.Title != "Модели AI" || len(section.Roles) != 1 || section.Roles[0] != "admin" {

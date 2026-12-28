@@ -54,21 +54,38 @@ func (s *Service) ImportTasks(ctx context.Context, items []ImportItem) (*ImportR
 }
 
 func (s *Service) importOne(ctx context.Context, item ImportItem) (*Task, error) {
+	statement, err := RewriteMarkdownImages(ctx, s.imageStore, s.imageHTTPClient(), item.StatementMD, "statement_md")
+	if err != nil {
+		return nil, err
+	}
+	reference, err := RewriteMarkdownImages(ctx, s.imageStore, s.imageHTTPClient(), item.ReferenceSolutionMD, "reference_solution_md")
+	if err != nil {
+		return nil, err
+	}
+	options := make([]TaskOptionInput, 0, len(item.Options))
+	for _, option := range item.Options {
+		contentMD, err := RewriteMarkdownImages(ctx, s.imageStore, s.imageHTTPClient(), option.ContentMD, "options")
+		if err != nil {
+			return nil, err
+		}
+		option.ContentMD = contentMD
+		options = append(options, option)
+	}
 	input := TaskInput{
 		ExamYearID:          item.ExamYearID,
 		KimNumberID:         item.KimNumberID,
 		TopicID:             item.TopicID,
 		KesElementID:        item.KesElementID,
 		Difficulty:          item.Difficulty,
-		StatementMD:         strings.TrimSpace(item.StatementMD),
+		StatementMD:         strings.TrimSpace(statement),
 		StatementRaw:        strings.TrimSpace(item.StatementRaw),
 		AnswerSpec:          item.AnswerSpec,
 		AnswerDisplay:       item.AnswerDisplay,
-		ReferenceSolutionMD: item.ReferenceSolutionMD,
+		ReferenceSolutionMD: strings.TrimSpace(reference),
 		Source:              item.Source,
 		SourceRef:           item.SourceRef,
 		CreatedBy:           item.CreatedBy,
-		Options:             item.Options,
+		Options:             options,
 	}
 
 	hash := TaskContentHash(input.StatementMD, input.Options)

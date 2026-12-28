@@ -249,6 +249,11 @@ templ ResultPanel(props ResultPanelProps) {
 			if props.Text != "" {
 				<p>{ props.Text }</p>
 			}
+			if props.DetailsHTML != "" {
+				<div class="v-result__details v-prose">
+					@templ.Raw(props.DetailsHTML)
+				</div>
+			}
 			if props.NextHref != "" && props.NextLabel != "" {
 				<a class="v-btn v-btn--secondary v-btn--md" href={ props.NextHref }>{ props.NextLabel }</a>
 			}
@@ -258,6 +263,11 @@ templ ResultPanel(props ResultPanelProps) {
 			<strong class="v-result__title">{ resultTitle(props.Title, "Неверно") }</strong>
 			if props.Text != "" {
 				<p>{ props.Text }</p>
+			}
+			if props.DetailsHTML != "" {
+				<div class="v-result__details v-prose">
+					@templ.Raw(props.DetailsHTML)
+				</div>
 			}
 			if props.NextHref != "" && props.NextLabel != "" {
 				<a class="v-btn v-btn--secondary v-btn--md" href={ props.NextHref }>{ props.NextLabel }</a>

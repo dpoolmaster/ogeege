@@ -419,7 +419,7 @@ func ensureChoiceTask(ctx context.Context, service *content.Service, examYearID 
 
 func referenceSolution(kim content.KimNumber) string {
 	if kim.AnswerType != content.AnswerTypeExtended {
-		return ""
+		return fmt.Sprintf("## Эталонное решение\n\nПравильный ответ: $1$. Задание №%d.", kim.Number)
 	}
 
 	return fmt.Sprintf("## Эталонное решение\n\nСумма чисел: $%d + %d = %d$.\n", kim.Number, kim.Number, kim.Number*2)

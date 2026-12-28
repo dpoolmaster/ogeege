@@ -248,10 +248,11 @@ type TaskPage struct {
 
 // CheckResult — результат проверки ответа.
 type CheckResult struct {
-	Correct       bool
-	Reason        grading.Reason
-	CorrectAnswer string
-	Explanation   string
+	Correct               bool
+	Reason                grading.Reason
+	CorrectAnswer         string
+	Explanation           string
+	ReferenceSolutionHTML string
 }
 
 // DemoStart — данные запуска демо-диагностики.
@@ -357,6 +358,7 @@ func (s *Service) Landing(ctx context.Context, code string) (*LandingPage, error
 		if err != nil {
 			return nil, fmt.Errorf("отрендерить задание лендинга: %w", err)
 		}
+		page.TaskHTML = sanitizeTaskImagesHTML(page.TaskHTML, "Изображение к заданию")
 	}
 
 	hasTheory, err := s.content.TopicsWithPublishedTheory(ctx, exam.ID)
@@ -889,7 +891,7 @@ func (s *Service) Task(ctx context.Context, taskID uuid.UUID) (*TaskPage, error)
 	if err != nil {
 		return nil, err
 	}
-	page := &TaskPage{Task: *task, StatementHTML: statementHTML}
+	page := &TaskPage{Task: *task}
 	page.Attachments, err = s.content.ListTaskAttachments(ctx, task.ID)
 	if err != nil {
 		return nil, err
@@ -902,6 +904,7 @@ func (s *Service) Task(ctx context.Context, taskID uuid.UUID) (*TaskPage, error)
 			return nil, err
 		}
 	}
+	page.StatementHTML = sanitizeTaskImagesHTML(statementHTML, taskImageFallback(page.Topic))
 	page.SEO = s.seoFor(ctx, "/bank/"+task.ID.String(), "Задание банка", "Задание открытого банка с проверкой ответа.")
 
 	return page, nil
@@ -932,17 +935,32 @@ func (s *Service) CheckTask(ctx context.Context, taskID uuid.UUID, answer string
 	}
 
 	explanation := "Правильный ответ: " + task.AnswerDisplay
+	topicTitle := ""
 	if task.TopicID != nil {
 		if topic, err := s.content.GetTopic(ctx, *task.TopicID); err == nil {
 			explanation += ". Тема: " + topic.Title
+			topicTitle = topic.Title
 		}
+	}
+	referenceHTML := ""
+	if strings.TrimSpace(task.ReferenceSolutionMD) != "" {
+		rendered, err := markdown.Render(task.ReferenceSolutionMD)
+		if err != nil {
+			return nil, fmt.Errorf("отрендерить эталонное решение: %w", err)
+		}
+		fallback := "Изображение к эталонному решению"
+		if strings.TrimSpace(topicTitle) != "" {
+			fallback = "Изображение к эталонному решению по теме «" + strings.TrimSpace(topicTitle) + "»"
+		}
+		referenceHTML = sanitizeTaskImagesHTML(rendered, fallback)
 	}
 
 	return &CheckResult{
-		Correct:       result.Correct,
-		Reason:        result.Reason,
-		CorrectAnswer: task.AnswerDisplay,
-		Explanation:   explanation,
+		Correct:               result.Correct,
+		Reason:                result.Reason,
+		CorrectAnswer:         task.AnswerDisplay,
+		Explanation:           explanation,
+		ReferenceSolutionHTML: referenceHTML,
 	}, nil
 }
 
@@ -1008,6 +1026,7 @@ func (s *Service) DemoStep(ctx context.Context, payload *DemoPayload, answers ma
 	if err != nil {
 		return nil, fmt.Errorf("отрендерить задание демо: %w", err)
 	}
+	taskHTML = sanitizeTaskImagesHTML(taskHTML, "Изображение к заданию")
 
 	year, err := s.content.GetExamYear(ctx, payload.ExamYearID)
 	if err != nil {

@@ -1692,6 +1692,11 @@ func (h *Handler) uploadTaskAttachment(c *gin.Context) {
 	if !ok {
 		return
 	}
+	alt := strings.TrimSpace(c.PostForm("alt"))
+	if alt == "" {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"alt": "описание изображения обязательно"})
+		return
+	}
 	image, ok := h.uploadImage(c, taskID)
 	if !ok {
 		return
@@ -1701,7 +1706,7 @@ func (h *Handler) uploadTaskAttachment(c *gin.Context) {
 		return
 	}
 	attachment, err := h.service.AddTaskAttachment(c.Request.Context(), actor, taskID, content.TaskAttachmentInput{
-		Kind: "image", StorageKey: image.Key, Alt: c.PostForm("alt"),
+		Kind: "image", StorageKey: image.Key, Alt: alt,
 	})
 	if err != nil {
 		_ = h.store.Delete(c.Request.Context(), image.Key)

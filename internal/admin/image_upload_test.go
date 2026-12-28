@@ -198,3 +198,71 @@ func TestUploadTaskImage(t *testing.T) {
 		}
 	})
 }
+
+func multipartAttachmentRequest(t *testing.T, path, filename string, data []byte, alt string) *http.Request {
+	t.Helper()
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatalf("создать multipart-поле: %v", err)
+	}
+	if _, err := part.Write(data); err != nil {
+		t.Fatalf("записать файл: %v", err)
+	}
+	if err := writer.WriteField("alt", alt); err != nil {
+		t.Fatalf("записать alt: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("закрыть multipart: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, path, &buf)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+
+	return request
+}
+
+func TestUploadTaskAttachmentRequiresAlt(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	taskID := uuid.Must(uuid.NewV7())
+
+	t.Run("без описания", func(t *testing.T) {
+		store := newFakeImageStore()
+		contentAdmin := &fakeContent{}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouterWithStore(methodist, contentAdmin, service, store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, multipartAttachmentRequest(t, "/api/admin/tasks/"+taskID.String()+"/attachments", "image.png", pngBytes, "  "))
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"alt"`) {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if len(store.objects) != 0 || contentAdmin.attachment != nil {
+			t.Fatal("вложение без описания не должно сохраняться")
+		}
+	})
+
+	t.Run("с описанием", func(t *testing.T) {
+		store := newFakeImageStore()
+		contentAdmin := &fakeContent{}
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouterWithStore(methodist, contentAdmin, service, store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, multipartAttachmentRequest(t, "/api/admin/tasks/"+taskID.String()+"/attachments", "image.png", pngBytes, "График функции"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			URL string `json:"url"`
+			Alt string `json:"alt"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if body.Alt != "График функции" || !strings.HasPrefix(body.URL, "/media/tasks/") {
+			t.Fatalf("вложение = %+v", body)
+		}
+	})
+}

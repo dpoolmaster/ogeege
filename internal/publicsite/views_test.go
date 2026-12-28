@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"oge-ege/internal/content"
+	"oge-ege/internal/shared/storage"
 )
 
 func TestAnswerHint(t *testing.T) {
@@ -361,5 +364,158 @@ func TestDemoResultViewSignedInShowsCabinet(t *testing.T) {
 	}
 	if !strings.Contains(html, `href="/app"`) || !strings.Contains(html, "Перейти в кабинет") {
 		t.Fatalf("вошедшему нужен переход в кабинет: %s", html)
+	}
+}
+
+func TestTaskViewLongTopicBadgeWraps(t *testing.T) {
+	longTopic := strings.Repeat("Наибольшее и наименьшее значение функции на промежутке ", 4)
+	task := content.Task{ID: uuid.Must(uuid.NewV7()), StatementMD: "Условие"}
+	page := &TaskPage{
+		SEO:           SEOMetadata{Title: "Задание"},
+		Task:          task,
+		StatementHTML: "<p>Условие</p>",
+		Topic:         &content.Topic{Title: longTopic},
+	}
+
+	var buf bytes.Buffer
+	if err := TaskView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить карточку задания: %v", err)
+	}
+	html := buf.String()
+	if !strings.Contains(html, longTopic) {
+		t.Fatalf("карточка не содержит длинное название темы: %s", html)
+	}
+	if strings.Contains(html, "nowrap") {
+		t.Fatalf("бейдж темы не должен задавать nowrap в разметке: %s", html)
+	}
+
+	css, err := os.ReadFile(filepath.Join("..", "shared", "render", "assets", "app.css"))
+	if err != nil {
+		t.Fatalf("прочитать общие стили: %v", err)
+	}
+	styles := string(css)
+	rule := ".v-task-statement__meta .v-badge"
+	index := strings.Index(styles, rule)
+	if index < 0 {
+		t.Fatalf("в app.css нет правила %q", rule)
+	}
+	blockEnd := strings.Index(styles[index:], "}")
+	if blockEnd < 0 {
+		t.Fatal("правило бейджа темы не закрыто")
+	}
+	block := styles[index : index+blockEnd]
+	if !strings.Contains(block, "white-space: normal") || !strings.Contains(block, "overflow-wrap: anywhere") {
+		t.Fatalf("правило %q должно разрешать перенос: %s", rule, block)
+	}
+}
+
+func TestTaskViewHtmxFormAndFallback(t *testing.T) {
+	task := content.Task{ID: uuid.Must(uuid.NewV7()), StatementMD: "Вычислите 1 + 1"}
+	page := &TaskPage{
+		SEO:           SEOMetadata{Title: "Задание"},
+		Task:          task,
+		StatementHTML: "<p>Вычислите 1 + 1</p>",
+	}
+
+	var buf bytes.Buffer
+	if err := TaskView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить карточку задания: %v", err)
+	}
+	html := buf.String()
+	for _, part := range []string{
+		`method="post"`,
+		`action="/bank/` + task.ID.String() + `/check"`,
+		`hx-post="/hx/tasks/` + task.ID.String() + `/check"`,
+		`hx-target="#task-check-result"`,
+		`hx-swap="innerHTML"`,
+		`hx-sync="this:drop"`,
+		`hx-disabled-elt="find button[type='submit']"`,
+		`id="task-check-result"`,
+	} {
+		if !strings.Contains(html, part) {
+			t.Fatalf("карточка задания не содержит %q: %s", part, html)
+		}
+	}
+	if strings.Contains(html, "v-result") {
+		t.Fatalf("до проверки панель результата не должна выводиться: %s", html)
+	}
+}
+
+func TestTaskViewAttachmentsOnlyLocalWithAlt(t *testing.T) {
+	task := content.Task{ID: uuid.Must(uuid.NewV7()), StatementMD: "Условие"}
+	key, err := storage.ImageKey(task.ID, "image/png")
+	if err != nil {
+		t.Fatalf("ключ изображения: %v", err)
+	}
+	page := &TaskPage{
+		SEO:           SEOMetadata{Title: "Задание"},
+		Task:          task,
+		StatementHTML: "<p>Условие</p>",
+		Attachments: []content.TaskAttachment{
+			{ID: uuid.Must(uuid.NewV7()), Kind: "image", StorageKey: "tasks/x/y.png", URL: "https://oge.fipi.ru/docs/image.png", Alt: "Внешний рисунок"},
+			{ID: uuid.Must(uuid.NewV7()), Kind: "image", StorageKey: key, URL: "/media/" + key, Alt: ""},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := TaskView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить карточку задания: %v", err)
+	}
+	html := buf.String()
+	if strings.Contains(html, "https://oge.fipi.ru") || strings.Contains(html, `src="https://`) {
+		t.Fatalf("во вложениях выведен внешний адрес: %s", html)
+	}
+	if !strings.Contains(html, `src="/media/`+key+`"`) {
+		t.Fatalf("нет локального вложения: %s", html)
+	}
+	if strings.Contains(html, `alt=""`) {
+		t.Fatalf("у вложения пустой alt: %s", html)
+	}
+	if !strings.Contains(html, `alt="Изображение к заданию"`) {
+		t.Fatalf("нет безопасного fallback для alt: %s", html)
+	}
+}
+
+func TestSanitizeTaskImagesHTML(t *testing.T) {
+	html := sanitizeTaskImagesHTML(
+		`<p><img src="https://oge.fipi.ru/a.png" alt="Внешний"><img src="/media/tasks/`+
+			uuid.Must(uuid.NewV7()).String()+`/`+uuid.Must(uuid.NewV7()).String()+`.png" alt=""><img src="/drawings/`+
+			uuid.Must(uuid.NewV7()).String()+`.svg" alt="Готовый"></p>`,
+		"Рисунок к заданию",
+	)
+	if strings.Contains(html, "https://oge.fipi.ru") {
+		t.Fatalf("внешнее изображение осталось: %s", html)
+	}
+	if strings.Contains(html, `alt=""`) {
+		t.Fatalf("осталось пустое описание: %s", html)
+	}
+	if !strings.Contains(html, `alt="Рисунок к заданию"`) || !strings.Contains(html, `alt="Готовый"`) {
+		t.Fatalf("описания изображений неверны: %s", html)
+	}
+}
+
+func TestTaskViewShowsReferenceSolutionOnlyWithResult(t *testing.T) {
+	task := content.Task{ID: uuid.Must(uuid.NewV7()), StatementMD: "Вычислите"}
+	withoutResult := &TaskPage{SEO: SEOMetadata{Title: "Задание"}, Task: task, StatementHTML: "<p>Вычислите</p>"}
+	var buf bytes.Buffer
+	if err := TaskView(withoutResult).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить карточку: %v", err)
+	}
+	if strings.Contains(buf.String(), "Разбор") || strings.Contains(buf.String(), "v-result__details") {
+		t.Fatalf("эталон показан до проверки: %s", buf.String())
+	}
+
+	withResult := &TaskPage{
+		SEO: SEOMetadata{Title: "Задание"}, Task: task, StatementHTML: "<p>Вычислите</p>",
+		Result: &CheckResult{Correct: true, Explanation: "Правильный ответ: 2", ReferenceSolutionHTML: "<h2>Разбор</h2><p>Складываем</p>"},
+	}
+	buf.Reset()
+	if err := TaskView(withResult).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить карточку с результатом: %v", err)
+	}
+	for _, part := range []string{"v-result__details", "<h2>Разбор</h2>", "Складываем"} {
+		if !strings.Contains(buf.String(), part) {
+			t.Fatalf("результат не содержит %q: %s", part, buf.String())
+		}
 	}
 }

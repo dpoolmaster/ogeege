@@ -28,6 +28,7 @@ type fakeContent struct {
 	lastFilter  content.TaskFilter
 	reassigned  *content.ReassignTasksInput
 	transferred *content.KimTopicTransferInput
+	attachment  *content.TaskAttachment
 }
 
 func (f *fakeContent) ReassignTasksTopic(_ context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error) {
@@ -57,6 +58,14 @@ func (f *fakeContent) ListTasksPage(_ context.Context, filter content.TaskFilter
 func (f *fakeContent) CountTasks(_ context.Context, filter content.TaskFilter) (int, error) {
 	f.lastFilter = filter
 	return f.taskTotal, nil
+}
+
+func (f *fakeContent) AddTaskAttachment(_ context.Context, taskID uuid.UUID, in content.TaskAttachmentInput) (*content.TaskAttachment, error) {
+	f.attachment = &content.TaskAttachment{
+		ID: uuid.Must(uuid.NewV7()), TaskID: taskID, Kind: in.Kind,
+		StorageKey: in.StorageKey, URL: "/media/" + in.StorageKey, Alt: in.Alt,
+	}
+	return f.attachment, nil
 }
 
 func (f *fakeContent) CreateTask(_ context.Context, in content.TaskInput) (*content.Task, error) {

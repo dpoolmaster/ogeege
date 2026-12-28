@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"oge-ege/internal/shared/db"
 	"oge-ege/internal/shared/ids"
 	"oge-ege/internal/shared/markdown"
+	"oge-ege/internal/shared/storage"
 )
 
 // TxManager выполняет функцию в транзакции.
@@ -59,6 +61,8 @@ type Service struct {
 	drawingUsage  DrawingUsageChecker
 	forecastUsage ForecastUsageChecker
 	billingUsage  BillingUsageChecker
+	imageStore    storage.Store
+	imageClient   *http.Client
 }
 
 // NewService создаёт сервис content.

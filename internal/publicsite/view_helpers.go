@@ -2,6 +2,7 @@ package publicsite
 
 import (
 	"encoding/json"
+	stdhtml "html"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -198,4 +199,76 @@ func kimRows(kimNumbers []content.KimNumber) [][]string {
 	}
 
 	return rows
+}
+
+// taskAttachmentView — локальное вложение, пригодное для вывода в карточке.
+type taskAttachmentView struct {
+	src string
+	alt string
+}
+
+// taskAttachments оставляет только локальные изображения и гарантирует
+// непустой alt для старых записей.
+func taskAttachments(items []content.TaskAttachment) []taskAttachmentView {
+	result := make([]taskAttachmentView, 0, len(items))
+	for _, item := range items {
+		src := strings.TrimSpace(item.URL)
+		if src == "" && strings.TrimSpace(item.StorageKey) != "" {
+			src = "/media/" + strings.TrimSpace(item.StorageKey)
+		}
+		if !content.IsLocalImageURL(src) {
+			continue
+		}
+		alt := strings.TrimSpace(item.Alt)
+		if alt == "" {
+			alt = "Изображение к заданию"
+		}
+		result = append(result, taskAttachmentView{src: src, alt: alt})
+	}
+
+	return result
+}
+
+var (
+	imgTagPattern = regexp.MustCompile(`(?is)<img\b[^>]*>`)
+	imgSrcPattern = regexp.MustCompile(`(?i)\bsrc="([^"]*)"`)
+	imgAltPattern = regexp.MustCompile(`(?i)\balt="([^"]*)"`)
+)
+
+// sanitizeTaskImagesHTML убирает внешние изображения из отрендеренного
+// условия и подставляет описательный alt локальным рисункам без описания.
+func sanitizeTaskImagesHTML(html, fallbackAlt string) string {
+	if strings.TrimSpace(fallbackAlt) == "" {
+		fallbackAlt = "Изображение к заданию"
+	}
+	return imgTagPattern.ReplaceAllStringFunc(html, func(tag string) string {
+		srcMatch := imgSrcPattern.FindStringSubmatch(tag)
+		if len(srcMatch) != 2 {
+			return ""
+		}
+		src := stdhtml.UnescapeString(srcMatch[1])
+		if !content.IsLocalImageURL(src) {
+			return ""
+		}
+		if altMatch := imgAltPattern.FindStringSubmatch(tag); len(altMatch) == 2 &&
+			strings.TrimSpace(stdhtml.UnescapeString(altMatch[1])) != "" {
+			return tag
+		}
+		escaped := stdhtml.EscapeString(fallbackAlt)
+		if imgAltPattern.MatchString(tag) {
+			return imgAltPattern.ReplaceAllString(tag, `alt="`+escaped+`"`)
+		}
+		if strings.HasSuffix(tag, "/>") {
+			return strings.TrimSuffix(tag, "/>") + ` alt="` + escaped + `"/>`
+		}
+		return strings.TrimSuffix(tag, ">") + ` alt="` + escaped + `">`
+	})
+}
+
+func taskImageFallback(topic *content.Topic) string {
+	if topic != nil && strings.TrimSpace(topic.Title) != "" {
+		return "Рисунок к заданию по теме «" + strings.TrimSpace(topic.Title) + "»"
+	}
+
+	return "Изображение к заданию"
 }

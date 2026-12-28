@@ -463,28 +463,41 @@ templ TaskView(page *TaskPage) {
 				</div>
 				<h1>Задание</h1>
 				@templ.Raw(page.StatementHTML)
-				if len(page.Attachments) > 0 {
-					for _, attachment := range page.Attachments {
+				if attachments := taskAttachments(page.Attachments); len(attachments) > 0 {
+					for _, attachment := range attachments {
 						<figure>
-							<img src={ attachment.URL } alt={ attachment.Alt }/>
+							<img src={ attachment.src } alt={ attachment.alt }/>
 						</figure>
 					}
 				}
 			</article>
 			<aside class="v-answer-panel">
-				<form method="post" action={ "/bank/" + page.Task.ID.String() + "/check" } class="v-form">
+				<form
+					id="task-check-form"
+					method="post"
+					action={ "/bank/" + page.Task.ID.String() + "/check" }
+					hx-post={ "/hx/tasks/" + page.Task.ID.String() + "/check" }
+					hx-target="#task-check-result"
+					hx-swap="innerHTML"
+					hx-sync="this:drop"
+					hx-disabled-elt="find button[type='submit']"
+					class="v-form"
+				>
 					<input type="hidden" name="csrf_token" value="__CSRF__"/>
 					@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Hint: answerHint(page.Task.AnswerSpec), Required: true, Error: page.AnswerError})
 					@ui.Button(ui.ButtonProps{Label: "Проверить", Type: "submit", Variant: ui.ButtonPrimary})
 				</form>
-				if page.Result != nil {
-					@ui.ResultPanel(ui.ResultPanelProps{
-						Correct:   page.Result.Correct,
-						Text:      page.Result.Explanation,
-						NextHref:  "/bank",
-						NextLabel: "К банку заданий",
-					})
-				}
+				<div id="task-check-result">
+					if page.Result != nil {
+						@ui.ResultPanel(ui.ResultPanelProps{
+							Correct:     page.Result.Correct,
+							Text:        page.Result.Explanation,
+							DetailsHTML: page.Result.ReferenceSolutionHTML,
+							NextHref:    "/bank",
+							NextLabel:   "К банку заданий",
+						})
+					}
+				</div>
 			</aside>
 		</div>
 	}
@@ -492,8 +505,9 @@ templ TaskView(page *TaskPage) {
 
 templ TaskCheckResultView(result *CheckResult) {
 	@ui.ResultPanel(ui.ResultPanelProps{
-		Correct: result.Correct,
-		Text:    result.Explanation,
+		Correct:     result.Correct,
+		Text:        result.Explanation,
+		DetailsHTML: result.ReferenceSolutionHTML,
 	})
 }
 

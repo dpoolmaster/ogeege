@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +77,16 @@ func TestExamYearForDate(t *testing.T) {
 				t.Fatalf("год экзамена = %d, ожидалось %d", got, test.want)
 			}
 		})
+	}
+}
+
+func TestReferenceSolutionFilledForShortAnswer(t *testing.T) {
+	short := content.KimNumber{Number: 1, AnswerType: content.AnswerTypeShort}
+	if strings.TrimSpace(referenceSolution(short)) == "" {
+		t.Fatal("для короткого ответа эталонное решение не заполняется")
+	}
+	extended := content.KimNumber{Number: 20, AnswerType: content.AnswerTypeExtended}
+	if strings.TrimSpace(referenceSolution(extended)) == "" {
+		t.Fatal("для развёрнутого ответа эталонное решение не заполняется")
 	}
 }

@@ -165,6 +165,8 @@ func run() error {
 		return fmt.Errorf("настроить объектное хранилище: %w", err)
 	}
 
+	contentService.SetImageStore(storageStore)
+
 	adminRepo := admin.NewPgRepository()
 	adminService := admin.NewService(contentService, authService, adminRepo, pool, txManager, clk, logger)
 	adminService.SetAccountDeleter(profileService)

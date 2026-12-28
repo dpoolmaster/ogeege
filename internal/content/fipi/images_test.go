@@ -106,3 +106,25 @@ func TestReplaceImageURLs(t *testing.T) {
 		t.Fatalf("markdown = %q", markdown)
 	}
 }
+
+func TestStorageImagePersisterRejectsEmptyAlt(t *testing.T) {
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+	}))
+	defer server.Close()
+
+	client := NewClient(Options{BaseURL: server.URL, HTTPClient: server.Client(), MaxAttempts: 1,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	store := newFakeImageStore()
+	persister := NewStorageImagePersister(client, store)
+	_, err := persister.Persist(context.Background(), server.URL+"/page", []content.ImportImage{{URL: server.URL + "/img.png", Alt: "  "}})
+	if err == nil || !strings.Contains(err.Error(), "alt") {
+		t.Fatalf("ошибка = %v, ожидалось требование alt", err)
+	}
+	if len(store.objects) != 0 {
+		t.Fatal("изображение без alt не должно сохраняться")
+	}
+}

@@ -343,11 +343,12 @@ func (p StepperProps) text() string {
 
 // ResultPanelProps описывает панель результата проверки.
 type ResultPanelProps struct {
-	Correct   bool
-	Title     string
-	Text      string
-	NextHref  string
-	NextLabel string
+	Correct     bool
+	Title       string
+	Text        string
+	DetailsHTML string
+	NextHref    string
+	NextLabel   string
 }
 
 // Crumb — элемент хлебных крошек.

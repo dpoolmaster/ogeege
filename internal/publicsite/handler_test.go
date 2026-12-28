@@ -617,7 +617,7 @@ func TestHandlerLandingCheckBlockAndFragment(t *testing.T) {
 
 	form.Set("answer", " ")
 	rec = perform(fixture.router, http.MethodPost, "/hx/tasks/"+task.ID.String()+"/check", form, map[string]string{"csrf_token": csrf})
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Введите ответ") {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `role="alert"`) || !strings.Contains(rec.Body.String(), "Введите ответ") {
 		t.Fatalf("пустой ответ: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -798,5 +798,50 @@ func TestHandlerCheckFragmentRateLimit(t *testing.T) {
 	rec = perform(router, http.MethodPost, "/hx/tasks/"+task.ID.String()+"/check", form, map[string]string{"csrf_token": csrfValue})
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("rate limit фрагмента: %d", rec.Code)
+	}
+}
+
+func TestHandlerTaskReferenceSolutionAfterCheck(t *testing.T) {
+	task := publishedTask()
+	task.ReferenceSolutionMD = "## Разбор\n\nСкладываем числа: $1 + 1 = 2$."
+	fixture := newFixture(&fakeRepo{}, &fakeContent{task: &task}, fakeRecipients{}, &fakeNotifier{})
+
+	rec := perform(fixture.router, http.MethodGet, "/bank/"+task.ID.String(), nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("карточка: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, part := range []string{"Разбор", "Складываем числа", "v-result"} {
+		if strings.Contains(body, part) {
+			t.Fatalf("до проверки раскрыт эталон (%q): %s", part, body)
+		}
+	}
+
+	csrf := csrfFrom(rec)
+	form := url.Values{"csrf_token": {csrf}, "answer": {"2"}}
+	rec = perform(fixture.router, http.MethodPost, "/bank/"+task.ID.String()+"/check", form, map[string]string{"csrf_token": csrf})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("проверка: %d", rec.Code)
+	}
+	for _, part := range []string{`role="status"`, "Верно", "Разбор", "Складываем числа", "v-result__details"} {
+		if !strings.Contains(rec.Body.String(), part) {
+			t.Fatalf("панель верного ответа не содержит %q: %s", part, rec.Body.String())
+		}
+	}
+
+	form.Set("answer", "3")
+	rec = perform(fixture.router, http.MethodPost, "/bank/"+task.ID.String()+"/check", form, map[string]string{"csrf_token": csrf})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("проверка неверного ответа: %d", rec.Code)
+	}
+	for _, part := range []string{`role="alert"`, "Неверно", "Разбор", "Складываем числа"} {
+		if !strings.Contains(rec.Body.String(), part) {
+			t.Fatalf("панель неверного ответа не содержит %q: %s", part, rec.Body.String())
+		}
+	}
+
+	rec = perform(fixture.router, http.MethodPost, "/hx/tasks/"+task.ID.String()+"/check", form, map[string]string{"csrf_token": csrf})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Разбор") {
+		t.Fatalf("HTMX-фрагмент не содержит эталон: %d %s", rec.Code, rec.Body.String())
 	}
 }

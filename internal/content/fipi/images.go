@@ -38,6 +38,9 @@ func NewStorageImagePersister(client *Client, store storage.Store) *StorageImage
 func (p *StorageImagePersister) Persist(ctx context.Context, sourceURL string, images []content.ImportImage) ([]content.ImportImage, error) {
 	result := make([]content.ImportImage, len(images))
 	for index, image := range images {
+		if strings.TrimSpace(image.Alt) == "" {
+			return nil, fmt.Errorf("описание изображения (alt) обязательно для %s", image.URL)
+		}
 		if !allowedImageURL(image.URL, sourceURL) {
 			return nil, fmt.Errorf("недопустимый адрес изображения %q", image.URL)
 		}

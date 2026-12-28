@@ -282,6 +282,12 @@ func (p *Pipeline) processItem(ctx context.Context, job *content.ImportJob, item
 		return p.failItem(ctx, job, item, err)
 	}
 
+	for _, image := range parsed.Images {
+		if strings.TrimSpace(image.Alt) == "" {
+			return p.failItem(ctx, job, item, fmt.Errorf("описание изображения (alt) обязательно для %s", image.URL))
+		}
+	}
+
 	if p.images != nil && len(parsed.Images) > 0 {
 		pageURL := firstNonEmpty(parsed.URL, item.SourceURL)
 		stored, err := p.images.Persist(ctx, pageURL, parsed.Images)

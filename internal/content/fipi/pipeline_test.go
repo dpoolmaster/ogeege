@@ -842,3 +842,19 @@ func TestPipelineKesBindingUnblocksItem(t *testing.T) {
 		t.Fatal("задание не материализовано после привязки темы")
 	}
 }
+
+func TestPipelineFailsImageWithoutAlt(t *testing.T) {
+	fixture := newPipelineFixture(t, "short", map[string]Verdict{"4": VerdictCorrect}, []string{"4"}, false)
+	imageURL := "https://oge.fipi.ru/docs/DE0E/questions/a.png"
+	fixture.fetcher.tasks[fixture.url].StatementMD = "![](" + imageURL + ") 2+2"
+	fixture.fetcher.tasks[fixture.url].Images = []content.ImportImage{{URL: imageURL, Alt: ""}}
+	fixture.pipeline.images = &fakeImagePersister{}
+
+	if err := fixture.pipeline.Run(context.Background(), fixture.store.job.ID); err != nil {
+		t.Fatalf("запустить конвейер: %v", err)
+	}
+	item := fixture.onlyItem(t)
+	if item.Status != content.ImportItemFailed || !strings.Contains(item.Error, "alt") {
+		t.Fatalf("элемент = %+v, ожидалась ошибка для отсутствующего alt", item)
+	}
+}

@@ -44,6 +44,9 @@ const formSnapshot = ref('')
 const importText = ref('')
 const uploadFile = ref(null)
 const uploadTaskId = ref('')
+const uploadAlt = ref('')
+const uploadError = ref('')
+const uploadedAttachment = ref(null)
 const editorUploads = reactive({ statement: false, reference: false })
 const optionUploads = reactive({})
 const optionErrors = reactive({})
@@ -1381,17 +1384,27 @@ async function importTasks() {
 }
 
 async function upload() {
+  uploadError.value = ''
+  uploadedAttachment.value = null
   if (!uploadTaskId.value || !uploadFile.value) {
+    uploadError.value = 'Выберите задание и файл изображения'
+    return
+  }
+  const alt = uploadAlt.value.trim()
+  if (!alt) {
+    uploadError.value = 'Описание изображения обязательно'
     return
   }
   error.value = ''
   const data = new FormData()
   data.append('file', uploadFile.value)
+  data.append('alt', alt)
   try {
-    await api(`/admin/tasks/${uploadTaskId.value}/attachments`, { method: 'POST', body: data })
+    uploadedAttachment.value = await api(`/admin/tasks/${uploadTaskId.value}/attachments`, { method: 'POST', body: data })
     uploadFile.value = null
+    uploadAlt.value = ''
   } catch (err) {
-    error.value = err.message
+    uploadError.value = err.message
   }
 }
 
@@ -1609,11 +1622,26 @@ onMounted(async () => {
         <input v-model="uploadTaskId" placeholder="ID задания" required />
       </label>
       <label>
+        Описание изображения
+        <input
+          v-model="uploadAlt"
+          placeholder="Например: график функции на координатной плоскости"
+          required
+          aria-describedby="upload-alt-hint"
+        />
+      </label>
+      <span id="upload-alt-hint" class="admin-hint">Обязательное описание для атрибута alt: что изображено на рисунке.</span>
+      <label>
         Файл изображения
         <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" @change="uploadFile = $event.target.files[0]" />
       </label>
+      <p v-if="uploadError" class="admin-error" role="alert">{{ uploadError }}</p>
       <button type="submit">Загрузить</button>
     </form>
+    <figure v-if="uploadedAttachment" class="admin-attachment-preview">
+      <img :src="uploadedAttachment.url" :alt="uploadedAttachment.alt" class="admin-task-thumb" />
+      <figcaption class="admin-hint">{{ uploadedAttachment.alt }}</figcaption>
+    </figure>
   </details>
 
   <dialog
