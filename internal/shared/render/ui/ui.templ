@@ -82,10 +82,18 @@ templ Card(props CardProps) {
 	<article class="v-card">
 		if props.Title != "" {
 			<header class="v-card__head">
-				if props.Href != "" {
-					<h3><a href={ props.Href }>{ props.Title }</a></h3>
+				if props.titleLevel() == 2 {
+					if props.Href != "" {
+						<h2><a href={ props.Href }>{ props.Title }</a></h2>
+					} else {
+						<h2>{ props.Title }</h2>
+					}
 				} else {
-					<h3>{ props.Title }</h3>
+					if props.Href != "" {
+						<h3><a href={ props.Href }>{ props.Title }</a></h3>
+					} else {
+						<h3>{ props.Title }</h3>
+					}
 				}
 				if props.Meta != "" {
 					<p class="v-card__meta">{ props.Meta }</p>

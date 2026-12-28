@@ -147,6 +147,11 @@ a {
 	outline-offset: 2px;
 }
 
+details summary:focus-visible:not([role]) {
+	outline: 2px solid var(--v-accent);
+	outline-offset: 2px;
+}
+
 .v-nums,
 .v-facts,
 .v-result__title,
@@ -602,7 +607,7 @@ table th {
 	margin: 0;
 }
 
-.v-card__head h3 {
+.v-card__head :is(h2, h3) {
 	margin: 0 0 var(--v-space-1);
 	font-size: var(--v-fs-20);
 }
@@ -1579,17 +1584,34 @@ table th {
 	}
 }
 
+.v-brand,
+.v-skip-link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+}
+
 @media (pointer: coarse) {
 	.v-btn--sm {
 		min-height: 44px;
 	}
 
 	.v-brand,
+	.v-skip-link,
 	.v-site-header nav a,
+	.v-site-footer nav a,
+	.v-section__head a,
 	.v-card h2 a,
 	.v-card h3 a,
 	.v-crumbs a,
 	.auth-page p a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		min-width: 44px;
+	}
+
+	.v-faq summary {
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
@@ -1604,13 +1626,6 @@ table th {
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.001ms !important;
 	}
-}
-
-.v-brand,
-.v-skip-link {
-	display: inline-flex;
-	align-items: center;
-	min-height: 32px;
 }
 
 .v-choice {

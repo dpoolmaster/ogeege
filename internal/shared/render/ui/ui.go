@@ -145,9 +145,18 @@ func (p FieldProps) describedBy() string {
 
 // CardProps описывает карточку.
 type CardProps struct {
-	Title string
-	Meta  string
-	Href  string
+	Title      string
+	Meta       string
+	Href       string
+	TitleLevel int
+}
+
+func (p CardProps) titleLevel() int {
+	if p.TitleLevel == 2 {
+		return 2
+	}
+
+	return 3
 }
 
 // TabItem — вкладка.

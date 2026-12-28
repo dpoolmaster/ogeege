@@ -101,6 +101,30 @@ func TestButtonRendersStates(t *testing.T) {
 	}
 }
 
+func TestCardTitleLevel(t *testing.T) {
+	tests := []struct {
+		name   string
+		level  int
+		want   string
+		forbid string
+	}{
+		{name: "по умолчанию H3", level: 0, want: "<h3>Заголовок</h3>", forbid: "<h2>Заголовок</h2>"},
+		{name: "явный H2", level: 2, want: "<h2>Заголовок</h2>", forbid: "<h3>Заголовок</h3>"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			html := renderComponent(t, Card(CardProps{Title: "Заголовок", TitleLevel: tt.level}))
+			if !strings.Contains(html, tt.want) {
+				t.Fatalf("карточка не содержит %q: %s", tt.want, html)
+			}
+			if strings.Contains(html, tt.forbid) {
+				t.Fatalf("карточка не должна содержать %q: %s", tt.forbid, html)
+			}
+		})
+	}
+}
+
 func TestFieldRendersValidation(t *testing.T) {
 	html := renderComponent(t, Field(FieldProps{
 		Label: "Email",
