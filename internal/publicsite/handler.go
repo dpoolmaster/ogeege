@@ -189,6 +189,18 @@ func (h *Handler) CheckTask(c *gin.Context) {
 			h.renderError(c, http.StatusUnprocessableEntity, "Для этого задания публичная проверка недоступна")
 			return
 		}
+		if errors.Is(err, ErrEmptyAnswer) {
+			page, pageErr := h.service.Task(c.Request.Context(), taskID)
+			if pageErr != nil {
+				h.handlePageError(c, pageErr)
+				return
+			}
+			page.AnswerError = "Введите ответ"
+			page.Brand = h.brand
+			page.Viewer = viewerFrom(c)
+			h.render(c, http.StatusUnprocessableEntity, TaskView(page))
+			return
+		}
 		h.handlePageError(c, err)
 		return
 	}
@@ -214,14 +226,11 @@ func (h *Handler) CheckTaskFragment(c *gin.Context) {
 	}
 
 	answer := c.PostForm("answer")
-	if strings.TrimSpace(answer) == "" {
-		h.render(c, http.StatusUnprocessableEntity, TaskCheckErrorView("Введите ответ"))
-		return
-	}
-
 	result, err := h.service.CheckTask(c.Request.Context(), taskID, answer)
 	if err != nil {
 		switch {
+		case errors.Is(err, ErrEmptyAnswer):
+			h.render(c, http.StatusUnprocessableEntity, TaskCheckErrorView("Введите ответ"))
 		case errors.Is(err, ErrUnsupported):
 			h.render(c, http.StatusUnprocessableEntity, TaskCheckErrorView("Для этого задания публичная проверка недоступна"))
 		case errors.Is(err, ErrNotFound):

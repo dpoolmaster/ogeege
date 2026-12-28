@@ -145,6 +145,25 @@ func TestHandlerTaskAndCheck(t *testing.T) {
 		t.Fatalf("результат проверки не должен кэшироваться: %q", rec.Header().Get("Cache-Control"))
 	}
 
+	for _, answer := range []string{"", " "} {
+		form.Set("answer", answer)
+		rec = perform(fixture.router, http.MethodPost, "/bank/"+task.ID.String()+"/check", form, map[string]string{"csrf_token": csrf})
+		body := rec.Body.String()
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("пустой ответ %q: статус %d", answer, rec.Code)
+		}
+		for _, part := range []string{`aria-invalid="true"`, "Введите ответ"} {
+			if !strings.Contains(body, part) {
+				t.Fatalf("пустой ответ %q: нет %q: %s", answer, part, body)
+			}
+		}
+		for _, part := range []string{"Неверно", "Правильный ответ"} {
+			if strings.Contains(body, part) {
+				t.Fatalf("пустой ответ %q: раскрыт результат %q: %s", answer, part, body)
+			}
+		}
+	}
+
 	unsupported := task
 	unsupported.AnswerSpec = json.RawMessage(`{"kind":"choice","accepted":["2"]}`)
 	fixture = newFixture(&fakeRepo{}, &fakeContent{task: &unsupported}, fakeRecipients{}, &fakeNotifier{})

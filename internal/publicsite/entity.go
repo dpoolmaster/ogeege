@@ -121,6 +121,7 @@ var (
 	ErrConflict        = errors.New("конфликт публичных данных")
 	ErrInsufficient    = errors.New("недостаточно заданий для демо")
 	ErrUnsupported     = errors.New("тип ответа не поддерживается публичной проверкой")
+	ErrEmptyAnswer     = errors.New("пустой ответ на задание")
 	ErrInvalidSession  = errors.New("данные демо-диагностики истекли или изменены")
 	ErrInvalidRedirect = errors.New("небезопасный адрес перенаправления")
 )

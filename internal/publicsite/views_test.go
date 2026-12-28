@@ -77,6 +77,32 @@ func TestHomePageViewHasNoH3BeforeFirstH2(t *testing.T) {
 	}
 }
 
+func TestLandingViewHasNoH3BeforeFirstH2(t *testing.T) {
+	page := &LandingPage{
+		SEO:  SEOMetadata{Title: "Трек"},
+		Exam: content.Exam{Code: "oge_math", Title: "ОГЭ математика"},
+		Year: &content.ExamYear{Year: 2027},
+	}
+
+	var buf bytes.Buffer
+	if err := LandingView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить лендинг: %v", err)
+	}
+
+	html := strings.ToLower(buf.String())
+	firstH2 := strings.Index(html, "<h2")
+	firstH3 := strings.Index(html, "<h3")
+	if firstH2 == -1 {
+		t.Fatalf("на лендинге нет H2: %s", html)
+	}
+	if firstH3 != -1 && firstH3 < firstH2 {
+		t.Fatalf("на лендинге H3 встречается до первого H2: %s", html)
+	}
+	if !strings.Contains(buf.String(), "<h2>Факты экзамена</h2>") {
+		t.Fatalf("карточка «Факты экзамена» должна рендерить H2: %s", buf.String())
+	}
+}
+
 func TestPageLayoutHeaderForAnonymous(t *testing.T) {
 	page := &HomePage{SEO: SEOMetadata{Title: "Главная"}}
 

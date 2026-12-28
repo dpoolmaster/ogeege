@@ -1839,3 +1839,12 @@ table th {
 		order: 1;
 	}
 }
+
+@media (pointer: coarse) {
+	.v-tag-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		min-width: 44px;
+	}
+}

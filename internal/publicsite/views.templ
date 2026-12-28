@@ -177,7 +177,7 @@ templ LandingView(page *LandingPage) {
 				</div>
 			</div>
 			<div class="v-hero__aside">
-				@ui.Card(ui.CardProps{Title: "Факты экзамена", Meta: "Актуальный год экзамена"}) {
+				@ui.Card(ui.CardProps{Title: "Факты экзамена", Meta: "Актуальный год экзамена", TitleLevel: 2}) {
 					if page.Year != nil {
 						<ul class="v-facts">
 							for _, fact := range examFacts(page) {
@@ -474,7 +474,7 @@ templ TaskView(page *TaskPage) {
 			<aside class="v-answer-panel">
 				<form method="post" action={ "/bank/" + page.Task.ID.String() + "/check" } class="v-form">
 					<input type="hidden" name="csrf_token" value="__CSRF__"/>
-					@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Hint: answerHint(page.Task.AnswerSpec), Required: true})
+					@ui.Field(ui.FieldProps{Label: "Ваш ответ", Name: "answer", Autocomplete: "off", Hint: answerHint(page.Task.AnswerSpec), Required: true, Error: page.AnswerError})
 					@ui.Button(ui.ButtonProps{Label: "Проверить", Type: "submit", Variant: ui.ButtonPrimary})
 				</form>
 				if page.Result != nil {

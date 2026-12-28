@@ -242,6 +242,7 @@ type TaskPage struct {
 	Topic         *content.Topic
 	Attachments   []content.TaskAttachment
 	Result        *CheckResult
+	AnswerError   string
 	SEO           SEOMetadata
 }
 
@@ -906,6 +907,10 @@ func (s *Service) Task(ctx context.Context, taskID uuid.UUID) (*TaskPage, error)
 
 // CheckTask проверяет ответ на задание банка без сохранения результата.
 func (s *Service) CheckTask(ctx context.Context, taskID uuid.UUID, answer string) (*CheckResult, error) {
+	if strings.TrimSpace(answer) == "" {
+		return nil, ErrEmptyAnswer
+	}
+
 	task, err := s.publicTask(ctx, taskID)
 	if err != nil {
 		return nil, err

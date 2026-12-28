@@ -523,6 +523,11 @@ func TestCheckTask(t *testing.T) {
 	if err != nil || result.Correct {
 		t.Fatalf("неверный ответ: %+v, %v", result, err)
 	}
+	for _, answer := range []string{"", "   "} {
+		if _, err := service.CheckTask(context.Background(), task.ID, answer); !errors.Is(err, ErrEmptyAnswer) {
+			t.Fatalf("пустой ответ %q: ожидалась ErrEmptyAnswer, получено %v", answer, err)
+		}
+	}
 
 	unsupported := task
 	unsupported.AnswerSpec = json.RawMessage(`{"kind":"choice","accepted":["2"]}`)
