@@ -129,6 +129,7 @@ type fakeContent struct {
 	task            *content.Task
 	attaches        []content.TaskAttachment
 	lastTaskF       content.TaskFilter
+	taskListCalls   int
 	demoCalls       int
 	taskCalls       int
 	kimByID         map[uuid.UUID]content.KimNumber
@@ -218,6 +219,7 @@ func (c *fakeContent) GetTopic(_ context.Context, _ uuid.UUID) (*content.Topic, 
 
 func (c *fakeContent) ListPublicTasks(_ context.Context, filter content.TaskFilter) ([]content.Task, error) {
 	c.lastTaskF = filter
+	c.taskListCalls++
 	return c.tasks, nil
 }
 
@@ -434,18 +436,24 @@ func TestBankDropsTopicFromAnotherExam(t *testing.T) {
 	}
 }
 
-func TestBankDropsKimNumberFromAnotherExam(t *testing.T) {
+func TestBankUnknownKim(t *testing.T) {
 	exam := content.Exam{ID: uuid.Must(uuid.NewV7()), Code: "oge_math", Title: "ОГЭ математика", Status: content.StatusPublished}
 	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}
 	provider := &fakeContent{exam: &exam, year: &year, tasks: []content.Task{{ID: uuid.Must(uuid.NewV7())}}}
 	service := newTestService(&fakeRepo{}, provider, fakeRecipients{}, &fakeNotifier{})
 
-	page, err := service.Bank(context.Background(), BankFilter{ExamCode: "oge_math", KimNumber: 99})
+	page, err := service.Bank(context.Background(), BankFilter{ExamCode: "oge_math", KimNumber: 999})
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if page.Filter.KimNumber != 0 {
-		t.Fatalf("несуществующий номер КИМ должен сбрасываться: %d", page.Filter.KimNumber)
+	if page.Filter.KimNumber != 999 {
+		t.Fatalf("неизвестный номер КИМ должен сохраняться в фильтре: %d", page.Filter.KimNumber)
+	}
+	if len(page.Tasks) != 0 {
+		t.Fatalf("ожидалась пустая выдача, получено %d заданий", len(page.Tasks))
+	}
+	if provider.taskListCalls != 0 {
+		t.Fatalf("задания не должны запрашиваться при неизвестном КИМ: вызовов %d", provider.taskListCalls)
 	}
 }
 

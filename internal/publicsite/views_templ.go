@@ -1276,7 +1276,7 @@ func bankBody(page *BankPage) templ.Component {
 			templ_7745c5c3_Var57 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, "<form method=\"get\" action=\"/bank\" hx-get=\"/bank\" hx-target=\"#bank-body\" hx-push-url=\"true\" hx-trigger=\"submit, change from:#field-exam\" class=\"v-form v-bank-filter\"><div class=\"v-grid-3\"><div class=\"v-field\"><label for=\"field-exam\">Трек</label> <select id=\"field-exam\" name=\"exam\"><option value=\"\">Все треки</option> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, "<form method=\"get\" action=\"/bank\" hx-get=\"/bank\" hx-target=\"#bank-body\" hx-push-url=\"true\" hx-sync=\"this:replace\" hx-trigger=\"submit, change from:#field-exam\" class=\"v-form v-bank-filter\"><div class=\"v-grid-3\"><div class=\"v-field\"><label for=\"field-exam\">Трек</label> <select id=\"field-exam\" name=\"exam\"><option value=\"\">Все треки</option> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -735,6 +735,7 @@ func theoryNeighbor(examCode string, entry content.TheoryCatalogEntry) *TheoryNe
 func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error) {
 	limit := normalizeLimit(filter.Limit)
 	page := &BankPage{Filter: filter}
+	emptyKim := false
 
 	exams, err := s.content.ListPublishedExams(ctx)
 	if err != nil {
@@ -789,10 +790,9 @@ func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error
 			kim, err := s.content.GetKimNumberByNumber(ctx, page.Year.ID, filter.KimNumber)
 			switch {
 			case errors.Is(err, content.ErrNotFound):
-				// Номер из прежнего трека: сбрасываем фильтр, а не отдаём 404
-				// посреди страницы.
-				filter.KimNumber = 0
-				page.Filter.KimNumber = 0
+				// Неизвестный номер КИМ сохраняем в фильтре и показываем
+				// пустое состояние, а не отдаём 404 посреди страницы.
+				emptyKim = true
 			case err != nil:
 				return nil, err
 			default:
@@ -812,17 +812,19 @@ func (s *Service) Bank(ctx context.Context, filter BankFilter) (*BankPage, error
 		taskFilter.TopicIDs = subtree
 	}
 
-	tasks, err := s.content.ListPublicTasks(ctx, taskFilter)
-	if err != nil {
-		return nil, err
-	}
-	page.Tasks = tasks
-	if len(tasks) == limit {
-		page.NextCursor = tasks[len(tasks)-1].ID
-		page.HasNext = true
-	}
-	if err := s.resolveTaskRefs(ctx, page); err != nil {
-		return nil, err
+	if !emptyKim {
+		tasks, err := s.content.ListPublicTasks(ctx, taskFilter)
+		if err != nil {
+			return nil, err
+		}
+		page.Tasks = tasks
+		if len(tasks) == limit {
+			page.NextCursor = tasks[len(tasks)-1].ID
+			page.HasNext = true
+		}
+		if err := s.resolveTaskRefs(ctx, page); err != nil {
+			return nil, err
+		}
 	}
 
 	title := "Открытый банк заданий"

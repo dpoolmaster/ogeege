@@ -193,6 +193,48 @@ func TestLandingViewShowsExamYearAndAcademicYear(t *testing.T) {
 	}
 }
 
+func TestBankPageFilterURL(t *testing.T) {
+	topicID := uuid.Must(uuid.NewV7())
+	cursor := uuid.Must(uuid.NewV7())
+	page := &BankPage{
+		Filter:     BankFilter{ExamCode: "oge_math", KimNumber: 12, TopicID: &topicID},
+		NextCursor: cursor,
+	}
+
+	canonical := page.filterURL()
+	for _, part := range []string{"exam=oge_math", "kim=12", "topic=" + topicID.String()} {
+		if !strings.Contains(canonical, part) {
+			t.Fatalf("канонический URL не содержит %q: %q", part, canonical)
+		}
+	}
+	if strings.Contains(canonical, "cursor") {
+		t.Fatalf("канонический URL не должен содержать курсор: %q", canonical)
+	}
+
+	next := page.nextURL()
+	for _, part := range []string{"exam=oge_math", "kim=12", "topic=" + topicID.String(), "cursor=" + cursor.String()} {
+		if !strings.Contains(next, part) {
+			t.Fatalf("URL следующей страницы не содержит %q: %q", part, next)
+		}
+	}
+
+	if got := (&BankPage{}).filterURL(); got != "/bank" {
+		t.Fatalf("без фильтров канонический URL = %q, ожидалось /bank", got)
+	}
+}
+
+func TestBankViewFormSyncsRequests(t *testing.T) {
+	page := &BankPage{SEO: SEOMetadata{Title: "Банк"}}
+
+	var buf bytes.Buffer
+	if err := BankView(page).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("отрендерить банк: %v", err)
+	}
+	if !strings.Contains(buf.String(), `hx-sync="this:replace"`) {
+		t.Fatalf("форма фильтра не синхронизирует запросы: %s", buf.String())
+	}
+}
+
 func TestBankViewShowsExamYearAndAcademicYear(t *testing.T) {
 	page := &BankPage{
 		SEO:  SEOMetadata{Title: "Банк"},

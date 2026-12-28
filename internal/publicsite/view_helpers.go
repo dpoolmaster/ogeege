@@ -96,7 +96,7 @@ func (p *BankPage) taskCard(task content.Task) ui.TaskCardProps {
 	}
 }
 
-func (p *BankPage) nextURL() string {
+func (p *BankPage) filterValues() url.Values {
 	values := url.Values{}
 	if p.Filter.ExamCode != "" {
 		values.Set("exam", p.Filter.ExamCode)
@@ -107,6 +107,20 @@ func (p *BankPage) nextURL() string {
 	if p.Filter.TopicID != nil {
 		values.Set("topic", p.Filter.TopicID.String())
 	}
+
+	return values
+}
+
+func (p *BankPage) filterURL() string {
+	if encoded := p.filterValues().Encode(); encoded != "" {
+		return "/bank?" + encoded
+	}
+
+	return "/bank"
+}
+
+func (p *BankPage) nextURL() string {
+	values := p.filterValues()
 	values.Set("cursor", p.NextCursor.String())
 
 	return "/bank?" + values.Encode()

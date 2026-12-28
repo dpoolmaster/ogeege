@@ -382,7 +382,7 @@ templ BankBodyView(page *BankPage) {
 }
 
 templ bankBody(page *BankPage) {
-	<form method="get" action="/bank" hx-get="/bank" hx-target="#bank-body" hx-push-url="true" hx-trigger="submit, change from:#field-exam" class="v-form v-bank-filter">
+	<form method="get" action="/bank" hx-get="/bank" hx-target="#bank-body" hx-push-url="true" hx-sync="this:replace" hx-trigger="submit, change from:#field-exam" class="v-form v-bank-filter">
 		<div class="v-grid-3">
 			<div class="v-field">
 				<label for="field-exam">Трек</label>

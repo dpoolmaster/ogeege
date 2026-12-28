@@ -201,6 +201,65 @@ func TestHandlerBank(t *testing.T) {
 	}
 }
 
+func TestHandlerBankUnknownKim(t *testing.T) {
+	exam := publishedExam()
+	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}
+	task := publishedTask()
+	fixture := newFixture(&fakeRepo{}, &fakeContent{exam: &exam, year: &year, tasks: []content.Task{task}}, fakeRecipients{}, &fakeNotifier{})
+
+	rec := perform(fixture.router, http.MethodGet, "/bank?exam=oge_math&kim=999", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("банк с неизвестным КИМ: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, part := range []string{`name="kim"`, `value="999"`, "Подходящих заданий пока нет", "Сбросить фильтры"} {
+		if !strings.Contains(body, part) {
+			t.Fatalf("страница не содержит %q: %s", part, body)
+		}
+	}
+	for _, part := range []string{"v-task-card", task.StatementMD} {
+		if strings.Contains(body, part) {
+			t.Fatalf("при неизвестном КИМ не должно быть карточек заданий: найдено %q", part)
+		}
+	}
+}
+
+func TestHandlerBankHTMXPushCanonicalURL(t *testing.T) {
+	exam := publishedExam()
+	exam.Code = "ege_math_profile"
+	exam.Title = "ЕГЭ математика (профиль)"
+	fixture := newFixture(&fakeRepo{}, &fakeContent{exam: &exam}, fakeRecipients{}, &fakeNotifier{})
+
+	staleTopic := uuid.Must(uuid.NewV7())
+	request := httptest.NewRequest(http.MethodGet, "/bank?exam=ege_math_profile&topic="+staleTopic.String(), nil)
+	request.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	fixture.router.ServeHTTP(rec, request)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HTMX-фрагмент банка: %d", rec.Code)
+	}
+	push := rec.Header().Get("HX-Push-Url")
+	if !strings.Contains(push, "exam=ege_math_profile") {
+		t.Fatalf("HX-Push-Url не содержит трек: %q", push)
+	}
+	if strings.Contains(push, "topic") {
+		t.Fatalf("HX-Push-Url содержит тему чужого трека: %q", push)
+	}
+}
+
+func TestHandlerBankFilterFormSync(t *testing.T) {
+	fixture := newFixture(&fakeRepo{}, &fakeContent{}, fakeRecipients{}, &fakeNotifier{})
+
+	rec := perform(fixture.router, http.MethodGet, "/bank", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("банк: %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `hx-sync="this:replace"`) {
+		t.Fatalf("форма фильтра не синхронизирует запросы: %s", rec.Body.String())
+	}
+}
+
 func TestHandlerDemo(t *testing.T) {
 	exam := publishedExam()
 	year := content.ExamYear{ID: uuid.Must(uuid.NewV7()), ExamID: exam.ID, Year: 2026, Status: content.StatusPublished}

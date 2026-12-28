@@ -149,6 +149,9 @@ func (h *Handler) Bank(c *gin.Context) {
 	// различать их по заголовку.
 	c.Header("Vary", "HX-Request")
 	if c.GetHeader("HX-Request") == "true" {
+		// HTMX обрабатывает HX-Push-Url раньше hx-push-url="true", поэтому
+		// в историю попадает канонический адрес нормализованных фильтров.
+		c.Header("HX-Push-Url", page.filterURL())
 		h.render(c, http.StatusOK, BankBodyView(page))
 		return
 	}
