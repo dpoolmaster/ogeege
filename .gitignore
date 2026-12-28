@@ -16,3 +16,5 @@ coverage.out
 /backups/
 /docs/kim/oge_math/
 /.delme_env
+
+/docs/auto-testing/fixtures.local.md
