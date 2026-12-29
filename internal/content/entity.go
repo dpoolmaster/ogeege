@@ -374,6 +374,12 @@ type Task struct {
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 	Options             []TaskOption
+
+	AIFillErrorStep    string
+	AIFillErrorMessage string
+	AIFillFailedAt     *time.Time
+	KimChangedAt       *time.Time
+	PreviousKimNumber  *int
 }
 
 // TaskOption — вариант ответа задания.
@@ -395,6 +401,7 @@ const (
 	TaskChangePublish       TaskChangeAction = "publish"
 	TaskChangeArchive       TaskChangeAction = "archive"
 	TaskChangeDraft         TaskChangeAction = "draft"
+	TaskChangeAIFill        TaskChangeAction = "ai_fill"
 )
 
 // TaskChangeActor — автор изменения задания.
@@ -833,6 +840,7 @@ type TaskFilter struct {
 	Limit                int
 	Page                 int
 	PageSize             int
+	TaskID               *uuid.UUID
 	ExamID               *uuid.UUID
 	ExamYearID           *uuid.UUID
 	KimNumberID          *uuid.UUID

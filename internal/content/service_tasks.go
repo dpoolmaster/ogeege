@@ -146,6 +146,10 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput, ac
 		if err := s.repo.ReplaceTaskOptions(ctx, q, task.ID, options); err != nil {
 			return err
 		}
+		if err := s.repo.DeleteTaskAIFillMarks(ctx, q, task.ID); err != nil {
+			return err
+		}
+		clearTaskAIFillMarks(&updated)
 
 		return recordTaskChange(ctx, s.repo, q, *task, updated, TaskChangeUpdate, actor, now)
 	}); err != nil {
@@ -310,11 +314,15 @@ func (s *Service) PublishTask(ctx context.Context, id uuid.UUID, actor *TaskChan
 		if err := s.repo.SetTaskStatus(ctx, q, id, StatusPublished, true, now); err != nil {
 			return err
 		}
+		if err := s.repo.DeleteTaskAIFillMarks(ctx, q, id); err != nil {
+			return err
+		}
 
 		next := *task
 		next.Status = StatusPublished
 		next.IsPublic = true
 		next.UpdatedAt = now
+		clearTaskAIFillMarks(&next)
 		if err := recordTaskChange(ctx, s.repo, q, *task, next, TaskChangePublish, actor, now); err != nil {
 			return err
 		}
@@ -340,11 +348,15 @@ func (s *Service) ArchiveTask(ctx context.Context, id uuid.UUID, actor *TaskChan
 		if err := s.repo.SetTaskStatus(ctx, q, id, StatusArchived, false, now); err != nil {
 			return err
 		}
+		if err := s.repo.DeleteTaskAIFillMarks(ctx, q, id); err != nil {
+			return err
+		}
 
 		next := *task
 		next.Status = StatusArchived
 		next.IsPublic = false
 		next.UpdatedAt = now
+		clearTaskAIFillMarks(&next)
 		if err := recordTaskChange(ctx, s.repo, q, *task, next, TaskChangeArchive, actor, now); err != nil {
 			return err
 		}
@@ -393,11 +405,15 @@ func (s *Service) DraftTask(ctx context.Context, id uuid.UUID, actor *TaskChange
 		if err := s.repo.SetTaskStatus(ctx, q, id, StatusDraft, false, now); err != nil {
 			return err
 		}
+		if err := s.repo.DeleteTaskAIFillMarks(ctx, q, id); err != nil {
+			return err
+		}
 
 		next := *current
 		next.Status = StatusDraft
 		next.IsPublic = false
 		next.UpdatedAt = now
+		clearTaskAIFillMarks(&next)
 		if err := recordTaskChange(ctx, s.repo, q, *current, next, TaskChangeDraft, actor, now); err != nil {
 			return err
 		}

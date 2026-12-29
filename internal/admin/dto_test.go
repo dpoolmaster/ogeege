@@ -1,12 +1,50 @@
 package admin
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"oge-ege/internal/content"
 )
+
+func TestToTaskResponseIncludesAIFillMarks(t *testing.T) {
+	failedAt := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	changedAt := failedAt.Add(time.Hour)
+	previous := 7
+	task := &content.Task{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: uuid.Must(uuid.NewV7()),
+		KimNumberID: uuid.Must(uuid.NewV7()), AIFillErrorStep: content.TaskAIFillStepIllustrations,
+		AIFillErrorMessage: "нет рисунка", AIFillFailedAt: &failedAt,
+		KimChangedAt: &changedAt, PreviousKimNumber: &previous,
+	}
+
+	response := toTaskResponse(task)
+	data, err := json.Marshal(response)
+	if err != nil {
+		t.Fatalf("сериализовать ответ: %v", err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("разобрать JSON: %v", err)
+	}
+	for _, field := range []string{
+		"ai_fill_error_step", "ai_fill_error_message", "ai_fill_failed_at",
+		"kim_changed_at", "previous_kim_number",
+	} {
+		if _, ok := raw[field]; !ok {
+			t.Fatalf("в JSON нет поля %q: %s", field, data)
+		}
+	}
+	if response.AIFillErrorStep != content.TaskAIFillStepIllustrations || response.AIFillErrorMessage != "нет рисунка" ||
+		response.AIFillFailedAt == nil || !response.AIFillFailedAt.Equal(failedAt) ||
+		response.KimChangedAt == nil || !response.KimChangedAt.Equal(changedAt) ||
+		response.PreviousKimNumber == nil || *response.PreviousKimNumber != previous {
+		t.Fatalf("DTO меток = %+v", response)
+	}
+}
 
 func TestToTaskResponseCopiesExternalID(t *testing.T) {
 	task := &content.Task{

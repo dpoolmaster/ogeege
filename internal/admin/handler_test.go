@@ -357,6 +357,17 @@ func TestAdminListTasksPaginationModes(t *testing.T) {
 			t.Fatalf("фильтр = %+v", contentAdmin.lastFilter)
 		}
 	})
+
+	t.Run("фильтр по ID задания", func(t *testing.T) {
+		taskID := uuid.Must(uuid.NewV7())
+		rec := perform(t, router, http.MethodGet, "/api/admin/tasks?id="+taskID.String()+"&page=1&page_size=20", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if contentAdmin.lastFilter.TaskID == nil || *contentAdmin.lastFilter.TaskID != taskID {
+			t.Fatalf("фильтр = %+v", contentAdmin.lastFilter)
+		}
+	})
 }
 
 func TestAdminCreateTaskKeepsReferenceSolution(t *testing.T) {

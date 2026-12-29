@@ -188,6 +188,9 @@ func (s *Service) SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID, a
 		if err := s.repo.UpdateTaskTopic(ctx, q, task.ID, topic.ID, newVersion, now); err != nil {
 			return err
 		}
+		if err := s.repo.DeleteTaskAIFillMarks(ctx, q, task.ID); err != nil {
+			return err
+		}
 
 		updated = *task
 		updated.TopicID = &topic.ID
@@ -195,6 +198,7 @@ func (s *Service) SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID, a
 		updated.HasKimSubtopics = true
 		updated.Version = newVersion
 		updated.UpdatedAt = now
+		clearTaskAIFillMarks(&updated)
 
 		return recordTaskChange(ctx, s.repo, q, *task, updated, TaskChangeTopicAccept, actor, now)
 	}); err != nil {

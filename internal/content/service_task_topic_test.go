@@ -157,6 +157,10 @@ func (r *taskTopicRepo) CreateTaskVersion(_ context.Context, _ db.Querier, versi
 	return nil
 }
 
+func (r *taskTopicRepo) DeleteTaskAIFillMarks(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func (r *taskTopicRepo) UpdateTaskTopic(_ context.Context, _ db.Querier, _ uuid.UUID, topicID uuid.UUID, version int, now time.Time) error {
 	r.updateCalls++
 	r.updatedTopic = topicID

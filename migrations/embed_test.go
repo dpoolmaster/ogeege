@@ -12,8 +12,36 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 64 {
-		t.Fatalf("версия = %d, ожидалась 64", version)
+	if version != 65 {
+		t.Fatalf("версия = %d, ожидалась 65", version)
+	}
+}
+
+func TestTaskAIFillMarksMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000065_content_task_ai_fill_marks.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"CREATE TABLE content.task_ai_fill_marks",
+		"task_id               uuid PRIMARY KEY REFERENCES content.tasks (id) ON DELETE CASCADE",
+		"error_step            text NOT NULL DEFAULT ''",
+		"error_message         text NOT NULL DEFAULT ''",
+		"failed_at             timestamptz",
+		"kim_changed_at        timestamptz",
+		"previous_kim_number   integer",
+		"updated_at            timestamptz NOT NULL",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000065_content_task_ai_fill_marks.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DROP TABLE IF EXISTS content.task_ai_fill_marks") {
+		t.Fatalf("DOWN-миграция не удаляет таблицу: %s", down)
 	}
 }
 

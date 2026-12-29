@@ -95,6 +95,12 @@ type ContentAdmin interface {
 	ImportTasks(ctx context.Context, items []content.ImportItem) (*content.ImportReport, error)
 	ListTaskVersions(ctx context.Context, taskID uuid.UUID) ([]content.TaskVersion, error)
 	ListTaskChanges(ctx context.Context, taskID uuid.UUID, cursor *content.TaskChangeCursor, limit int) ([]content.TaskChange, error)
+	TaskAIFillStats(ctx context.Context, filter content.TaskFilter) (content.TaskAIFillStats, error)
+	ListTaskAIFillCandidates(ctx context.Context, filter content.TaskFilter, limit int) ([]content.Task, error)
+	ApplyTaskAIFillStep(ctx context.Context, taskID uuid.UUID, expectedUpdatedAt time.Time, patch content.TaskAIFillStepPatch, actor *content.TaskChangeActor) (*content.TaskAIFillStepResult, error)
+	CompleteTaskAIFill(ctx context.Context, taskID uuid.UUID) error
+	MarkTaskAIFillError(ctx context.Context, taskID uuid.UUID, step, message string) error
+	MarkTaskAIFillKimChange(ctx context.Context, taskID uuid.UUID, previousKimNumber int) error
 	ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]content.TaskAttachment, error)
 	AddTaskAttachment(ctx context.Context, taskID uuid.UUID, in content.TaskAttachmentInput) (*content.TaskAttachment, error)
 	ImageReferences(ctx context.Context, key string) ([]content.ImageReference, error)
@@ -298,6 +304,9 @@ type Service struct {
 
 	theoryBatchMu sync.Mutex
 	theoryBatches map[uuid.UUID]*theoryBatchRunState
+
+	taskAIFillMu  sync.Mutex
+	taskAIFillRun *taskAIFillRunState
 }
 
 // NewService создаёт сервис admin.

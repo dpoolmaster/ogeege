@@ -109,6 +109,13 @@ type Repository interface {
 	ReplaceTaskOptions(ctx context.Context, q db.Querier, taskID uuid.UUID, options []TaskOption) error
 	InsertTaskChange(ctx context.Context, q db.Querier, change *TaskChange) error
 	ListTaskChanges(ctx context.Context, q db.Querier, taskID uuid.UUID, cursor *TaskChangeCursor, limit int) ([]TaskChange, error)
+	LockTask(ctx context.Context, q db.Querier, id uuid.UUID) error
+	TaskAIFillStats(ctx context.Context, q db.Querier, filter TaskFilter) (TaskAIFillStats, error)
+	ListTaskAIFillCandidates(ctx context.Context, q db.Querier, filter TaskFilter, limit int) ([]Task, error)
+	DeleteTaskAIFillMarks(ctx context.Context, q db.Querier, taskID uuid.UUID) error
+	MarkTaskAIFillError(ctx context.Context, q db.Querier, taskID uuid.UUID, step, message string, now time.Time) error
+	ClearTaskAIFillError(ctx context.Context, q db.Querier, taskID uuid.UUID, now time.Time) error
+	SetTaskAIFillKimChange(ctx context.Context, q db.Querier, taskID uuid.UUID, previousKimNumber int, now time.Time) error
 
 	CreateVariant(ctx context.Context, q db.Querier, variant *Variant) error
 	GetVariant(ctx context.Context, q db.Querier, id uuid.UUID) (*Variant, error)

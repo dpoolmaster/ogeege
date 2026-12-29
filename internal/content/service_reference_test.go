@@ -42,6 +42,10 @@ func (r *referenceRepo) CreateTaskVersion(_ context.Context, _ db.Querier, versi
 	return nil
 }
 
+func (r *referenceRepo) DeleteTaskAIFillMarks(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func (r *referenceRepo) ReplaceTaskOptions(context.Context, db.Querier, uuid.UUID, []TaskOption) error {
 	return nil
 }

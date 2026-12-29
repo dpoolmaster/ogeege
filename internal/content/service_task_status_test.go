@@ -37,6 +37,10 @@ func (r *taskStatusRepo) ListDeleteBlockers(_ context.Context, _ db.Querier, _ D
 	return r.blockers, nil
 }
 
+func (r *taskStatusRepo) DeleteTaskAIFillMarks(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func TestDraftTask(t *testing.T) {
 	tests := []struct {
 		name       string

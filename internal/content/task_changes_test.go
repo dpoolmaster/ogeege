@@ -54,6 +54,10 @@ func (r *taskChangesTestRepo) ListTaskOptions(_ context.Context, _ db.Querier, t
 	return append([]TaskOption(nil), r.options[taskID]...), nil
 }
 
+func (r *taskChangesTestRepo) DeleteTaskAIFillMarks(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func (r *taskChangesTestRepo) UpdateTask(_ context.Context, _ db.Querier, task *Task) error {
 	copied := *task
 	r.tasks[task.ID] = &copied

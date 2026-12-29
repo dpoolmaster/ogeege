@@ -38,6 +38,10 @@ func (r *taskMismatchRepo) SetTaskStatus(context.Context, db.Querier, uuid.UUID,
 	return nil
 }
 
+func (r *taskMismatchRepo) DeleteTaskAIFillMarks(context.Context, db.Querier, uuid.UUID) error {
+	return nil
+}
+
 func (r *taskMismatchRepo) UpdateTask(context.Context, db.Querier, *Task) error {
 	r.updated = true
 

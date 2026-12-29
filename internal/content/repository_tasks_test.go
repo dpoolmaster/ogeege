@@ -36,6 +36,11 @@ type taskScanRow struct {
 	hasPublishedRubric bool
 	topicIsSubtopic    bool
 	hasKimSubtopics    bool
+	aiFillErrorStep    string
+	aiFillErrorMessage string
+	aiFillFailedAt     *time.Time
+	kimChangedAt       *time.Time
+	previousKimNumber  *int
 }
 
 func (r taskScanRow) Scan(dest ...any) error {
@@ -45,6 +50,7 @@ func (r taskScanRow) Scan(dest ...any) error {
 		r.source, r.sourceRef, r.status, r.isPublic, r.contentHash, r.version,
 		r.createdBy, r.createdAt, r.updatedAt, r.externalID, r.externalURL,
 		r.hasPublishedRubric, r.topicIsSubtopic, r.hasKimSubtopics,
+		r.aiFillErrorStep, r.aiFillErrorMessage, r.aiFillFailedAt, r.kimChangedAt, r.previousKimNumber,
 	}
 	if len(dest) != len(values) {
 		return fmt.Errorf("ожидалось %d столбцов, получено %d", len(values), len(dest))
@@ -75,6 +81,46 @@ func TestScanTaskCopiesTopicIndicators(t *testing.T) {
 	}
 	if task.TopicID == nil || *task.TopicID != topicID || string(task.AnswerSpec) != `{"kind":"number"}` {
 		t.Fatalf("поля задания прочитаны неверно: %+v", task)
+	}
+}
+
+func TestScanTaskCopiesAIFillMarks(t *testing.T) {
+	failedAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	changedAt := failedAt.Add(time.Hour)
+	previous := 7
+	row := taskScanRow{
+		id: uuid.Must(uuid.NewV7()), examYearID: uuid.Must(uuid.NewV7()), kimNumberID: uuid.Must(uuid.NewV7()),
+		difficulty: DifficultyEasy, statementMD: "Условие", answerSpec: []byte(`{"kind":"number"}`),
+		source: "seed", status: StatusDraft, contentHash: []byte{1}, version: 1,
+		createdAt: failedAt, updatedAt: failedAt,
+		aiFillErrorStep: TaskAIFillStepIllustrations, aiFillErrorMessage: "нет рисунка",
+		aiFillFailedAt: &failedAt, kimChangedAt: &changedAt, previousKimNumber: &previous,
+	}
+
+	task, err := scanTask(row)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if task.AIFillErrorStep != TaskAIFillStepIllustrations || task.AIFillErrorMessage != "нет рисунка" ||
+		task.AIFillFailedAt == nil || !task.AIFillFailedAt.Equal(failedAt) ||
+		task.KimChangedAt == nil || !task.KimChangedAt.Equal(changedAt) ||
+		task.PreviousKimNumber == nil || *task.PreviousKimNumber != previous {
+		t.Fatalf("метки AI-заполнения прочитаны неверно: %+v", task)
+	}
+}
+
+func TestTaskColumnsIncludeAIFillMarks(t *testing.T) {
+	for _, fragment := range []string{
+		"SELECT m.error_step",
+		"SELECT m.error_message",
+		"SELECT m.failed_at",
+		"SELECT m.kim_changed_at",
+		"SELECT m.previous_kim_number",
+		"FROM content.task_ai_fill_marks m",
+	} {
+		if !strings.Contains(taskColumns, fragment) {
+			t.Fatalf("выборка заданий не содержит %q", fragment)
+		}
 	}
 }
 

@@ -142,6 +142,63 @@ type theoryGenerationResponse struct {
 	Answer string `json:"answer"`
 }
 
+type taskAIFillStartRequest struct {
+	TaskID      string `json:"id"`
+	ExamYearID  string `json:"exam_year_id"`
+	KimNumberID string `json:"kim_number_id"`
+	TopicID     string `json:"topic_id"`
+	Status      string `json:"status"`
+	Query       string `json:"query"`
+	Limit       int    `json:"limit"`
+}
+
+type taskAIFillStatsResponse struct {
+	TopicMissing         int `json:"topic_missing"`
+	SolutionMissing      int `json:"solution_missing"`
+	AnswerMissing        int `json:"answer_missing"`
+	IllustrationsMissing int `json:"illustrations_missing"`
+	All                  int `json:"all"`
+}
+
+type taskAIFillStatusResponse struct {
+	Run     *taskAIFillRunResponse  `json:"run"`
+	Log     []taskAIFillLogResponse `json:"log"`
+	LastSeq int64                   `json:"last_seq"`
+}
+
+type taskAIFillRunResponse struct {
+	Status     string                     `json:"status"`
+	Error      string                     `json:"error"`
+	Limit      int                        `json:"limit"`
+	StartedAt  time.Time                  `json:"started_at"`
+	UpdatedAt  time.Time                  `json:"updated_at"`
+	FinishedAt *time.Time                 `json:"finished_at"`
+	Counts     taskAIFillCountsResponse   `json:"counts"`
+	Current    *taskAIFillCurrentResponse `json:"current_task"`
+}
+
+type taskAIFillCountsResponse struct {
+	Total     int `json:"total"`
+	Processed int `json:"processed"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+	Skipped   int `json:"skipped"`
+}
+
+type taskAIFillCurrentResponse struct {
+	TaskID    uuid.UUID `json:"task_id"`
+	Statement string    `json:"statement"`
+}
+
+type taskAIFillLogResponse struct {
+	Seq       int64      `json:"seq"`
+	At        time.Time  `json:"at"`
+	Kind      string     `json:"kind"`
+	TaskID    *uuid.UUID `json:"task_id"`
+	TaskLabel string     `json:"task_label"`
+	Message   string     `json:"message"`
+}
+
 type subtopicsTheoryStartRequest struct {
 	Regenerate bool `json:"regenerate"`
 }
@@ -516,6 +573,11 @@ type taskResponse struct {
 	Version             int                  `json:"version"`
 	CreatedAt           time.Time            `json:"created_at"`
 	UpdatedAt           time.Time            `json:"updated_at"`
+	AIFillErrorStep     string               `json:"ai_fill_error_step"`
+	AIFillErrorMessage  string               `json:"ai_fill_error_message"`
+	AIFillFailedAt      *time.Time           `json:"ai_fill_failed_at"`
+	KimChangedAt        *time.Time           `json:"kim_changed_at"`
+	PreviousKimNumber   *int                 `json:"previous_kim_number"`
 	Options             []taskOptionResponse `json:"options"`
 }
 
@@ -871,11 +933,60 @@ func toTaskResponse(task *content.Task) taskResponse {
 		HasKimSubtopics:    task.HasKimSubtopics,
 		Status:             string(task.Status), IsPublic: task.IsPublic, Version: task.Version,
 		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
-		Options: make([]taskOptionResponse, 0, len(task.Options)),
+		AIFillErrorStep: task.AIFillErrorStep, AIFillErrorMessage: task.AIFillErrorMessage,
+		AIFillFailedAt: task.AIFillFailedAt, KimChangedAt: task.KimChangedAt,
+		PreviousKimNumber: task.PreviousKimNumber,
+		Options:           make([]taskOptionResponse, 0, len(task.Options)),
 	}
 	for _, option := range task.Options {
 		response.Options = append(response.Options, taskOptionResponse{
 			ID: option.ID, Position: option.Position, ContentMD: option.ContentMD, IsCorrect: option.IsCorrect,
+		})
+	}
+
+	return response
+}
+
+func toTaskAIFillStatsResponse(stats content.TaskAIFillStats) taskAIFillStatsResponse {
+	return taskAIFillStatsResponse{
+		TopicMissing: stats.TopicMissing, SolutionMissing: stats.SolutionMissing,
+		AnswerMissing: stats.AnswerMissing, IllustrationsMissing: stats.IllustrationsMissing,
+		All: stats.All,
+	}
+}
+
+func toTaskAIFillStatusResponse(view *TaskAIFillStatusView) taskAIFillStatusResponse {
+	response := taskAIFillStatusResponse{
+		Log:     make([]taskAIFillLogResponse, 0),
+		LastSeq: view.LastSeq,
+	}
+	if view.Run != nil {
+		run := &taskAIFillRunResponse{
+			Status: string(view.Run.Status), Error: view.Run.Error, Limit: view.Run.Limit,
+			StartedAt: view.Run.StartedAt, UpdatedAt: view.Run.UpdatedAt,
+			FinishedAt: view.Run.FinishedAt,
+			Counts: taskAIFillCountsResponse{
+				Total: view.Run.Counts.Total, Processed: view.Run.Counts.Processed,
+				Succeeded: view.Run.Counts.Succeeded, Failed: view.Run.Counts.Failed,
+				Skipped: view.Run.Counts.Skipped,
+			},
+		}
+		if view.Run.Current != nil {
+			run.Current = &taskAIFillCurrentResponse{
+				TaskID: view.Run.Current.TaskID, Statement: view.Run.Current.Statement,
+			}
+		}
+		response.Run = run
+	}
+	for _, entry := range view.Log {
+		var taskID *uuid.UUID
+		if entry.TaskID != nil {
+			id := *entry.TaskID
+			taskID = &id
+		}
+		response.Log = append(response.Log, taskAIFillLogResponse{
+			Seq: entry.Seq, At: entry.At, Kind: entry.Kind, TaskID: taskID,
+			TaskLabel: entry.TaskLabel, Message: entry.Message,
 		})
 	}
 

@@ -324,6 +324,60 @@ type SubtopicsTheoryStatusView struct {
 	Run       *TheoryBatchRun
 }
 
+// TaskAIFillStatus — статус фонового пакетного AI-заполнения заданий.
+type TaskAIFillStatus string
+
+const (
+	TaskAIFillRunning   TaskAIFillStatus = "running"
+	TaskAIFillCompleted TaskAIFillStatus = "completed"
+	TaskAIFillAborted   TaskAIFillStatus = "aborted"
+	TaskAIFillFailed    TaskAIFillStatus = "failed"
+)
+
+// TaskAIFillCounts — счётчики прогресса пакетного AI-заполнения.
+type TaskAIFillCounts struct {
+	Total     int
+	Processed int
+	Succeeded int
+	Failed    int
+	Skipped   int
+}
+
+// TaskAIFillCurrentTask — задание, обрабатываемое в данный момент.
+type TaskAIFillCurrentTask struct {
+	TaskID    uuid.UUID
+	Statement string
+}
+
+// TaskAIFillLogEntry — запись журнала пакетного AI-заполнения.
+type TaskAIFillLogEntry struct {
+	Seq       int64
+	At        time.Time
+	Kind      string
+	TaskID    *uuid.UUID
+	TaskLabel string
+	Message   string
+}
+
+// TaskAIFillRun — состояние текущего или последнего пакетного запуска.
+type TaskAIFillRun struct {
+	Status     TaskAIFillStatus
+	Error      string
+	Limit      int
+	StartedAt  time.Time
+	UpdatedAt  time.Time
+	FinishedAt *time.Time
+	Counts     TaskAIFillCounts
+	Current    *TaskAIFillCurrentTask
+}
+
+// TaskAIFillStatusView — снимок состояния и новые записи журнала.
+type TaskAIFillStatusView struct {
+	Run     *TaskAIFillRun
+	Log     []TaskAIFillLogEntry
+	LastSeq int64
+}
+
 // NewUserSummary создаёт безопасное представление пользователя.
 func NewUserSummary(user *auth.User) UserSummary {
 	return UserSummary{

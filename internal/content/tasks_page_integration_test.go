@@ -109,4 +109,13 @@ func TestListTasksPageIntegration(t *testing.T) {
 			t.Fatalf("задание %s не относится к фильтру", task.ID)
 		}
 	}
+
+	singleID := filtered[0].ID
+	single, count, err := service.ListTasksPage(ctx, TaskFilter{TaskID: &singleID, Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("страница по ID задания: %v", err)
+	}
+	if count != 1 || len(single) != 1 || single[0].ID != singleID {
+		t.Fatalf("по ID задания получено: count = %d, items = %+v", count, single)
+	}
 }

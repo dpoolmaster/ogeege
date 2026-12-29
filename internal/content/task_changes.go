@@ -190,20 +190,35 @@ func recordTaskChange(
 	actor *TaskChangeActor,
 	now time.Time,
 ) error {
+	_, err := recordTaskChangeFields(ctx, repo, q, before, after, action, actor, now)
+
+	return err
+}
+
+func recordTaskChangeFields(
+	ctx context.Context,
+	repo Repository,
+	q db.Querier,
+	before Task,
+	after Task,
+	action TaskChangeAction,
+	actor *TaskChangeActor,
+	now time.Time,
+) ([]TaskChangeField, error) {
 	if actor == nil {
-		return nil
+		return nil, nil
 	}
 	formatter := newTaskChangeFormatter(repo, q)
 	changes, err := formatter.diff(ctx, taskSnapshot(before), taskSnapshot(after))
 	if err != nil {
-		return fmt.Errorf("сформировать изменения задания: %w", err)
+		return nil, fmt.Errorf("сформировать изменения задания: %w", err)
 	}
 	if len(changes) == 0 {
-		return nil
+		return changes, nil
 	}
 	id, err := ids.New()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := repo.InsertTaskChange(ctx, q, &TaskChange{
@@ -215,10 +230,10 @@ func recordTaskChange(
 		Changes:   changes,
 		CreatedAt: now,
 	}); err != nil {
-		return fmt.Errorf("записать изменение задания: %w", err)
+		return nil, fmt.Errorf("записать изменение задания: %w", err)
 	}
 
-	return nil
+	return changes, nil
 }
 
 func changeField(field, label, before, after string) TaskChangeField {

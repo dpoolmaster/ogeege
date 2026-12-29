@@ -1199,6 +1199,128 @@ body {
   font-size: 0.9rem;
 }
 
+/* AI-заполнение заданий: статистика, прогресс и журнал. */
+.task-ai-fill-dialog {
+  width: min(920px, 96vw);
+}
+
+.task-ai-fill-dialog article {
+  max-height: 92vh;
+}
+
+.task-ai-fill-stats {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.task-ai-fill-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+}
+
+.task-ai-fill-stat dt {
+  font-weight: 500;
+}
+
+.task-ai-fill-stat dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-ai-fill-stat--total {
+  border-color: var(--admin-status-extended-border);
+  background: var(--admin-status-extended-bg);
+  color: var(--admin-status-extended-color);
+}
+
+.task-ai-fill-form {
+  margin: 0;
+}
+
+.task-ai-fill-log {
+  max-height: 16rem;
+  padding: 0.5rem 0.65rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-background-color);
+  font-size: 0.85rem;
+}
+
+.task-ai-fill-log__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-ai-fill-log__entry {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 0.35rem 0.5rem;
+  align-items: baseline;
+}
+
+.task-ai-fill-log__time {
+  color: var(--pico-muted-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-ai-fill-log__task {
+  max-width: 16rem;
+  overflow: hidden;
+  color: var(--pico-muted-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ai-fill-log__entry--error .task-ai-fill-log__message {
+  color: var(--admin-status-draft-color);
+}
+
+.task-ai-fill-log__entry--success .task-ai-fill-log__message {
+  color: var(--admin-theory-ready-color);
+}
+
+.task-ai-fill-log__entry--abort .task-ai-fill-log__message {
+  color: var(--admin-status-extended-color);
+  font-weight: 600;
+}
+
+.task-ai-fill-dialog .review-dialog__footer button,
+.task-ai-fill-dialog .admin-actions button {
+  width: auto;
+  min-height: 44px;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+.task-ai-fill-dialog button:focus-visible,
+.task-ai-fill-dialog input:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  .task-ai-fill-log__entry {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .task-ai-fill-log__message {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Карточка узла рубрикатора: только чтение, шапка и подвал закреплены. */
 .topic-card {
   width: min(880px, 96vw);
@@ -2503,6 +2625,32 @@ body {
   padding: 1rem;
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
+}
+
+.admin-task-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.admin-task-actions__row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.admin-content table td.admin-actions .admin-task-actions__row button {
+  margin: 0;
+}
+
+.admin-copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.admin-copy-button.is-copied {
+  color: var(--pico-primary);
 }
 
 .admin-task-thumb {

@@ -104,6 +104,9 @@ func (s *Service) ReassignTasksTopic(ctx context.Context, in ReassignTasksInput,
 			if err := s.repo.UpdateTask(ctx, q, &update.updated); err != nil {
 				return err
 			}
+			if err := s.repo.DeleteTaskAIFillMarks(ctx, q, update.task.ID); err != nil {
+				return err
+			}
 			if err := recordTaskChange(ctx, s.repo, q, update.task, update.updated, TaskChangeTopicReassign, actor, now); err != nil {
 				return err
 			}

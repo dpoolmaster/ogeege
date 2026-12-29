@@ -1,11 +1,12 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import Editor from '../components/Editor.vue'
 import ErrorToast from '../components/ErrorToast.vue'
 import MarkdownView from '../components/MarkdownView.vue'
 import SolutionIllustrations from '../components/SolutionIllustrations.vue'
+import ToolIcon from '../components/ToolIcon.vue'
 import { kimNumberLabel } from '../labels'
 import { loadAllTopics, topicOptionLabel } from '../topics'
 
@@ -34,6 +35,8 @@ const listError = ref('')
 const loading = ref(false)
 const actionError = ref('')
 const actionDetails = ref([])
+const copiedTaskId = ref('')
+let copiedTaskTimer = null
 const formError = ref('')
 const editingId = ref('')
 const requestedTaskId = ref('')
@@ -57,6 +60,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const optionImagePattern = /!\[([^\]]*)\]\(([^)\s]+)\)/g
 const total = ref(0)
 const filter = reactive({
+  id: '',
   exam_year_id: '',
   kim_number_id: '',
   topic_id: '',
@@ -109,6 +113,20 @@ const solutionIllustrationsBusy = ref(false)
 const solutionIllustrationsRef = ref(null)
 let solutionRequestSeq = 0
 
+const aiFillDialog = ref(null)
+const aiFillStats = ref(null)
+const aiFillLoading = ref(false)
+const aiFillError = ref('')
+const aiFillLimit = ref('')
+const aiFillStarting = ref(false)
+const aiFillAborting = ref(false)
+const aiFillRun = ref(null)
+const aiFillLog = ref([])
+const aiFillLastSeq = ref(0)
+const aiFillLogRef = ref(null)
+let aiFillPollTimer = null
+let aiFillRequestSeq = 0
+
 const historyItems = ref([])
 const historyNextCursor = ref(null)
 const historyLoading = ref(false)
@@ -124,7 +142,15 @@ const historyActionLabels = {
   archive: 'В архиве',
   draft: 'Черновик',
   topic_accept: 'Тема принята',
-  topic_reassign: 'Тема переназначена'
+  topic_reassign: 'Тема переназначена',
+  ai_fill: 'AI заполнение'
+}
+
+const aiFillStepLabels = {
+  topic: 'Определение темы',
+  solution: 'Генерация решения',
+  illustrations: 'Рисунки решения',
+  task: 'Обработка задания'
 }
 
 const historyRoleLabels = {
@@ -199,6 +225,89 @@ const topicShortLabels = computed(() => {
     map[topic.id] = shortenWords(`${topic.code}. ${topic.title}`, 5)
   }
   return map
+})
+
+const kimNumberNumbers = computed(() => {
+  const map = {}
+  for (const number of kimNumbers.value) {
+    map[number.id] = number.number
+  }
+  return map
+})
+
+const aiFillStatsRows = computed(() => {
+  const stats = aiFillStats.value || {}
+  return [
+    { key: 'topic_missing', label: 'Не определена тема', value: stats.topic_missing ?? 0 },
+    { key: 'solution_missing', label: 'Не сгенерировано решение', value: stats.solution_missing ?? 0 },
+    { key: 'answer_missing', label: 'Не указан ответ', value: stats.answer_missing ?? 0 },
+    { key: 'illustrations_missing', label: 'Не сгенерированы рисунки', value: stats.illustrations_missing ?? 0 },
+    { key: 'all', label: 'Все вместе', value: stats.all ?? 0 }
+  ]
+})
+
+const aiFillAvailable = computed(() => Number(aiFillStats.value?.all || 0))
+
+const aiFillRunning = computed(() => aiFillRun.value?.status === 'running')
+
+const aiFillLimitValidation = computed(() => {
+  if (!aiFillStats.value || aiFillAvailable.value === 0) return ''
+  const raw = String(aiFillLimit.value ?? '').trim()
+  if (!/^[1-9]\d*$/.test(raw)) return 'Введите целое положительное число.'
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value > aiFillAvailable.value) {
+    return `Можно обработать не больше ${aiFillAvailable.value} неполных заданий.`
+  }
+  return ''
+})
+
+const aiFillStartReason = computed(() => {
+  if (aiFillLoading.value) return 'Дождитесь загрузки статистики.'
+  if (!aiFillStats.value) return 'Статистика ещё не загружена.'
+  if (aiFillAvailable.value === 0) return 'Под текущими фильтрами нет неполных черновиков.'
+  if (aiFillRunning.value) return 'Запуск уже идёт: дождитесь завершения или прервите пакет.'
+  if (aiFillLimitValidation.value) return aiFillLimitValidation.value
+  return ''
+})
+
+const aiFillStartDisabled = computed(
+  () =>
+    aiFillLoading.value ||
+    aiFillStarting.value ||
+    !aiFillStats.value ||
+    aiFillAvailable.value === 0 ||
+    aiFillRunning.value ||
+    !!aiFillLimitValidation.value,
+)
+
+const aiFillStatusText = computed(() => {
+  const run = aiFillRun.value
+  if (!run) return ''
+  switch (run.status) {
+    case 'running':
+      return 'Идёт обработка заданий...'
+    case 'completed':
+      return `Завершено: обработано ${run.counts.processed} из ${run.limit}, успешно ${run.counts.succeeded}, ошибок ${run.counts.failed}, пропущено ${run.counts.skipped}.`
+    case 'aborted':
+      return `Пакет прерван: ${run.error || 'прервано пользователем'}. Уже сохранённые шаги остались.`
+    case 'failed':
+      return `Пакет остановлен из-за системной ошибки: ${run.error || 'неизвестная ошибка'}.`
+    default:
+      return ''
+  }
+})
+
+const aiFillOutcomeClass = computed(() => {
+  switch (aiFillRun.value?.status) {
+    case 'completed':
+      return 'admin-success'
+    case 'aborted':
+      return 'admin-hint--warn'
+    case 'failed':
+      return 'admin-error'
+    default:
+      return ''
+  }
 })
 
 // Обрезает подпись до пяти слов: полное название остаётся в подсказке.
@@ -622,6 +731,37 @@ function onFilterYearChange() {
   filter.topic_id = ''
 }
 
+async function copyTaskId(taskId) {
+  error.value = ''
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(taskId)
+    } else {
+      const area = document.createElement('textarea')
+      area.value = taskId
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      document.body.removeChild(area)
+    }
+    copiedTaskId.value = taskId
+    if (copiedTaskTimer !== null) clearTimeout(copiedTaskTimer)
+    copiedTaskTimer = setTimeout(() => {
+      copiedTaskId.value = ''
+      copiedTaskTimer = null
+    }, 1500)
+  } catch (err) {
+    error.value = 'Не удалось скопировать ID задания: ' + (err.message || 'буфер обмена недоступен')
+  }
+}
+
+function copyTaskIdLabel(taskId) {
+  return copiedTaskId.value === taskId ? 'ID задания скопирован' : 'Копировать ID задания'
+}
+
 function onFormYearChange() {
   form.kim_number_id = ''
   form.topic_id = ''
@@ -808,6 +948,233 @@ async function determineFormTopic() {
   }
 }
 
+function aiFillFilterPayload() {
+  const payload = {}
+  for (const key of ['id', 'exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
+    if (filter[key]) payload[key] = filter[key]
+  }
+  return payload
+}
+
+function aiFillStepLabel(step) {
+  return aiFillStepLabels[step] || step || 'Обработка задания'
+}
+
+function aiFillErrorText(item) {
+  const step = aiFillStepLabel(item.ai_fill_error_step)
+  const message = item.ai_fill_error_message || 'причина не указана'
+  return `${step}: ${message}`
+}
+
+function kimChangedText(item) {
+  const current = kimNumberNumbers.value[item.kim_number_id]
+  const currentLabel = current != null ? `№${current}` : 'текущий номер'
+  const previousLabel = item.previous_kim_number != null ? `№${item.previous_kim_number}` : '—'
+  return `КИМ: ${previousLabel} → ${currentLabel}`
+}
+
+function aiFillLogTime(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString('ru-RU')
+}
+
+function stopAIFillPolling() {
+  if (aiFillPollTimer !== null) {
+    clearTimeout(aiFillPollTimer)
+    aiFillPollTimer = null
+  }
+}
+
+function scheduleAIFillPolling() {
+  stopAIFillPolling()
+  aiFillPollTimer = setTimeout(() => {
+    aiFillPollTimer = null
+    pollAIFillStatus()
+  }, 1000)
+}
+
+function resetAIFillState() {
+  stopAIFillPolling()
+  aiFillStats.value = null
+  aiFillError.value = ''
+  aiFillLimit.value = ''
+  aiFillStarting.value = false
+  aiFillAborting.value = false
+  aiFillRun.value = null
+  aiFillLog.value = []
+  aiFillLastSeq.value = 0
+}
+
+async function scrollAIFillLog() {
+  await nextTick()
+  const element = aiFillLogRef.value
+  if (element) element.scrollTop = element.scrollHeight
+}
+
+function mergeAIFillLog(entries) {
+  const incoming = Array.isArray(entries) ? entries : []
+  if (!incoming.length) return
+  const seen = new Set(aiFillLog.value.map((entry) => entry.seq))
+  for (const entry of incoming) {
+    if (!seen.has(entry.seq)) {
+      aiFillLog.value.push(entry)
+      seen.add(entry.seq)
+    }
+  }
+  aiFillLog.value.sort((a, b) => a.seq - b.seq)
+}
+
+async function fetchAIFillStats() {
+  const params = new URLSearchParams(aiFillFilterPayload())
+  const query = params.toString()
+  return api('/admin/tasks/ai-fill/stats' + (query ? `?${query}` : ''))
+}
+
+async function fetchAIFillStatus(afterSeq = 0) {
+  const query = afterSeq > 0 ? `?after_seq=${encodeURIComponent(afterSeq)}` : ''
+  return api('/admin/tasks/ai-fill/status' + query)
+}
+
+async function loadAIFill() {
+  const seq = ++aiFillRequestSeq
+  stopAIFillPolling()
+  aiFillLoading.value = true
+  aiFillError.value = ''
+  try {
+    const [stats, status] = await Promise.all([fetchAIFillStats(), fetchAIFillStatus(0)])
+    if (seq !== aiFillRequestSeq || !aiFillDialog.value?.open) return
+    aiFillStats.value = stats
+    aiFillLimit.value = stats.all > 0 ? String(Math.min(10, stats.all)) : ''
+    aiFillRun.value = status.run || null
+    aiFillLog.value = Array.isArray(status.log) ? status.log : []
+    aiFillLastSeq.value = status.last_seq || 0
+    await scrollAIFillLog()
+    if (aiFillRun.value?.status === 'running') scheduleAIFillPolling()
+  } catch (err) {
+    if (seq !== aiFillRequestSeq || !aiFillDialog.value?.open) return
+    aiFillError.value = err.message || 'Не удалось загрузить AI-заполнение'
+  } finally {
+    if (seq === aiFillRequestSeq) aiFillLoading.value = false
+  }
+}
+
+async function openAIFill() {
+  resetAIFillState()
+  await nextTick()
+  aiFillDialog.value?.showModal()
+  await loadAIFill()
+}
+
+function closeAIFillDialog() {
+  aiFillDialog.value?.close()
+}
+
+function onAIFillDialogClose() {
+  aiFillRequestSeq += 1
+  resetAIFillState()
+}
+
+async function retryAIFill() {
+  await loadAIFill()
+}
+
+async function refreshAIFillAfterRun() {
+  try {
+    const [stats] = await Promise.all([fetchAIFillStats(), load()])
+    if (!aiFillDialog.value?.open) return
+    aiFillStats.value = stats
+    aiFillLimit.value = stats.all > 0 ? String(Math.min(10, stats.all)) : ''
+  } catch (err) {
+    if (aiFillDialog.value?.open) {
+      aiFillError.value = err.message || 'Не удалось обновить статистику AI-заполнения'
+    }
+  }
+}
+
+async function startAIFill() {
+  if (aiFillStartDisabled.value) return
+  aiFillError.value = ''
+  aiFillStarting.value = true
+  try {
+    const payload = { ...aiFillFilterPayload(), limit: Number(aiFillLimit.value) }
+    const data = await api('/admin/tasks/ai-fill/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    if (!aiFillDialog.value?.open) return
+    aiFillRun.value = data.run || null
+    aiFillLog.value = Array.isArray(data.log) ? data.log : []
+    aiFillLastSeq.value = data.last_seq || 0
+    await scrollAIFillLog()
+    if (aiFillRun.value?.status === 'running') {
+      scheduleAIFillPolling()
+    } else {
+      await refreshAIFillAfterRun()
+    }
+  } catch (err) {
+    if (!aiFillDialog.value?.open) return
+    aiFillError.value =
+      err?.fields?.limit ||
+      err?.fields?.status ||
+      err?.message ||
+      'Не удалось запустить AI-заполнение'
+  } finally {
+    aiFillStarting.value = false
+  }
+}
+
+async function pollAIFillStatus() {
+  const seq = aiFillRequestSeq
+  try {
+    const data = await fetchAIFillStatus(aiFillLastSeq.value)
+    if (seq !== aiFillRequestSeq || !aiFillDialog.value?.open) return
+    mergeAIFillLog(data.log)
+    if (data.last_seq != null) {
+      aiFillLastSeq.value = Math.max(aiFillLastSeq.value, data.last_seq)
+    }
+    if (data.run) aiFillRun.value = data.run
+    aiFillError.value = ''
+    await scrollAIFillLog()
+    if (aiFillRun.value?.status === 'running') {
+      scheduleAIFillPolling()
+    } else {
+      stopAIFillPolling()
+      await refreshAIFillAfterRun()
+    }
+  } catch (err) {
+    if (seq !== aiFillRequestSeq || !aiFillDialog.value?.open) return
+    stopAIFillPolling()
+    aiFillError.value = err.message || 'Не удалось получить статус AI-заполнения'
+  }
+}
+
+async function abortAIFill() {
+  if (!aiFillRunning.value || aiFillAborting.value) return
+  aiFillError.value = ''
+  aiFillAborting.value = true
+  try {
+    const data = await api('/admin/tasks/ai-fill/abort', { method: 'POST' })
+    if (!aiFillDialog.value?.open) return
+    mergeAIFillLog(data.log)
+    if (data.last_seq != null) {
+      aiFillLastSeq.value = Math.max(aiFillLastSeq.value, data.last_seq)
+    }
+    if (data.run) aiFillRun.value = data.run
+    await scrollAIFillLog()
+    stopAIFillPolling()
+    await refreshAIFillAfterRun()
+  } catch (err) {
+    if (!aiFillDialog.value?.open) return
+    aiFillError.value =
+      err?.fields?.status ||
+      err?.message ||
+      'Не удалось прервать AI-заполнение'
+  } finally {
+    aiFillAborting.value = false
+  }
+}
+
 function openReassign() {
   reassignError.value = ''
   reassignResult.value = null
@@ -962,7 +1329,7 @@ async function submitReassign() {
 
 function buildQuery(state = filter) {
   const query = {}
-  for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
+  for (const key of ['id', 'exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
     if (state[key]) query[key] = state[key]
   }
   if (state.incomplete) query.incomplete = 'true'
@@ -1547,7 +1914,7 @@ function onEditorError(message) {
   formError.value = message
 }
 
-const listQueryKeys = ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query', 'incomplete', 'page', 'page_size']
+const listQueryKeys = ['id', 'exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query', 'incomplete', 'page', 'page_size']
 
 function listQuerySignature(query) {
   return listQueryKeys.map((key) => {
@@ -1557,7 +1924,7 @@ function listQuerySignature(query) {
 }
 
 function applyRouteQuery() {
-  for (const key of ['exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
+  for (const key of ['id', 'exam_year_id', 'kim_number_id', 'topic_id', 'status', 'query']) {
     filter[key] = route.query[key] ? String(route.query[key]) : ''
   }
   filter.incomplete = route.query.incomplete === 'true'
@@ -1586,6 +1953,10 @@ onMounted(async () => {
   await loadRefs()
   await openRequestedTask()
 })
+
+onBeforeUnmount(() => {
+  if (copiedTaskTimer !== null) clearTimeout(copiedTaskTimer)
+})
 </script>
 
 <template>
@@ -1596,6 +1967,10 @@ onMounted(async () => {
   <section class="admin-panel">
     <h3>Фильтры</h3>
     <form class="admin-form" @submit.prevent="applyFilters">
+      <label>
+        ID задания
+        <input v-model="filter.id" placeholder="UUID задания" />
+      </label>
       <label>
         Учебный год
         <select v-model="filter.exam_year_id" @change="onFilterYearChange">
@@ -1643,6 +2018,7 @@ onMounted(async () => {
       <h3>Список заданий</h3>
       <div class="admin-actions">
         <button type="button" class="secondary" @click="openReassign">Переназначить тему</button>
+        <button type="button" class="secondary" @click="openAIFill">AI заполнение</button>
         <button type="button" @click="openCreate">Создать</button>
       </div>
     </div>
@@ -1703,32 +2079,68 @@ onMounted(async () => {
                 class="admin-badge admin-badge--warn"
                 :title="incompleteReasons(item).join(', ')"
               >Неполное</span>
+              <span
+                v-if="item.ai_fill_error_step || item.ai_fill_error_message"
+                class="admin-badge admin-badge--missing-solution"
+                :title="aiFillErrorText(item)"
+                :aria-label="'Ошибка AI: ' + aiFillErrorText(item)"
+              >Ошибка AI</span>
+              <span
+                v-if="item.kim_changed_at && item.previous_kim_number != null"
+                class="admin-badge admin-badge--staged"
+                :title="kimChangedText(item)"
+                :aria-label="'КИМ изменён. ' + kimChangedText(item)"
+              >КИМ изменён</span>
               <div v-if="incompleteReasons(item).length" class="admin-hint">{{ incompleteReasons(item).join(', ') }}</div>
+              <div
+                v-if="item.ai_fill_error_step || item.ai_fill_error_message"
+                class="admin-hint"
+              >{{ aiFillErrorText(item) }}</div>
+              <div
+                v-if="item.kim_changed_at && item.previous_kim_number != null"
+                class="admin-hint"
+              >{{ kimChangedText(item) }}</div>
             </td>
             <td>{{ item.version }}</td>
             <td class="admin-actions admin-actions--nowrap">
-              <button
-                type="button"
-                class="admin-topic-button"
-                :class="item.topic_is_subtopic ? 'admin-topic-button--subtopic' : 'admin-topic-button--missing'"
-                :title="topicButtonTitle(item)"
-                :aria-label="topicButtonLabel(item)"
-                @click="openTopic(item)"
-              >
-                Тема
-              </button>
-              <button @click="edit(item)">Изменить</button>
-              <button
-                type="button"
-                class="admin-status-toggle"
-                :class="`admin-status-toggle--${item.status}`"
-                :title="`Следующий статус: ${statusLabel(nextStatus(item.status))}`"
-                :aria-label="`Статус: ${statusLabel(item.status)}. Нажмите, чтобы переключить на «${statusLabel(nextStatus(item.status))}».`"
-                @click="cycleItemStatus(item)"
-              >
-                {{ statusLabel(item.status) }}
-              </button>
-              <button class="secondary" title="Удалить" @click="remove(item)">Del</button>
+              <div class="admin-task-actions">
+                <div class="admin-task-actions__row">
+                  <button
+                    type="button"
+                    class="secondary admin-copy-button"
+                    :class="{ 'is-copied': copiedTaskId === item.id }"
+                    :title="copyTaskIdLabel(item.id)"
+                    :aria-label="copyTaskIdLabel(item.id)"
+                    @click="copyTaskId(item.id)"
+                  >
+                    <ToolIcon name="copy" :size="16" />
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-topic-button"
+                    :class="item.topic_is_subtopic ? 'admin-topic-button--subtopic' : 'admin-topic-button--missing'"
+                    :title="topicButtonTitle(item)"
+                    :aria-label="topicButtonLabel(item)"
+                    @click="openTopic(item)"
+                  >
+                    Тема
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-status-toggle"
+                    :class="`admin-status-toggle--${item.status}`"
+                    :title="`Следующий статус: ${statusLabel(nextStatus(item.status))}`"
+                    :aria-label="`Статус: ${statusLabel(item.status)}. Нажмите, чтобы переключить на «${statusLabel(nextStatus(item.status))}».`"
+                    @click="cycleItemStatus(item)"
+                  >
+                    {{ statusLabel(item.status) }}
+                  </button>
+                </div>
+                <div class="admin-task-actions__row">
+                  <button @click="edit(item)">Изменить</button>
+                  <button class="secondary" title="Удалить" @click="remove(item)">Del</button>
+                </div>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -1914,6 +2326,177 @@ onMounted(async () => {
           </ul>
         </div>
       </template>
+    </article>
+  </dialog>
+
+  <dialog
+    ref="aiFillDialog"
+    class="review-dialog theory-batch-dialog task-ai-fill-dialog"
+    aria-labelledby="ai-fill-dialog-title"
+    @click.self="closeAIFillDialog"
+    @close="onAIFillDialogClose"
+  >
+    <article>
+      <header class="review-work__head">
+        <div>
+          <h3 id="ai-fill-dialog-title">AI заполнение</h3>
+          <p class="admin-hint">Только черновики под текущими фильтрами списка заданий.</p>
+        </div>
+        <button type="button" class="review-dialog__close" aria-label="Закрыть" @click="closeAIFillDialog">×</button>
+      </header>
+
+      <div class="subtopics-dialog__body">
+        <div v-if="aiFillLoading && !aiFillStats" class="subtopics-dialog__status" aria-live="polite">
+          <p aria-busy="true">Загрузка статистики AI-заполнения...</p>
+        </div>
+
+        <div v-else-if="aiFillError && !aiFillStats" class="subtopics-dialog__status" role="alert">
+          <p class="admin-error">{{ aiFillError }}</p>
+          <button type="button" class="secondary" @click="retryAIFill">Повторить</button>
+        </div>
+
+        <template v-else-if="aiFillStats">
+          <p v-if="aiFillError" class="admin-error" role="alert">{{ aiFillError }}</p>
+
+          <dl class="task-ai-fill-stats" aria-label="Статистика неполных черновиков">
+            <div
+              v-for="row in aiFillStatsRows"
+              :key="row.key"
+              class="task-ai-fill-stat"
+              :class="{ 'task-ai-fill-stat--total': row.key === 'all' }"
+            >
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
+            </div>
+          </dl>
+
+          <p
+            v-if="aiFillAvailable === 0"
+            class="admin-hint subtopics-dialog__status"
+            role="status"
+          >
+            Под текущими фильтрами нет неполных черновиков. Измените фильтры списка и откройте окно снова.
+          </p>
+          <p v-else class="admin-hint">
+            Каждый успешный шаг сохраняется сразу. Ошибка задания не останавливает пакет, системная ошибка AI — останавливает.
+          </p>
+
+          <form class="admin-form task-ai-fill-form" @submit.prevent="startAIFill">
+            <label class="admin-field">
+              Обработать N заданий
+              <input
+                v-model="aiFillLimit"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                :disabled="aiFillRunning || aiFillStarting || aiFillAvailable === 0"
+                :aria-invalid="aiFillLimitValidation ? 'true' : 'false'"
+                aria-describedby="ai-fill-limit-hint ai-fill-limit-error"
+              />
+            </label>
+            <p
+              v-if="aiFillLimitValidation && aiFillAvailable > 0"
+              id="ai-fill-limit-error"
+              class="admin-error"
+              role="alert"
+            >
+              {{ aiFillLimitValidation }}
+            </p>
+            <p id="ai-fill-limit-hint" class="admin-hint">
+              {{ aiFillAvailable > 0 ? `Доступно неполных черновиков: ${aiFillAvailable}. По умолчанию — не больше 10.` : 'Нет доступных заданий для обработки.' }}
+            </p>
+            <div class="admin-actions">
+              <button
+                type="submit"
+                :disabled="aiFillStartDisabled"
+                :aria-busy="aiFillStarting"
+              >
+                {{ aiFillStarting ? 'Запуск...' : 'Запустить заполнение' }}
+              </button>
+              <button
+                v-if="aiFillRunning"
+                type="button"
+                class="secondary"
+                :disabled="aiFillAborting"
+                :aria-busy="aiFillAborting"
+                @click="abortAIFill"
+              >
+                {{ aiFillAborting ? 'Прерывание...' : 'Прервать' }}
+              </button>
+            </div>
+            <p
+              v-if="aiFillStartReason && !aiFillRunning"
+              class="admin-hint"
+              role="status"
+            >{{ aiFillStartReason }}</p>
+            <p v-else-if="aiFillRunning" class="admin-hint" role="status">
+              Запуск уже идёт: дождитесь завершения или нажмите «Прервать».
+            </p>
+          </form>
+
+          <template v-if="aiFillRun">
+            <p class="theory-batch-summary">
+              <span>Обработано {{ aiFillRun.counts.processed }} из {{ aiFillRun.limit }}</span>
+              <span>Успешно: {{ aiFillRun.counts.succeeded }}</span>
+              <span>Ошибок: {{ aiFillRun.counts.failed }}</span>
+              <span>Пропущено: {{ aiFillRun.counts.skipped }}</span>
+            </p>
+            <p
+              v-if="aiFillRun.status === 'running'"
+              class="admin-hint subtopics-dialog__status"
+              aria-busy="true"
+              role="status"
+              aria-live="polite"
+            >
+              Идёт обработка. Окно можно закрыть — пакет продолжится на сервере.
+              <template v-if="aiFillRun.current_task">
+                Текущее задание: {{ aiFillRun.current_task.statement }} ({{ aiFillRun.current_task.task_id }}).
+              </template>
+            </p>
+            <p
+              v-else
+              class="subtopics-dialog__status"
+              :class="aiFillOutcomeClass"
+              role="status"
+              aria-live="polite"
+            >
+              {{ aiFillStatusText }}
+            </p>
+
+            <div
+              ref="aiFillLogRef"
+              class="task-ai-fill-log"
+              role="log"
+              aria-live="polite"
+              aria-label="Журнал AI-заполнения"
+            >
+              <p v-if="!aiFillLog.length" class="admin-hint">Записей пока нет.</p>
+              <ul v-else class="task-ai-fill-log__list">
+                <li
+                  v-for="entry in aiFillLog"
+                  :key="entry.seq"
+                  class="task-ai-fill-log__entry"
+                  :class="`task-ai-fill-log__entry--${entry.kind}`"
+                >
+                  <span class="task-ai-fill-log__time">{{ aiFillLogTime(entry.at) }}</span>
+                  <span
+                    v-if="entry.task_label"
+                    class="task-ai-fill-log__task"
+                    :title="entry.task_id || ''"
+                  >{{ entry.task_label }}</span>
+                  <span class="task-ai-fill-log__message">{{ entry.message }}</span>
+                </li>
+              </ul>
+            </div>
+          </template>
+        </template>
+      </div>
+
+      <footer class="review-dialog__footer">
+        <div class="admin-actions"></div>
+        <button type="button" class="secondary" @click="closeAIFillDialog">Закрыть</button>
+      </footer>
     </article>
   </dialog>
 

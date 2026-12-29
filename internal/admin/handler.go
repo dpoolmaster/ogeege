@@ -96,6 +96,10 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/tasks/solution", h.generateTaskSolution)
 	group.POST("/tasks/solution/illustrations", h.generateTaskSolutionIllustration)
 	group.POST("/tasks/solution/illustrations/confirm", h.confirmTaskSolutionIllustration)
+	group.GET("/tasks/ai-fill/stats", h.getTaskAIFillStats)
+	group.POST("/tasks/ai-fill/start", h.startTaskAIFill)
+	group.GET("/tasks/ai-fill/status", h.getTaskAIFillStatus)
+	group.POST("/tasks/ai-fill/abort", h.abortTaskAIFill)
 	group.GET("/tasks/:id", h.getTask)
 	group.PATCH("/tasks/:id", h.updateTask)
 	group.DELETE("/tasks/:id", h.deleteTask)
@@ -1149,10 +1153,137 @@ func (h *Handler) confirmTheoryIllustration(c *gin.Context) {
 	})
 }
 
+func (h *Handler) getTaskAIFillStats(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := content.TaskFilter{Query: c.Query("query")}
+	if taskID, ok := optionalUUID(c.Query("id")); ok {
+		filter.TaskID = taskID
+	}
+	if examYearID, ok := optionalUUID(c.Query("exam_year_id")); ok {
+		filter.ExamYearID = examYearID
+	}
+	if kimNumberID, ok := optionalUUID(c.Query("kim_number_id")); ok {
+		filter.KimNumberID = kimNumberID
+	}
+	if topicID, ok := optionalUUID(c.Query("topic_id")); ok {
+		filter.TopicID = topicID
+	}
+	if status := parseStatus(c.Query("status")); status != nil {
+		filter.Status = status
+	}
+	stats, err := h.service.TaskAIFillStats(c.Request.Context(), actor, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toTaskAIFillStatsResponse(stats))
+}
+
+func (h *Handler) startTaskAIFill(c *gin.Context) {
+	var req taskAIFillStartRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	filter := content.TaskFilter{Query: req.Query}
+	if strings.TrimSpace(req.TaskID) != "" {
+		value, ok := h.parseUUIDField(c, "id", req.TaskID)
+		if !ok {
+			return
+		}
+		filter.TaskID = &value
+	}
+	if strings.TrimSpace(req.ExamYearID) != "" {
+		value, ok := h.parseUUIDField(c, "exam_year_id", req.ExamYearID)
+		if !ok {
+			return
+		}
+		filter.ExamYearID = &value
+	}
+	if strings.TrimSpace(req.KimNumberID) != "" {
+		value, ok := h.parseUUIDField(c, "kim_number_id", req.KimNumberID)
+		if !ok {
+			return
+		}
+		filter.KimNumberID = &value
+	}
+	if strings.TrimSpace(req.TopicID) != "" {
+		value, ok := h.parseUUIDField(c, "topic_id", req.TopicID)
+		if !ok {
+			return
+		}
+		filter.TopicID = &value
+	}
+	if strings.TrimSpace(req.Status) != "" {
+		status := parseStatus(req.Status)
+		if status == nil {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей",
+				map[string]string{"status": "неизвестный статус"})
+			return
+		}
+		filter.Status = status
+	}
+	view, err := h.service.StartTaskAIFill(c.Request.Context(), actor, filter, req.Limit)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toTaskAIFillStatusResponse(view))
+}
+
+func (h *Handler) getTaskAIFillStatus(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	afterSeq := int64(0)
+	if raw := strings.TrimSpace(c.Query("after_seq")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей",
+				map[string]string{"after_seq": "ожидается неотрицательное целое число"})
+			return
+		}
+		afterSeq = parsed
+	}
+	view, err := h.service.TaskAIFillStatus(c.Request.Context(), actor, afterSeq)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toTaskAIFillStatusResponse(view))
+}
+
+func (h *Handler) abortTaskAIFill(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	view, err := h.service.AbortTaskAIFill(c.Request.Context(), actor)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, toTaskAIFillStatusResponse(view))
+}
+
 func (h *Handler) listTasks(c *gin.Context) {
 	filter := content.TaskFilter{
 		Cursor: parseCursor(c), Limit: parseLimit(c), Query: c.Query("query"),
 		Incomplete: c.Query("incomplete") == "true",
+	}
+	if taskID, ok := optionalUUID(c.Query("id")); ok {
+		filter.TaskID = taskID
 	}
 	if examYearID, ok := optionalUUID(c.Query("exam_year_id")); ok {
 		filter.ExamYearID = examYearID

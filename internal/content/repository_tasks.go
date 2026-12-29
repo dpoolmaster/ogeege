@@ -70,6 +70,31 @@ const taskColumns = `
         WHERE kt.kim_number_id = content.tasks.kim_number_id
           AND ktp.node_type = 'subtopic'
           AND ktp.exam_id = kt_year.exam_id
+    ),
+    COALESCE((
+        SELECT m.error_step
+        FROM content.task_ai_fill_marks m
+        WHERE m.task_id = content.tasks.id
+    ), ''),
+    COALESCE((
+        SELECT m.error_message
+        FROM content.task_ai_fill_marks m
+        WHERE m.task_id = content.tasks.id
+    ), ''),
+    (
+        SELECT m.failed_at
+        FROM content.task_ai_fill_marks m
+        WHERE m.task_id = content.tasks.id
+    ),
+    (
+        SELECT m.kim_changed_at
+        FROM content.task_ai_fill_marks m
+        WHERE m.task_id = content.tasks.id
+    ),
+    (
+        SELECT m.previous_kim_number
+        FROM content.task_ai_fill_marks m
+        WHERE m.task_id = content.tasks.id
     )
 `
 
@@ -122,6 +147,7 @@ const listTasksQuery = `
 SELECT ` + taskColumns + `
 FROM content.tasks
 WHERE ($1::uuid IS NULL OR id > $1)
+  AND ($9::uuid IS NULL OR id = $9)
   AND ($2::uuid IS NULL OR exam_year_id = $2)
   AND ($3::uuid IS NULL OR kim_number_id = $3)
   AND ($4::uuid IS NULL OR topic_id = $4)
@@ -156,6 +182,7 @@ WHERE ($1::uuid IS NULL OR exam_year_id = $1)
   AND ($2::uuid IS NULL OR kim_number_id = $2)
   AND ($3::uuid IS NULL OR topic_id = $3)
   AND ($4::text IS NULL OR status = $4)
+  AND ($7::uuid IS NULL OR id = $7)
   AND ($5::text = ''
       OR statement_md ILIKE '%' || $5 || '%'
       OR EXISTS (
@@ -184,7 +211,7 @@ SELECT ` + taskColumns + `
 FROM content.tasks
 ` + taskFilterPredicates + `
 ORDER BY id
-LIMIT $7 OFFSET $8
+LIMIT $8 OFFSET $9
 `
 
 const countTasksQuery = `
@@ -393,7 +420,7 @@ func (r *PgRepository) ListTasks(ctx context.Context, q db.Querier, filter TaskF
 	rows, err := q.Query(ctx, listTasksQuery,
 		nullableUUID(filter.Cursor), nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
 		nullableUUIDPtr(filter.TopicID), nullableStatus(filter.Status), filter.Query, normalizeLimit(filter.Limit),
-		filter.Incomplete,
+		filter.Incomplete, nullableUUIDPtr(filter.TaskID),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать задания: %w", err)
@@ -411,7 +438,7 @@ func (r *PgRepository) ListTasksPage(ctx context.Context, q db.Querier, filter T
 	rows, err := q.Query(ctx, listTasksPageQuery,
 		nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
 		nullableUUIDPtr(filter.TopicID), nullableStatus(filter.Status), filter.Query,
-		filter.Incomplete, pageSize, offset,
+		filter.Incomplete, nullableUUIDPtr(filter.TaskID), pageSize, offset,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("выбрать страницу заданий: %w", err)
@@ -427,7 +454,7 @@ func (r *PgRepository) CountTasks(ctx context.Context, q db.Querier, filter Task
 	err := q.QueryRow(ctx, countTasksQuery,
 		nullableUUIDPtr(filter.ExamYearID), nullableUUIDPtr(filter.KimNumberID),
 		nullableUUIDPtr(filter.TopicID), nullableStatus(filter.Status), filter.Query,
-		filter.Incomplete,
+		filter.Incomplete, nullableUUIDPtr(filter.TaskID),
 	).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("посчитать задания: %w", err)
@@ -798,6 +825,11 @@ func scanTask(row rowScanner) (*Task, error) {
 		&task.HasPublishedRubric,
 		&task.TopicIsSubtopic,
 		&task.HasKimSubtopics,
+		&task.AIFillErrorStep,
+		&task.AIFillErrorMessage,
+		&task.AIFillFailedAt,
+		&task.KimChangedAt,
+		&task.PreviousKimNumber,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
