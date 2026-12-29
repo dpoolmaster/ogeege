@@ -84,6 +84,8 @@ const form = reactive({
   options: []
 })
 const formAnswerTypeChoice = ref('short')
+const formFilterMode = ref('reset')
+const formAutoClearHint = ref('')
 const reassignDialog = ref(null)
 const reassign = reactive({
   exam_year_id: '',
@@ -359,6 +361,31 @@ function normalizeAnswerType(value) {
   return value === 'extended' ? 'extended' : 'short'
 }
 
+// Индексы связей из раздела «Номера КИМ»: одна и та же запись kim_topics
+// используется для фильтрации в обоих направлениях.
+const kimTopicLinkIndex = computed(() => {
+  const index = new Map()
+  for (const number of kimNumbers.value) {
+    index.set(number.id, new Set((number.topic_links || []).map((link) => link.topic_id)))
+  }
+  return index
+})
+
+const topicKimLinkIndex = computed(() => {
+  const index = new Map()
+  for (const number of kimNumbers.value) {
+    for (const link of number.topic_links || []) {
+      let set = index.get(link.topic_id)
+      if (!set) {
+        set = new Set()
+        index.set(link.topic_id, set)
+      }
+      set.add(number.id)
+    }
+  }
+  return index
+})
+
 const formKimNumbers = computed(() =>
   kimNumbers.value.filter(
     (number) =>
@@ -367,10 +394,19 @@ const formKimNumbers = computed(() =>
   ),
 )
 
+const formKimOptions = computed(() => {
+  if (formFilterMode.value !== 'topic-kim' || !form.topic_id) return formKimNumbers.value
+  const linked = topicKimLinkIndex.value.get(form.topic_id) || new Set()
+  return formKimNumbers.value.filter((number) => linked.has(number.id))
+})
+
 const formKimNumbersEmptyHint = computed(() => {
   if (!form.exam_year_id) return 'Выберите учебный год, чтобы увидеть номера КИМ.'
   if (!formKimNumbers.value.length) {
     return `В выбранном году нет номеров КИМ с типом «${answerTypeLabels[formAnswerTypeChoice.value]}». Создайте номер в разделе «Номера КИМ» или выберите другой тип ответа.`
+  }
+  if (formFilterMode.value === 'topic-kim' && form.topic_id && !formKimOptions.value.length) {
+    return 'У выбранной темы нет связанных номеров КИМ для выбранного года и типа ответа.'
   }
   return ''
 })
@@ -592,6 +628,7 @@ function onFormAnswerTypeChange(event) {
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
+  formAutoClearHint.value = ''
   if (next === 'extended') {
     answerSpec.kind = 'extended'
   } else if (!shortKinds.includes(answerSpec.kind)) {
@@ -604,6 +641,62 @@ const formTopics = computed(() => {
   if (!year) return []
   return topics.value.filter((topic) => topic.exam_id === year.exam_id && topic.node_type !== 'section')
 })
+
+const formTopicOptions = computed(() => {
+  if (formFilterMode.value !== 'kim-topic' || !form.kim_number_id) return formTopics.value
+  const linked = kimTopicLinkIndex.value.get(form.kim_number_id) || new Set()
+  return formTopics.value.filter((topic) => linked.has(topic.id))
+})
+
+const formTopicFilterHint = computed(() => {
+  if (formFilterMode.value !== 'kim-topic' || !form.kim_number_id) return ''
+  if (formTopicOptions.value.length) return ''
+  return 'У выбранного номера КИМ нет связанных тем.'
+})
+
+function isTopicLinkedToKim(kimID, topicID) {
+  return !!kimTopicLinkIndex.value.get(kimID)?.has(topicID)
+}
+
+function isKimLinkedToTopic(topicID, kimID) {
+  return !!topicKimLinkIndex.value.get(topicID)?.has(kimID)
+}
+
+// Очищает зависимое значение фильтрующего режима, если выбранная пара
+// перестала быть связанной через раздел «Номера КИМ».
+function applyTopicKimFilterCompatibility() {
+  if (!form.kim_number_id || !form.topic_id) return
+  if (formFilterMode.value === 'kim-topic') {
+    if (!isTopicLinkedToKim(form.kim_number_id, form.topic_id)) {
+      form.topic_id = ''
+      formAutoClearHint.value = 'Тема сброшена: не связана с выбранным номером КИМ.'
+    }
+  } else if (formFilterMode.value === 'topic-kim') {
+    if (!isKimLinkedToTopic(form.topic_id, form.kim_number_id)) {
+      form.kim_number_id = ''
+      formAutoClearHint.value = 'Номер КИМ сброшен: не связан с выбранной темой.'
+    }
+  }
+}
+
+function onFormKimChange(event) {
+  form.kim_number_id = event.target.value
+  formAutoClearHint.value = ''
+  applyTopicKimFilterCompatibility()
+}
+
+function onFormTopicChange(event) {
+  form.topic_id = event.target.value
+  formAutoClearHint.value = ''
+  applyTopicKimFilterCompatibility()
+}
+
+function onFormFilterModeChange(mode) {
+  formFilterMode.value = mode
+  formAutoClearHint.value = ''
+  if (mode === 'reset') return
+  applyTopicKimFilterCompatibility()
+}
 
 const formTopicIsSubtopic = computed(() => {
   const topic = topics.value.find((item) => item.id === form.topic_id)
@@ -784,6 +877,7 @@ function onFormYearChange() {
   form.topic_id = ''
   formTopicError.value = ''
   formTopicHint.value = ''
+  formAutoClearHint.value = ''
 }
 
 function solutionRequestPayload() {
@@ -901,6 +995,7 @@ async function determineFormTopic() {
   formTopicBusy.value = true
   formTopicError.value = ''
   formTopicHint.value = ''
+  formAutoClearHint.value = ''
   try {
     const data = await api('/admin/tasks/determine-topic', {
       method: 'POST',
@@ -943,6 +1038,8 @@ async function determineFormTopic() {
       formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Назначен КИМ №${data.kim_number}. Тип ответа не изменён: ${answerTypeLabels[expectedAnswerType] || expectedAnswerType}.`
     } else if (form.kim_number_id) {
       formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Выбранный КИМ сохранён; тип ответа не изменён.`
+    } else if (formFilterMode.value === 'topic-kim' && !formKimOptions.value.length) {
+      formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Связанный КИМ не найден: у темы нет связанных номеров КИМ для выбранного года и типа ответа. Смените режим или тип ответа либо выберите номер КИМ вручную.`
     } else {
       formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Связанный КИМ не найден — выберите номер КИМ вручную.`
     }
@@ -1397,16 +1494,33 @@ async function load() {
   }
 }
 
+// loadAllKimNumbers читает номера КИМ по курсору, чтобы связи тем
+// не обрывались на одной странице API.
+async function loadAllKimNumbers() {
+  const items = []
+  let cursor = ''
+  while (true) {
+    const query = new URLSearchParams({ limit: '200' })
+    if (cursor) query.set('cursor', cursor)
+    const data = await api('/admin/kim-numbers?' + query.toString())
+    const page = data.items || []
+    items.push(...page)
+    if (!data.next_cursor) break
+    cursor = data.next_cursor
+  }
+  return items
+}
+
 async function loadRefs() {
   try {
     const [years, numbers, topicList, examList] = await Promise.all([
       api('/admin/exam-years?limit=200'),
-      api('/admin/kim-numbers?limit=200'),
+      loadAllKimNumbers(),
       loadAllTopics(),
       api('/admin/exams?limit=200')
     ])
     examYears.value = years.items || []
-    kimNumbers.value = numbers.items || []
+    kimNumbers.value = numbers
     topics.value = topicList || []
     exams.value = examList.items || []
   } catch (err) {
@@ -1428,6 +1542,8 @@ function openDialog() {
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
+  formFilterMode.value = 'reset'
+  formAutoClearHint.value = ''
   resetSolutionState()
   solutionIllustrationsBusy.value = false
   dialog.value?.showModal()
@@ -2562,12 +2678,13 @@ onBeforeUnmount(() => {
           <label>
             Номер КИМ
             <select
-              v-model="form.kim_number_id"
+              :value="form.kim_number_id"
               required
               :aria-describedby="formKimNumbersEmptyHint ? 'task-form-kim-hint' : undefined"
+              @change="onFormKimChange"
             >
               <option value="" disabled>Выберите номер</option>
-              <option v-for="number in formKimNumbers" :key="number.id" :value="number.id">{{ kimNumberLabels[number.id] }}</option>
+              <option v-for="number in formKimOptions" :key="number.id" :value="number.id">{{ kimNumberLabels[number.id] }}</option>
             </select>
           </label>
           <p v-if="formKimNumbersEmptyHint" id="task-form-kim-hint" class="admin-hint">
@@ -2597,12 +2714,51 @@ onBeforeUnmount(() => {
             <input v-model="form.source_ref" placeholder="Ссылка на источник" />
           </label>
           <div class="admin-field admin-topic-field">
+            <fieldset class="admin-topic-mode">
+              <legend>Режим связи темы и КИМ</legend>
+              <div class="admin-topic-mode__options">
+                <label>
+                  <input
+                    type="radio"
+                    name="task-topic-mode"
+                    value="kim-topic"
+                    :checked="formFilterMode === 'kim-topic'"
+                    @change="onFormFilterModeChange('kim-topic')"
+                  />
+                  КИМ-тема
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="task-topic-mode"
+                    value="topic-kim"
+                    :checked="formFilterMode === 'topic-kim'"
+                    @change="onFormFilterModeChange('topic-kim')"
+                  />
+                  Тема-КИМ
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="task-topic-mode"
+                    value="reset"
+                    :checked="formFilterMode === 'reset'"
+                    @change="onFormFilterModeChange('reset')"
+                  />
+                  Сброс
+                </label>
+              </div>
+            </fieldset>
             <div class="admin-topic-field__row">
               <label class="admin-topic">
                 Тема
-                <select v-model="form.topic_id">
+                <select
+                  :value="form.topic_id"
+                  :aria-describedby="[formTopicFilterHint && 'task-form-topic-filter-hint', formAutoClearHint && 'task-form-topic-clear-hint', topicNotLinkedToKim && 'task-form-topic-link-hint'].filter(Boolean).join(' ') || undefined"
+                  @change="onFormTopicChange"
+                >
                   <option value="">Без темы</option>
-                  <option v-for="topic in formTopics" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
+                  <option v-for="topic in formTopicOptions" :key="topic.id" :value="topic.id">{{ topicOptionLabel(topic) }}</option>
                 </select>
               </label>
               <button
@@ -2626,7 +2782,13 @@ onBeforeUnmount(() => {
             <span v-if="formTopicBusy" class="admin-hint" role="status" aria-live="polite">Запрос к AI выполняется...</span>
             <p v-if="formTopicError" class="admin-error" role="alert">{{ formTopicError }}</p>
             <p v-if="formTopicHint" class="admin-success" role="status">{{ formTopicHint }}</p>
-            <span v-if="topicNotLinkedToKim" class="admin-hint admin-hint--warn">
+            <p v-if="formTopicFilterHint" id="task-form-topic-filter-hint" class="admin-hint">
+              {{ formTopicFilterHint }}
+            </p>
+            <p v-if="formAutoClearHint" id="task-form-topic-clear-hint" class="admin-hint admin-hint--warn" role="status">
+              {{ formAutoClearHint }}
+            </p>
+            <span v-if="topicNotLinkedToKim" id="task-form-topic-link-hint" class="admin-hint admin-hint--warn">
               Тема не связана с выбранным номером КИМ — опубликовать задание не получится.
               Свяжите тему с номером в разделе «Номера КИМ».
             </span>

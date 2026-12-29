@@ -1467,6 +1467,34 @@ body {
   max-width: 100%;
 }
 
+.admin-form fieldset.admin-topic-mode {
+  min-width: 0;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: 0;
+}
+
+.admin-form fieldset.admin-topic-mode legend {
+  margin-bottom: 0.25rem;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.admin-topic-mode__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.admin-form .admin-topic-mode__options label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
 .task-dialog__body .admin-form .admin-topic-field__row {
   display: flex;
   align-items: flex-end;
