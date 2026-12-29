@@ -83,6 +83,7 @@ const form = reactive({
   status: 'draft',
   options: []
 })
+const formAnswerTypeChoice = ref('short')
 const reassignDialog = ref(null)
 const reassign = reactive({
   exam_year_id: '',
@@ -349,33 +350,33 @@ const pageItems = computed(() => {
   return result
 })
 
-const formKimNumbers = computed(() =>
-  kimNumbers.value.filter((number) => number.exam_year_id === form.exam_year_id),
-)
-
 const answerTypeLabels = {
   short: 'Краткий ответ',
   extended: 'Развёрнутый ответ'
 }
 
-const formAnswerType = computed(() => {
-  const number = kimNumbers.value.find((item) => item.id === form.kim_number_id)
-  if (!number) return '—'
-  return answerTypeLabels[number.answer_type] || number.answer_type || '—'
+function normalizeAnswerType(value) {
+  return value === 'extended' ? 'extended' : 'short'
+}
+
+const formKimNumbers = computed(() =>
+  kimNumbers.value.filter(
+    (number) =>
+      number.exam_year_id === form.exam_year_id &&
+      normalizeAnswerType(number.answer_type) === formAnswerTypeChoice.value,
+  ),
+)
+
+const formKimNumbersEmptyHint = computed(() => {
+  if (!form.exam_year_id) return 'Выберите учебный год, чтобы увидеть номера КИМ.'
+  if (!formKimNumbers.value.length) {
+    return `В выбранном году нет номеров КИМ с типом «${answerTypeLabels[formAnswerTypeChoice.value]}». Создайте номер в разделе «Номера КИМ» или выберите другой тип ответа.`
+  }
+  return ''
 })
 
-const formAnswerTypeCode = computed(() => {
-  const number = kimNumbers.value.find((item) => item.id === form.kim_number_id)
-  return number?.answer_type || ''
-})
-
-// Ожидаемый тип ответа при определении темы: выбранный КИМ, а без него —
-// правило совместимости вида проверки (extended требует развёрнутый, остальные — краткий).
-const formDetermineAnswerTypeCode = computed(() => {
-  const number = kimNumbers.value.find((item) => item.id === form.kim_number_id)
-  if (number) return number.answer_type || 'short'
-  return answerSpec.kind === 'extended' ? 'extended' : 'short'
-})
+// Ожидаемый тип ответа при определении темы задаёт выбор формы.
+const formDetermineAnswerTypeCode = computed(() => formAnswerTypeChoice.value)
 
 const formDetermineAnswerTypeLabel = computed(
   () => answerTypeLabels[formDetermineAnswerTypeCode.value] || formDetermineAnswerTypeCode.value,
@@ -432,7 +433,7 @@ const answerSpec = reactive({
 const unknownKeys = ref({})
 
 const kindOptions = computed(() => {
-  const options = formAnswerTypeCode.value === 'extended' ? ['extended'] : [...shortKinds]
+  const options = formAnswerTypeChoice.value === 'extended' ? ['extended'] : [...shortKinds]
   if (answerSpec.kind && !options.includes(answerSpec.kind)) {
     options.push(answerSpec.kind)
   }
@@ -440,7 +441,7 @@ const kindOptions = computed(() => {
 })
 
 const kindSelectDisabled = computed(
-  () => !form.kim_number_id || formAnswerTypeCode.value === 'extended',
+  () => !form.kim_number_id || formAnswerTypeChoice.value === 'extended',
 )
 
 const unknownKeyList = computed(() => Object.keys(unknownKeys.value))
@@ -574,13 +575,29 @@ function buildAnswerSpec() {
   return result
 }
 
-watch(formAnswerTypeCode, (type) => {
-  if (type === 'extended') {
+function onFormAnswerTypeChange(event) {
+  const next = normalizeAnswerType(event.target.value)
+  if (next === formAnswerTypeChoice.value) return
+  if (answerSpec.kind === 'choice' && next === 'extended') {
+    if (!window.confirm('Переключение с типа «Выбор варианта» удалит варианты ответа. Продолжить?')) {
+      event.target.value = formAnswerTypeChoice.value
+      return
+    }
+    form.options = []
+  }
+  formAnswerTypeChoice.value = next
+  form.kim_number_id = ''
+  form.topic_id = ''
+  formTopicRequestSeq += 1
+  formTopicBusy.value = false
+  formTopicError.value = ''
+  formTopicHint.value = ''
+  if (next === 'extended') {
     answerSpec.kind = 'extended'
-  } else if (type === 'short' && !shortKinds.includes(answerSpec.kind) && answerSpec.kind !== 'extended') {
+  } else if (!shortKinds.includes(answerSpec.kind)) {
     answerSpec.kind = 'number'
   }
-})
+}
 
 const formTopics = computed(() => {
   const year = examYears.value.find((item) => item.id === form.exam_year_id)
@@ -902,7 +919,8 @@ async function determineFormTopic() {
       form.exam_year_id !== yearID ||
       form.statement_md !== statement ||
       form.kim_number_id !== kimID ||
-      answerSpec.kind !== answerKind
+      answerSpec.kind !== answerKind ||
+      formAnswerTypeChoice.value !== expectedAnswerType
     ) {
       return
     }
@@ -934,7 +952,8 @@ async function determineFormTopic() {
       form.exam_year_id !== yearID ||
       form.statement_md !== statement ||
       form.kim_number_id !== kimID ||
-      answerSpec.kind !== answerKind
+      answerSpec.kind !== answerKind ||
+      formAnswerTypeChoice.value !== expectedAnswerType
     ) {
       return
     }
@@ -1573,6 +1592,10 @@ function edit(item) {
   requestedTaskId.value = item.id
   syncTaskIdQuery(item.id)
   form.exam_year_id = item.exam_year_id
+  const kimNumber = kimNumbers.value.find((number) => number.id === item.kim_number_id)
+  formAnswerTypeChoice.value = kimNumber
+    ? normalizeAnswerType(kimNumber.answer_type)
+    : normalizeAnswerType(answerKind(item) === 'extended' ? 'extended' : 'short')
   form.kim_number_id = item.kim_number_id
   form.topic_id = item.topic_id || ''
   form.difficulty = item.difficulty
@@ -1618,6 +1641,12 @@ function resetForm() {
   resetOptionState()
   resetHistory()
   editingId.value = ''
+  formAnswerTypeChoice.value = 'short'
+  const inheritedKim = kimNumbers.value.find((number) => number.id === form.kim_number_id)
+  if (inheritedKim && normalizeAnswerType(inheritedKim.answer_type) !== 'short') {
+    form.kim_number_id = ''
+    form.topic_id = ''
+  }
   form.statement_md = ''
   resetAnswerSpec()
   form.answer_display = '1'
@@ -2532,11 +2561,18 @@ onBeforeUnmount(() => {
           </label>
           <label>
             Номер КИМ
-            <select v-model="form.kim_number_id" required>
+            <select
+              v-model="form.kim_number_id"
+              required
+              :aria-describedby="formKimNumbersEmptyHint ? 'task-form-kim-hint' : undefined"
+            >
               <option value="" disabled>Выберите номер</option>
               <option v-for="number in formKimNumbers" :key="number.id" :value="number.id">{{ kimNumberLabels[number.id] }}</option>
             </select>
           </label>
+          <p v-if="formKimNumbersEmptyHint" id="task-form-kim-hint" class="admin-hint">
+            {{ formKimNumbersEmptyHint }}
+          </p>
           <label>
             Сложность
             <select v-model="form.difficulty">
@@ -2547,7 +2583,10 @@ onBeforeUnmount(() => {
           </label>
           <label>
             Тип ответа КИМ
-            <input :value="formAnswerType" readonly />
+            <select :value="formAnswerTypeChoice" @change="onFormAnswerTypeChange">
+              <option value="short">{{ answerTypeLabels.short }}</option>
+              <option value="extended">{{ answerTypeLabels.extended }}</option>
+            </select>
           </label>
           <label>
             Источник
@@ -2695,12 +2734,12 @@ onBeforeUnmount(() => {
               </select>
             </label>
             <p v-if="!form.kim_number_id" class="admin-hint">
-              Сначала выберите номер КИМ — от его типа ответа зависит доступный вид проверки.
+              Сначала выберите номер КИМ, чтобы настроить правило проверки ответа.
             </p>
             <p v-else-if="kindSelectDisabled" class="admin-hint">
               Для развёрнутого ответа используется только тип extended.
             </p>
-            <p v-if="formAnswerTypeCode === 'short' && answerSpec.kind === 'extended'" class="answer-spec__warning" role="status">
+            <p v-if="formAnswerTypeChoice === 'short' && answerSpec.kind === 'extended'" class="answer-spec__warning" role="status">
               У номера КИМ краткий ответ, но задание настроено как развёрнутое. Проверьте номер КИМ или тип проверки.
             </p>
             <p v-if="unknownKeyList.length" class="answer-spec__warning" role="status">

@@ -22,7 +22,9 @@ type sequenceClock struct {
 }
 
 func newSequenceClock() *sequenceClock {
-	return &sequenceClock{current: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)}
+	// Наносекунды в моменте времени проверяют совпадение UpdatedAt после
+	// записи в PostgreSQL с точностью до микросекунд.
+	return &sequenceClock{current: time.Date(2026, 12, 20, 10, 0, 0, 123456789, time.UTC)}
 }
 
 func (c *sequenceClock) Now() time.Time {

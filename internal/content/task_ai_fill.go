@@ -203,7 +203,10 @@ func (s *Service) ApplyTaskAIFillStep(
 			return nil
 		}
 
-		now := s.clock.Now()
+		// PostgreSQL хранит timestamptz с точностью до микросекунд, а pgx
+		// обрезает наносекунды при записи; без обрезки возвращённый UpdatedAt
+		// не совпадёт с прочитанным из БД на следующем шаге.
+		now := s.clock.Now().Truncate(time.Microsecond)
 		next.UpdatedAt = now
 		next.Version = task.Version
 		if err := s.repo.UpdateTask(ctx, q, &next); err != nil {
