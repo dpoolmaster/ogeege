@@ -126,7 +126,7 @@ func taskTopicFormCompatibleTopicIDs(topics []Topic, linkedTopicIDs map[uuid.UUI
 // SetTaskTopic сохраняет тему задания после серверной проверки. Для
 // опубликованного задания предыдущая версия сохраняется в истории, а версия
 // увеличивается; остальные поля задания не перезаписываются.
-func (s *Service) SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (*Task, error) {
+func (s *Service) SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID, actor *TaskChangeActor) (*Task, error) {
 	now := s.clock.Now()
 	var updated Task
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
@@ -196,7 +196,7 @@ func (s *Service) SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (
 		updated.Version = newVersion
 		updated.UpdatedAt = now
 
-		return nil
+		return recordTaskChange(ctx, s.repo, q, *task, updated, TaskChangeTopicAccept, actor, now)
 	}); err != nil {
 		return nil, err
 	}

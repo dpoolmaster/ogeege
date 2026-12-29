@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -104,6 +105,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/tasks/:id/determine-topic", h.determineTaskTopic)
 	group.PUT("/tasks/:id/topic", h.acceptTaskTopic)
 	group.GET("/tasks/:id/versions", h.listTaskVersions)
+	group.GET("/tasks/:id/changes", h.listTaskChanges)
 	group.GET("/tasks/:id/attachments", h.listTaskAttachments)
 	group.POST("/tasks/:id/attachments", h.uploadTaskAttachment)
 
@@ -1619,6 +1621,33 @@ func (h *Handler) listTaskVersions(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": toTaskVersionResponses(versions)})
+}
+
+func (h *Handler) listTaskChanges(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	cursor, ok := parseTaskChangeCursor(c)
+	if !ok {
+		return
+	}
+	limit := parseTaskChangesLimit(c)
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	items, err := h.service.ListTaskChanges(c.Request.Context(), actor, id, cursor, limit)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	var next any
+	if len(items) > 0 && len(items) == limit {
+		last := items[len(items)-1]
+		next = encodeTaskChangeCursor(content.TaskChangeCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+	}
+	c.JSON(http.StatusOK, gin.H{"items": toTaskChangeResponses(items), "next_cursor": next})
 }
 
 func (h *Handler) listTaskAttachments(c *gin.Context) {
@@ -3171,6 +3200,61 @@ func parseCursor(c *gin.Context) uuid.UUID {
 	}
 
 	return id
+}
+
+func parseTaskChangesLimit(c *gin.Context) int {
+	const (
+		defaultLimit = 10
+		maxLimit     = 100
+	)
+	value := strings.TrimSpace(c.Query("limit"))
+	if value == "" {
+		return defaultLimit
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit <= 0 {
+		return defaultLimit
+	}
+	if limit > maxLimit {
+		return maxLimit
+	}
+
+	return limit
+}
+
+func encodeTaskChangeCursor(cursor content.TaskChangeCursor) string {
+	raw := strconv.FormatInt(cursor.CreatedAt.UTC().UnixNano(), 10) + "|" + cursor.ID.String()
+
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func parseTaskChangeCursor(c *gin.Context) (*content.TaskChangeCursor, bool) {
+	raw := strings.TrimSpace(c.Query("cursor"))
+	if raw == "" {
+		return nil, true
+	}
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+	parts := strings.Split(string(data), "|")
+	if len(parts) != 2 {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+	nanoseconds, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+	id, err := uuid.Parse(parts[1])
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+
+	return &content.TaskChangeCursor{CreatedAt: time.Unix(0, nanoseconds).UTC(), ID: id}, true
 }
 
 func parseLimit(c *gin.Context) int {

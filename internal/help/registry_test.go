@@ -52,7 +52,7 @@ func TestRegistryCompleteness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("прочитать справку заданий: %v", err)
 	}
-	for _, fragment := range []string{"Описание изображения", "alt", "внешние URL"} {
+	for _, fragment := range []string{"Описание изображения", "alt", "внешние URL", "История изменений", "Было", "Стало", "Показать ещё", "автор недоступен"} {
 		if !strings.Contains(string(tasksDoc), fragment) {
 			t.Fatalf("справка заданий не описывает %q", fragment)
 		}

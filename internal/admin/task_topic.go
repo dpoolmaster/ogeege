@@ -619,7 +619,7 @@ func (s *Service) AcceptTaskTopic(ctx context.Context, actor Actor, taskID, topi
 		s.recordAudit(ctx, actor, "accept_task_topic", "task", &taskID, nil, audit)
 	}()
 
-	task, err = s.content.SetTaskTopic(ctx, taskID, topicID)
+	task, err = s.content.SetTaskTopic(ctx, taskID, topicID, taskChangeActor(actor))
 	if err != nil {
 		return nil, err
 	}

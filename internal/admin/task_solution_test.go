@@ -50,7 +50,7 @@ func (f *taskSolutionTestContent) CreateTask(_ context.Context, _ content.TaskIn
 	return &content.Task{ID: uuid.Must(uuid.NewV7())}, nil
 }
 
-func (f *taskSolutionTestContent) UpdateTask(_ context.Context, _ uuid.UUID, _ content.TaskInput) (*content.Task, error) {
+func (f *taskSolutionTestContent) UpdateTask(_ context.Context, _ uuid.UUID, _ content.TaskInput, _ *content.TaskChangeActor) (*content.Task, error) {
 	f.updateCalls++
 	return &content.Task{ID: uuid.Must(uuid.NewV7())}, nil
 }

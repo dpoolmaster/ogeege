@@ -14,7 +14,7 @@ import (
 const reassignPageSize = 200
 
 // ReassignTasksTopic переназначает тему набора заданий одной операцией.
-func (s *Service) ReassignTasksTopic(ctx context.Context, in ReassignTasksInput) (*ReassignTasksResult, error) {
+func (s *Service) ReassignTasksTopic(ctx context.Context, in ReassignTasksInput, actor *TaskChangeActor) (*ReassignTasksResult, error) {
 	target, err := s.repo.GetTopic(ctx, s.db, in.TargetTopicID)
 	if err != nil {
 		return nil, invalid("target_topic_id", "тема назначения не найдена")
@@ -102,6 +102,9 @@ func (s *Service) ReassignTasksTopic(ctx context.Context, in ReassignTasksInput)
 				}
 			}
 			if err := s.repo.UpdateTask(ctx, q, &update.updated); err != nil {
+				return err
+			}
+			if err := recordTaskChange(ctx, s.repo, q, update.task, update.updated, TaskChangeTopicReassign, actor, now); err != nil {
 				return err
 			}
 		}

@@ -46,6 +46,10 @@ func (r *referenceRepo) ReplaceTaskOptions(context.Context, db.Querier, uuid.UUI
 	return nil
 }
 
+func (r *referenceRepo) ListTaskOptions(context.Context, db.Querier, uuid.UUID) ([]TaskOption, error) {
+	return nil, nil
+}
+
 func (r *referenceRepo) GetTask(_ context.Context, _ db.Querier, id uuid.UUID) (*Task, error) {
 	if r.task == nil || r.task.ID != id {
 		return nil, ErrNotFound
@@ -96,7 +100,7 @@ func TestShortAnswerReferenceSolutionSaveVersionAndImport(t *testing.T) {
 	repo.task = &published
 	nextInput := input
 	nextInput.ReferenceSolutionMD = "## Новое решение\n\nОтвет: $2$."
-	updated, err := service.UpdateTask(ctx, published.ID, nextInput)
+	updated, err := service.UpdateTask(ctx, published.ID, nextInput, nil)
 	if err != nil {
 		t.Fatalf("обновить опубликованное задание: %v", err)
 	}

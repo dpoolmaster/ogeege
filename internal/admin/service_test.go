@@ -29,9 +29,21 @@ type fakeContent struct {
 	reassigned  *content.ReassignTasksInput
 	transferred *content.KimTopicTransferInput
 	attachment  *content.TaskAttachment
+
+	taskChanges       []content.TaskChange
+	lastChangesTaskID uuid.UUID
+	lastChangesCursor *content.TaskChangeCursor
+	lastChangesLimit  int
 }
 
-func (f *fakeContent) ReassignTasksTopic(_ context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error) {
+func (f *fakeContent) ListTaskChanges(_ context.Context, taskID uuid.UUID, cursor *content.TaskChangeCursor, limit int) ([]content.TaskChange, error) {
+	f.lastChangesTaskID = taskID
+	f.lastChangesCursor = cursor
+	f.lastChangesLimit = limit
+	return f.taskChanges, nil
+}
+
+func (f *fakeContent) ReassignTasksTopic(_ context.Context, in content.ReassignTasksInput, _ *content.TaskChangeActor) (*content.ReassignTasksResult, error) {
 	f.reassigned = &in
 	return &content.ReassignTasksResult{Updated: 2, Skipped: 1}, nil
 }

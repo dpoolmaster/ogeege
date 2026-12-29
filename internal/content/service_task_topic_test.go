@@ -460,7 +460,7 @@ func TestSetTaskTopicDraftAndPublished(t *testing.T) {
 		repo := build(StatusDraft, 1)
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-		task, err := service.SetTaskTopic(context.Background(), taskID, newTopicID)
+		task, err := service.SetTaskTopic(context.Background(), taskID, newTopicID, nil)
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -476,7 +476,7 @@ func TestSetTaskTopicDraftAndPublished(t *testing.T) {
 		repo := build(StatusPublished, 3)
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-		task, err := service.SetTaskTopic(context.Background(), taskID, newTopicID)
+		task, err := service.SetTaskTopic(context.Background(), taskID, newTopicID, nil)
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -531,7 +531,7 @@ func TestSetTaskTopicRejectsInvalidTopic(t *testing.T) {
 			}
 			service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-			_, err := service.SetTaskTopic(context.Background(), taskID, target)
+			_, err := service.SetTaskTopic(context.Background(), taskID, target, nil)
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) || validationErr.Field != "topic_id" {
 				t.Fatalf("ошибка = %v, ожидалась ошибка валидации topic_id", err)
@@ -546,7 +546,7 @@ func TestSetTaskTopicRejectsInvalidTopic(t *testing.T) {
 func TestSetTaskTopicMissingTask(t *testing.T) {
 	service := NewService(newTaskTopicRepo(), nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-	_, err := service.SetTaskTopic(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
+	_, err := service.SetTaskTopic(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), nil)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ошибка = %v, ожидалась ErrNotFound", err)
 	}

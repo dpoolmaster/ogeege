@@ -97,7 +97,7 @@ func TestEnsureVariantIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("создать задание: %v", err)
 		}
-		if _, err := service.PublishTask(ctx, task.ID); err != nil {
+		if _, err := service.PublishTask(ctx, task.ID, nil); err != nil {
 			t.Fatalf("опубликовать задание: %v", err)
 		}
 		if firstTaskID == uuid.Nil {

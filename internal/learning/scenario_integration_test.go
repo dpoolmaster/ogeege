@@ -89,7 +89,7 @@ func TestSubtopicScenarioIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать задание: %v", err)
 	}
-	if _, err := contentService.PublishTask(ctx, task.ID); err != nil {
+	if _, err := contentService.PublishTask(ctx, task.ID, nil); err != nil {
 		t.Fatalf("опубликовать задание: %v", err)
 	}
 
@@ -105,7 +105,7 @@ func TestSubtopicScenarioIntegration(t *testing.T) {
 	}
 	if _, err := contentService.ReassignTasksTopic(ctx, content.ReassignTasksInput{
 		Filter: content.TaskFilter{ExamYearID: &year.ID, TopicID: &topic.ID}, TargetTopicID: subtopic.ID,
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("переназначить задание: %v", err)
 	}
 

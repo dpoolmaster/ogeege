@@ -12,8 +12,34 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 63 {
-		t.Fatalf("версия = %d, ожидалась 63", version)
+	if version != 64 {
+		t.Fatalf("версия = %d, ожидалась 64", version)
+	}
+}
+
+func TestTaskChangesMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000064_content_task_changes.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"CREATE TABLE content.task_changes",
+		"task_id    uuid NOT NULL REFERENCES content.tasks (id) ON DELETE CASCADE",
+		"actor_id   uuid NOT NULL",
+		"actor_role text NOT NULL",
+		"changes    jsonb NOT NULL",
+		"ON content.task_changes (task_id, created_at DESC, id DESC)",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000064_content_task_changes.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DROP TABLE IF EXISTS content.task_changes") {
+		t.Fatalf("DOWN-миграция не удаляет таблицу: %s", down)
 	}
 }
 
@@ -262,6 +288,7 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "ai-generate-task-solution-template", file: "000059_ai_generate_task_solution_template.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "ai-model-supports-images", file: "000060_ai_model_supports_images.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "ai-generate-task-solution-images-template", file: "000061_ai_generate_task_solution_images_template.up.sql", allowed: map[string]bool{"ai": true}},
+		{name: "content-task-changes", file: "000064_content_task_changes.up.sql", allowed: map[string]bool{"content": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

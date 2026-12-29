@@ -107,6 +107,8 @@ type Repository interface {
 	ListTaskAttachments(ctx context.Context, q db.Querier, taskID uuid.UUID) ([]TaskAttachment, error)
 	ListTaskOptions(ctx context.Context, q db.Querier, taskID uuid.UUID) ([]TaskOption, error)
 	ReplaceTaskOptions(ctx context.Context, q db.Querier, taskID uuid.UUID, options []TaskOption) error
+	InsertTaskChange(ctx context.Context, q db.Querier, change *TaskChange) error
+	ListTaskChanges(ctx context.Context, q db.Querier, taskID uuid.UUID, cursor *TaskChangeCursor, limit int) ([]TaskChange, error)
 
 	CreateVariant(ctx context.Context, q db.Querier, variant *Variant) error
 	GetVariant(ctx context.Context, q db.Querier, id uuid.UUID) (*Variant, error)

@@ -549,6 +549,23 @@ type taskVersionResponse struct {
 	CreatedAt           time.Time       `json:"created_at"`
 }
 
+type taskChangeFieldResponse struct {
+	Field  string `json:"field"`
+	Label  string `json:"label"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type taskChangeResponse struct {
+	ID         uuid.UUID                 `json:"id"`
+	CreatedAt  time.Time                 `json:"created_at"`
+	Action     string                    `json:"action"`
+	ActorID    uuid.UUID                 `json:"actor_id"`
+	ActorRole  string                    `json:"actor_role"`
+	ActorEmail string                    `json:"actor_email"`
+	Changes    []taskChangeFieldResponse `json:"changes"`
+}
+
 type taskAttachmentResponse struct {
 	ID         uuid.UUID `json:"id"`
 	TaskID     uuid.UUID `json:"task_id"`
@@ -884,6 +901,25 @@ func toTaskVersionResponses(versions []content.TaskVersion) []taskVersionRespons
 			KimNumberID: version.KimNumberID, TopicID: version.TopicID, Source: version.Source,
 			SourceRef: version.SourceRef, CreatedAt: version.CreatedAt,
 		})
+	}
+
+	return response
+}
+
+func toTaskChangeResponses(changes []TaskChange) []taskChangeResponse {
+	response := make([]taskChangeResponse, 0, len(changes))
+	for _, change := range changes {
+		item := taskChangeResponse{
+			ID: change.ID, CreatedAt: change.CreatedAt, Action: change.Action,
+			ActorID: change.ActorID, ActorRole: change.ActorRole, ActorEmail: change.ActorEmail,
+			Changes: make([]taskChangeFieldResponse, 0, len(change.Changes)),
+		}
+		for _, field := range change.Changes {
+			item.Changes = append(item.Changes, taskChangeFieldResponse{
+				Field: field.Field, Label: field.Label, Before: field.Before, After: field.After,
+			})
+		}
+		response = append(response, item)
 	}
 
 	return response

@@ -68,44 +68,51 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 	return task, nil
 }
 
-// UpdateTask изменяет задание, сохраняя версию опубликованного задания.
-func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*Task, error) {
-	task, err := s.repo.GetTask(ctx, s.db, id)
-	if err != nil {
-		return nil, err
-	}
-
+// UpdateTask изменяет задание, сохраняя версию опубликованного задания и
+// записывая человекочитаемую дельту в журнал изменений в той же транзакции.
+func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput, actor *TaskChangeActor) (*Task, error) {
 	now := s.clock.Now()
-	updated := *task
-	updated.KimNumberID = in.KimNumberID
-	updated.TopicID = in.TopicID
-	updated.KesElementID = in.KesElementID
-	updated.Difficulty = in.Difficulty
-	updated.StatementMD = strings.TrimSpace(in.StatementMD)
-	updated.StatementRaw = strings.TrimSpace(in.StatementRaw)
-	updated.AnswerSpec = in.AnswerSpec
-	updated.AnswerDisplay = strings.TrimSpace(in.AnswerDisplay)
-	updated.ReferenceSolutionMD = strings.TrimSpace(in.ReferenceSolutionMD)
-	updated.Source = strings.TrimSpace(in.Source)
-	updated.SourceRef = strings.TrimSpace(in.SourceRef)
-	updated.ContentHash = TaskContentHash(in.StatementMD, in.Options)
-	updated.UpdatedAt = now
-	options, err := buildTaskOptions(task.ID, in.Options)
-	if err != nil {
-		return nil, err
-	}
-	updated.Options = options
-
-	var versionID uuid.UUID
-	if task.Status == StatusPublished {
-		versionID, err = ids.New()
-		if err != nil {
-			return nil, err
-		}
-		updated.Version = task.Version + 1
-	}
-
+	var updated Task
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		task, err := s.repo.GetTask(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		oldOptions, err := s.repo.ListTaskOptions(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		task.Options = oldOptions
+
+		updated = *task
+		updated.KimNumberID = in.KimNumberID
+		updated.TopicID = in.TopicID
+		updated.KesElementID = in.KesElementID
+		updated.Difficulty = in.Difficulty
+		updated.StatementMD = strings.TrimSpace(in.StatementMD)
+		updated.StatementRaw = strings.TrimSpace(in.StatementRaw)
+		updated.AnswerSpec = in.AnswerSpec
+		updated.AnswerDisplay = strings.TrimSpace(in.AnswerDisplay)
+		updated.ReferenceSolutionMD = strings.TrimSpace(in.ReferenceSolutionMD)
+		updated.Source = strings.TrimSpace(in.Source)
+		updated.SourceRef = strings.TrimSpace(in.SourceRef)
+		updated.ContentHash = TaskContentHash(in.StatementMD, in.Options)
+		updated.UpdatedAt = now
+		options, err := buildTaskOptions(task.ID, in.Options)
+		if err != nil {
+			return err
+		}
+		updated.Options = options
+
+		var versionID uuid.UUID
+		if task.Status == StatusPublished {
+			versionID, err = ids.New()
+			if err != nil {
+				return err
+			}
+			updated.Version = task.Version + 1
+		}
+
 		if err := s.repo.LockKimNumber(ctx, q, in.KimNumberID); err != nil {
 			return err
 		}
@@ -136,8 +143,11 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput) (*
 		if err := s.repo.UpdateTask(ctx, q, &updated); err != nil {
 			return err
 		}
+		if err := s.repo.ReplaceTaskOptions(ctx, q, task.ID, options); err != nil {
+			return err
+		}
 
-		return s.repo.ReplaceTaskOptions(ctx, q, task.ID, options)
+		return recordTaskChange(ctx, s.repo, q, *task, updated, TaskChangeUpdate, actor, now)
 	}); err != nil {
 		return nil, err
 	}
@@ -263,71 +273,93 @@ func (s *Service) ListDemoTasks(ctx context.Context, examYearID uuid.UUID, limit
 }
 
 // PublishTask публикует задание после проверки.
-func (s *Service) PublishTask(ctx context.Context, id uuid.UUID) (*Task, error) {
-	task, err := s.repo.GetTask(ctx, s.db, id)
-	if err != nil {
-		return nil, err
-	}
-	options, err := s.repo.ListTaskOptions(ctx, s.db, id)
-	if err != nil {
-		return nil, err
-	}
-	task.Options = options
-	in := TaskInput{
-		ExamYearID:          task.ExamYearID,
-		KimNumberID:         task.KimNumberID,
-		TopicID:             task.TopicID,
-		KesElementID:        task.KesElementID,
-		Difficulty:          task.Difficulty,
-		StatementMD:         task.StatementMD,
-		AnswerSpec:          task.AnswerSpec,
-		AnswerDisplay:       task.AnswerDisplay,
-		ReferenceSolutionMD: task.ReferenceSolutionMD,
-		Source:              task.Source,
-		SourceRef:           task.SourceRef,
-		CreatedBy:           task.CreatedBy,
-		Options:             taskOptionsInput(task.Options),
-	}
+func (s *Service) PublishTask(ctx context.Context, id uuid.UUID, actor *TaskChangeActor) (*Task, error) {
 	now := s.clock.Now()
+	var updated Task
 	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		task, err := s.repo.GetTask(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		options, err := s.repo.ListTaskOptions(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		task.Options = options
+		in := TaskInput{
+			ExamYearID:          task.ExamYearID,
+			KimNumberID:         task.KimNumberID,
+			TopicID:             task.TopicID,
+			KesElementID:        task.KesElementID,
+			Difficulty:          task.Difficulty,
+			StatementMD:         task.StatementMD,
+			AnswerSpec:          task.AnswerSpec,
+			AnswerDisplay:       task.AnswerDisplay,
+			ReferenceSolutionMD: task.ReferenceSolutionMD,
+			Source:              task.Source,
+			SourceRef:           task.SourceRef,
+			CreatedBy:           task.CreatedBy,
+			Options:             taskOptionsInput(task.Options),
+		}
 		if err := s.repo.LockKimNumber(ctx, q, task.KimNumberID); err != nil {
 			return err
 		}
 		if err := s.validateTask(ctx, q, in, true); err != nil {
 			return err
 		}
+		if err := s.repo.SetTaskStatus(ctx, q, id, StatusPublished, true, now); err != nil {
+			return err
+		}
 
-		return s.repo.SetTaskStatus(ctx, q, id, StatusPublished, true, now)
+		next := *task
+		next.Status = StatusPublished
+		next.IsPublic = true
+		next.UpdatedAt = now
+		if err := recordTaskChange(ctx, s.repo, q, *task, next, TaskChangePublish, actor, now); err != nil {
+			return err
+		}
+		updated = next
+
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	task.Status = StatusPublished
-	task.IsPublic = true
-	task.UpdatedAt = now
 
-	return task, nil
+	return &updated, nil
 }
 
-// ArchiveTask переводит задание в архив.
-func (s *Service) ArchiveTask(ctx context.Context, id uuid.UUID) (*Task, error) {
-	task, err := s.repo.GetTask(ctx, s.db, id)
-	if err != nil {
-		return nil, err
-	}
-
+// ArchiveTask переводит задание в архив, фиксируя смену статуса в журнале.
+func (s *Service) ArchiveTask(ctx context.Context, id uuid.UUID, actor *TaskChangeActor) (*Task, error) {
 	now := s.clock.Now()
-	if err := s.repo.SetTaskStatus(ctx, s.db, id, StatusArchived, false, now); err != nil {
+	var updated Task
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		task, err := s.repo.GetTask(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := s.repo.SetTaskStatus(ctx, q, id, StatusArchived, false, now); err != nil {
+			return err
+		}
+
+		next := *task
+		next.Status = StatusArchived
+		next.IsPublic = false
+		next.UpdatedAt = now
+		if err := recordTaskChange(ctx, s.repo, q, *task, next, TaskChangeArchive, actor, now); err != nil {
+			return err
+		}
+		updated = next
+
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	task.Status = StatusArchived
-	task.IsPublic = false
-	task.UpdatedAt = now
 
-	return task, nil
+	return &updated, nil
 }
 
 // DraftTask возвращает задание в черновик, снимая его с публикации.
-func (s *Service) DraftTask(ctx context.Context, id uuid.UUID) (*Task, error) {
+func (s *Service) DraftTask(ctx context.Context, id uuid.UUID, actor *TaskChangeActor) (*Task, error) {
 	task, err := s.repo.GetTask(ctx, s.db, id)
 	if err != nil {
 		return nil, err
@@ -352,14 +384,31 @@ func (s *Service) DraftTask(ctx context.Context, id uuid.UUID) (*Task, error) {
 	}
 
 	now := s.clock.Now()
-	if err := s.repo.SetTaskStatus(ctx, s.db, id, StatusDraft, false, now); err != nil {
+	var updated Task
+	if err := s.tx.WithTx(ctx, func(q db.Querier) error {
+		current, err := s.repo.GetTask(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := s.repo.SetTaskStatus(ctx, q, id, StatusDraft, false, now); err != nil {
+			return err
+		}
+
+		next := *current
+		next.Status = StatusDraft
+		next.IsPublic = false
+		next.UpdatedAt = now
+		if err := recordTaskChange(ctx, s.repo, q, *current, next, TaskChangeDraft, actor, now); err != nil {
+			return err
+		}
+		updated = next
+
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	task.Status = StatusDraft
-	task.IsPublic = false
-	task.UpdatedAt = now
 
-	return task, nil
+	return &updated, nil
 }
 
 // DeleteTask удаляет черновик задания.
@@ -417,6 +466,11 @@ func taskDeleteConflictMessage(status Status) string {
 // ListTaskVersions возвращает историю версий задания.
 func (s *Service) ListTaskVersions(ctx context.Context, taskID uuid.UUID) ([]TaskVersion, error) {
 	return s.repo.ListTaskVersions(ctx, s.db, taskID)
+}
+
+// ListTaskChanges возвращает страницу журнала изменений задания от новых к старым.
+func (s *Service) ListTaskChanges(ctx context.Context, taskID uuid.UUID, cursor *TaskChangeCursor, limit int) ([]TaskChange, error) {
+	return s.repo.ListTaskChanges(ctx, s.db, taskID, cursor, limit)
 }
 
 // AddTaskAttachment сохраняет изображение задания.

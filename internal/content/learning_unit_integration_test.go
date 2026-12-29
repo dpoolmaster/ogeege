@@ -43,7 +43,7 @@ func newIntegrationService(t *testing.T) (*Service, context.Context, func()) {
 func publishNumberTask(t *testing.T, ctx context.Context, service *Service, yearID, kimID, topicID uuid.UUID, statement string) *Task {
 	t.Helper()
 	task := createTask(t, ctx, service, yearID, kimID, topicID, statement)
-	published, err := service.PublishTask(ctx, task.ID)
+	published, err := service.PublishTask(ctx, task.ID, nil)
 	if err != nil {
 		t.Fatalf("опубликовать задание: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestListLearningUnitsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать задание части 2: %v", err)
 	}
-	if _, err := service.PublishTask(ctx, extended.ID); err != nil {
+	if _, err := service.PublishTask(ctx, extended.ID, nil); err != nil {
 		t.Fatalf("опубликовать задание части 2: %v", err)
 	}
 
@@ -291,7 +291,7 @@ func TestReassignTasksTopicIntegration(t *testing.T) {
 	result, err := service.ReassignTasksTopic(ctx, ReassignTasksInput{
 		Filter:        TaskFilter{ExamYearID: &year.ID, TopicID: &topic.ID},
 		TargetTopicID: subtopic.ID,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("переназначить задания: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestReassignTasksTopicIntegration(t *testing.T) {
 	skipped, err := service.ReassignTasksTopic(ctx, ReassignTasksInput{
 		Filter:        TaskFilter{ExamYearID: &year.ID, TopicID: &subtopic.ID},
 		TargetTopicID: subtopic.ID,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("повторное переназначение: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestReassignTasksTopicIntegration(t *testing.T) {
 	_, err = service.ReassignTasksTopic(ctx, ReassignTasksInput{
 		Filter:        TaskFilter{ExamYearID: &year.ID},
 		TargetTopicID: section.ID,
-	})
+	}, nil)
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) || validationErr.Field != "target_topic_id" {
 		t.Fatalf("раздел как цель: %v", err)
@@ -346,7 +346,7 @@ func TestReassignTasksTopicIntegration(t *testing.T) {
 	unlinkedResult, err := service.ReassignTasksTopic(ctx, ReassignTasksInput{
 		Filter:        TaskFilter{ExamYearID: &year.ID, TopicID: &subtopic.ID, Status: &publishedStatus},
 		TargetTopicID: unlinked.ID,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("переназначить на несвязанную тему: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestReassignTasksTopicIntegration(t *testing.T) {
 	foreignResult, err := service.ReassignTasksTopic(ctx, ReassignTasksInput{
 		Filter:        TaskFilter{Query: "Чужое задание уникальное"},
 		TargetTopicID: subtopic.ID,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("переназначить чужое задание: %v", err)
 	}

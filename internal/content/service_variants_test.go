@@ -164,7 +164,7 @@ func TestVariantKindFilterIntegration(t *testing.T) {
 		t.Fatalf("связать тему: %v", err)
 	}
 	task := createTask(t, ctx, service, year.ID, kim.ID, topic.ID, "Задание назначения")
-	if _, err := service.PublishTask(ctx, task.ID); err != nil {
+	if _, err := service.PublishTask(ctx, task.ID, nil); err != nil {
 		t.Fatalf("опубликовать задание: %v", err)
 	}
 

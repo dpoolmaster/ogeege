@@ -78,7 +78,7 @@ func TestTaskTypeMismatchRejectedOnPublishAndUpdate(t *testing.T) {
 		})
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-		_, err := service.PublishTask(context.Background(), repo.task.ID)
+		_, err := service.PublishTask(context.Background(), repo.task.ID, nil)
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) || validationErr.Field != "answer_spec" {
 			t.Fatalf("ошибка = %v, ожидалась ошибка answer_spec", err)
@@ -99,7 +99,7 @@ func TestTaskTypeMismatchRejectedOnPublishAndUpdate(t *testing.T) {
 		_, err := service.UpdateTask(context.Background(), repo.task.ID, TaskInput{
 			ExamYearID: yearID, KimNumberID: kimID, TopicID: &topicID,
 			Difficulty: DifficultyEasy, StatementMD: "Задание", AnswerSpec: extendedSpec, Source: "seed",
-		})
+		}, nil)
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) || validationErr.Field != "answer_spec" {
 			t.Fatalf("ошибка = %v, ожидалась ошибка answer_spec", err)

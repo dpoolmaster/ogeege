@@ -202,6 +202,17 @@ type Actor struct {
 	IP   string
 }
 
+// TaskChange — запись истории изменений задания с подставленным email автора.
+type TaskChange struct {
+	ID         uuid.UUID
+	CreatedAt  time.Time
+	Action     string
+	ActorID    uuid.UUID
+	ActorRole  string
+	ActorEmail string
+	Changes    []content.TaskChangeField
+}
+
 // AuditEntry — запись журнала аудита.
 type AuditEntry struct {
 	ID        uuid.UUID

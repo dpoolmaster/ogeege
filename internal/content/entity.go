@@ -385,6 +385,49 @@ type TaskOption struct {
 	IsCorrect bool
 }
 
+// TaskChangeAction — действие, зафиксированное в журнале изменений задания.
+type TaskChangeAction string
+
+const (
+	TaskChangeUpdate        TaskChangeAction = "update"
+	TaskChangeTopicAccept   TaskChangeAction = "topic_accept"
+	TaskChangeTopicReassign TaskChangeAction = "topic_reassign"
+	TaskChangePublish       TaskChangeAction = "publish"
+	TaskChangeArchive       TaskChangeAction = "archive"
+	TaskChangeDraft         TaskChangeAction = "draft"
+)
+
+// TaskChangeActor — автор изменения задания.
+type TaskChangeActor struct {
+	ID   uuid.UUID
+	Role string
+}
+
+// TaskChangeField — изменившееся поле задания в человекочитаемом виде.
+type TaskChangeField struct {
+	Field  string `json:"field"`
+	Label  string `json:"label"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+// TaskChange — запись журнала изменений задания.
+type TaskChange struct {
+	ID        uuid.UUID
+	TaskID    uuid.UUID
+	ActorID   uuid.UUID
+	ActorRole string
+	Action    TaskChangeAction
+	Changes   []TaskChangeField
+	CreatedAt time.Time
+}
+
+// TaskChangeCursor — позиция keyset-пагинации журнала изменений задания.
+type TaskChangeCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
 // TaskVersion — сохранённая версия задания.
 type TaskVersion struct {
 	ID                  uuid.UUID

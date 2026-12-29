@@ -59,7 +59,7 @@ func TestPublicReadingIntegration(t *testing.T) {
 	}
 
 	numberTask := createTask(t, ctx, service, year.ID, kimOne.ID, topic.ID, "Публичное числовое задание")
-	if _, err := service.PublishTask(ctx, numberTask.ID); err != nil {
+	if _, err := service.PublishTask(ctx, numberTask.ID, nil); err != nil {
 		t.Fatalf("опубликовать числовое задание: %v", err)
 	}
 
@@ -71,13 +71,13 @@ func TestPublicReadingIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать текстовое задание: %v", err)
 	}
-	if _, err := service.PublishTask(ctx, textTask.ID); err != nil {
+	if _, err := service.PublishTask(ctx, textTask.ID, nil); err != nil {
 		t.Fatalf("опубликовать текстовое задание: %v", err)
 	}
 
 	draftTask := createTask(t, ctx, service, year.ID, kimOne.ID, topic.ID, "Черновик публичного задания")
 	privateTask := createTask(t, ctx, service, year.ID, kimOne.ID, topic.ID, "Приватное задание")
-	if _, err := service.PublishTask(ctx, privateTask.ID); err != nil {
+	if _, err := service.PublishTask(ctx, privateTask.ID, nil); err != nil {
 		t.Fatalf("опубликовать приватное задание: %v", err)
 	}
 	if err := service.repo.SetTaskStatus(ctx, tx, privateTask.ID, StatusPublished, false, clock.New().Now()); err != nil {
@@ -85,7 +85,7 @@ func TestPublicReadingIntegration(t *testing.T) {
 	}
 
 	mockTask := createTask(t, ctx, service, year.ID, kimTwo.ID, topic.ID, "Задание опубликованного пробника")
-	if _, err := service.PublishTask(ctx, mockTask.ID); err != nil {
+	if _, err := service.PublishTask(ctx, mockTask.ID, nil); err != nil {
 		t.Fatalf("опубликовать задание пробника: %v", err)
 	}
 	variant, err := service.CreateVariant(ctx, VariantInput{
@@ -123,7 +123,7 @@ func TestPublicReadingIntegration(t *testing.T) {
 	}
 
 	extra := createTask(t, ctx, service, year.ID, kimOne.ID, topic.ID, "Второе числовое задание для пагинации")
-	if _, err := service.PublishTask(ctx, extra.ID); err != nil {
+	if _, err := service.PublishTask(ctx, extra.ID, nil); err != nil {
 		t.Fatalf("опубликовать второе задание: %v", err)
 	}
 	pageOne, err := service.ListPublicTasks(ctx, TaskFilter{ExamID: &exam.ID, Kinds: []string{"number"}, ExcludePublishedMock: true, Limit: 1})

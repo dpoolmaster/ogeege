@@ -101,7 +101,7 @@ func TestServiceIntegration(t *testing.T) {
 	}
 
 	first := createTask(t, ctx, service, year.ID, kimShort.ID, child.ID, "Задание первое $1+1$")
-	published, err := service.PublishTask(ctx, first.ID)
+	published, err := service.PublishTask(ctx, first.ID, nil)
 	if err != nil {
 		t.Fatalf("опубликовать задание: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestServiceIntegration(t *testing.T) {
 		Difficulty: DifficultyEasy, StatementMD: "Задание первое изменено $1+1$",
 		AnswerSpec: json.RawMessage(`{"kind":"number","accepted":["2"]}`), Source: "seed",
 	}
-	updated, err := service.UpdateTask(ctx, first.ID, updatedInput)
+	updated, err := service.UpdateTask(ctx, first.ID, updatedInput, nil)
 	if err != nil {
 		t.Fatalf("обновить задание: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestServiceIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать второе задание: %v", err)
 	}
-	if _, err := service.PublishTask(ctx, second.ID); err != nil {
+	if _, err := service.PublishTask(ctx, second.ID, nil); err != nil {
 		t.Fatalf("опубликовать второе задание: %v", err)
 	}
 
@@ -309,7 +309,7 @@ func TestServiceIntegration(t *testing.T) {
 		t.Fatal("страницы пагинации пересекаются")
 	}
 
-	if _, err := service.ArchiveTask(ctx, first.ID); err != nil {
+	if _, err := service.ArchiveTask(ctx, first.ID, nil); err != nil {
 		t.Fatalf("архивировать задание: %v", err)
 	}
 	publicAfterArchive, err := service.ListPublicTasks(ctx, TaskFilter{ExamYearID: &year.ID})
@@ -461,7 +461,7 @@ func TestTaskOptionsIntegration(t *testing.T) {
 			{ID: third, Position: 1, ContentMD: "Новый верный", IsCorrect: true},
 			{ID: second, Position: 2, ContentMD: "Неверный"},
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("обновить задание: %v", err)
 	}

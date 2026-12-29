@@ -93,7 +93,7 @@ func (f *taskTopicContent) IsTopicLinkedToKim(_ context.Context, kimNumberID, to
 	return true, nil
 }
 
-func (f *taskTopicContent) SetTaskTopic(_ context.Context, taskID, topicID uuid.UUID) (*content.Task, error) {
+func (f *taskTopicContent) SetTaskTopic(_ context.Context, taskID, topicID uuid.UUID, _ *content.TaskChangeActor) (*content.Task, error) {
 	f.setCalls++
 	f.setTaskID = taskID
 	f.setTopicID = topicID

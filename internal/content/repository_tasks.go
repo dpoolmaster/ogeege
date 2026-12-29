@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -336,6 +337,20 @@ INSERT INTO content.task_options (id, task_id, position, content_md, is_correct)
 VALUES ($1, $2, $3, $4, $5)
 `
 
+const insertTaskChangeQuery = `
+INSERT INTO content.task_changes (id, task_id, actor_id, actor_role, action, changes, created_at)
+VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+`
+
+const listTaskChangesQuery = `
+SELECT id, task_id, actor_id, actor_role, action, changes, created_at
+FROM content.task_changes
+WHERE task_id = $1
+  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $4
+`
+
 // CreateTask сохраняет активную версию задания.
 func (r *PgRepository) CreateTask(ctx context.Context, q db.Querier, task *Task) error {
 	if _, err := q.Exec(ctx, createTaskQuery,
@@ -659,6 +674,81 @@ func (r *PgRepository) ReplaceTaskOptions(ctx context.Context, q db.Querier, tas
 	}
 
 	return nil
+}
+
+// InsertTaskChange сохраняет запись журнала изменений задания.
+func (r *PgRepository) InsertTaskChange(ctx context.Context, q db.Querier, change *TaskChange) error {
+	changes, err := json.Marshal(change.Changes)
+	if err != nil {
+		return fmt.Errorf("сериализовать изменения задания: %w", err)
+	}
+	if _, err := q.Exec(ctx, insertTaskChangeQuery,
+		change.ID, change.TaskID, change.ActorID, change.ActorRole, string(change.Action), changes, change.CreatedAt,
+	); err != nil {
+		return wrapWriteError("сохранить изменение задания", err)
+	}
+
+	return nil
+}
+
+// ListTaskChanges возвращает страницу журнала изменений задания от новых к старым.
+func (r *PgRepository) ListTaskChanges(ctx context.Context, q db.Querier, taskID uuid.UUID, cursor *TaskChangeCursor, limit int) ([]TaskChange, error) {
+	var (
+		cursorTime any
+		cursorID   any
+	)
+	if cursor != nil {
+		cursorTime = cursor.CreatedAt.UTC()
+		cursorID = cursor.ID
+	}
+	rows, err := q.Query(ctx, listTaskChangesQuery, taskID, cursorTime, cursorID, normalizeTaskChangeLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("выбрать изменения задания: %w", err)
+	}
+	defer rows.Close()
+
+	changes := make([]TaskChange, 0)
+	for rows.Next() {
+		var (
+			change     TaskChange
+			action     string
+			rawChanges []byte
+		)
+		if err := rows.Scan(
+			&change.ID, &change.TaskID, &change.ActorID, &change.ActorRole,
+			&action, &rawChanges, &change.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("прочитать изменение задания: %w", err)
+		}
+		if err := json.Unmarshal(rawChanges, &change.Changes); err != nil {
+			return nil, fmt.Errorf("разобрать изменение задания: %w", err)
+		}
+		if change.Changes == nil {
+			change.Changes = make([]TaskChangeField, 0)
+		}
+		change.Action = TaskChangeAction(action)
+		changes = append(changes, change)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("прочитать изменения задания: %w", err)
+	}
+
+	return changes, nil
+}
+
+func normalizeTaskChangeLimit(limit int) int {
+	const (
+		defaultLimit = 10
+		maxLimit     = 100
+	)
+	if limit <= 0 {
+		return defaultLimit
+	}
+	if limit > maxLimit {
+		return maxLimit
+	}
+
+	return limit
 }
 
 func collectTasks(rows pgx.Rows) ([]Task, error) {

@@ -56,7 +56,7 @@ func TestDraftTask(t *testing.T) {
 			repo := &taskStatusRepo{task: &Task{ID: id, Status: tt.status, IsPublic: tt.status == StatusPublished}}
 			service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-			task, err := service.DraftTask(context.Background(), id)
+			task, err := service.DraftTask(context.Background(), id, nil)
 			if err != nil {
 				t.Fatalf("неожиданная ошибка: %v", err)
 			}

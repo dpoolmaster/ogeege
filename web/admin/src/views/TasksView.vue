@@ -109,6 +109,31 @@ const solutionIllustrationsBusy = ref(false)
 const solutionIllustrationsRef = ref(null)
 let solutionRequestSeq = 0
 
+const historyItems = ref([])
+const historyNextCursor = ref(null)
+const historyLoading = ref(false)
+const historyLoadingMore = ref(false)
+const historyError = ref('')
+const historyExpanded = reactive(new Set())
+let historyRequestSeq = 0
+const historyLongValueLimit = 280
+
+const historyActionLabels = {
+  update: 'Изменено',
+  publish: 'Опубликовано',
+  archive: 'В архиве',
+  draft: 'Черновик',
+  topic_accept: 'Тема принята',
+  topic_reassign: 'Тема переназначена'
+}
+
+const historyRoleLabels = {
+  methodist: 'Методист',
+  admin: 'Администратор',
+  student: 'Ученик',
+  parent: 'Родитель'
+}
+
 const statusLabels = {
   draft: 'Черновик',
   published: 'Опубликовано',
@@ -890,6 +915,7 @@ async function acceptTopic() {
         options: updated.options?.length ? updated.options : current.options,
       }
     }
+    if (editingId.value === updated.id) await loadHistory()
     topicSuggestion.value = null
     closeTopicDialog()
   } catch (err) {
@@ -1059,6 +1085,7 @@ function onDialogClose() {
   formTopicError.value = ''
   formTopicHint.value = ''
   resetOptionState()
+  resetHistory()
   clearTaskIdQuery()
 }
 
@@ -1067,6 +1094,109 @@ function syncTaskIdQuery(taskId) {
   const query = { ...route.query }
   query.task_id = taskId
   router.replace({ query })
+}
+
+function historyActionLabel(action) {
+  return historyActionLabels[action] || action || 'Изменение'
+}
+
+function historyRoleLabel(role) {
+  return historyRoleLabels[role] || role || 'Роль неизвестна'
+}
+
+function historyAuthor(entry) {
+  const role = historyRoleLabel(entry.actor_role)
+  if (entry.actor_email) return `${entry.actor_email} · ${role}`
+  return `${role} · автор недоступен`
+}
+
+function historyTime(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value || '—'
+  return date.toLocaleString('ru-RU')
+}
+
+function historyChangeKey(entry, change, index) {
+  return `${entry.id}:${change.field}:${index}`
+}
+
+function isHistoryChangeLong(change) {
+  return (change.before || '').length > historyLongValueLimit || (change.after || '').length > historyLongValueLimit
+}
+
+function isHistoryExpanded(key) {
+  return historyExpanded.has(key)
+}
+
+function toggleHistoryChange(key) {
+  if (historyExpanded.has(key)) {
+    historyExpanded.delete(key)
+  } else {
+    historyExpanded.add(key)
+  }
+}
+
+function historyValue(value, expanded) {
+  const text = value ?? ''
+  if (expanded || text.length <= historyLongValueLimit) return text
+  return `${text.slice(0, historyLongValueLimit).trimEnd()}…`
+}
+
+function resetHistory() {
+  historyRequestSeq += 1
+  historyItems.value = []
+  historyNextCursor.value = null
+  historyLoading.value = false
+  historyLoadingMore.value = false
+  historyError.value = ''
+  historyExpanded.clear()
+}
+
+async function loadHistory({ append = false } = {}) {
+  const taskId = editingId.value
+  if (!taskId) {
+    resetHistory()
+    return
+  }
+  if (append && (historyLoadingMore.value || !historyNextCursor.value)) return
+
+  const requestId = ++historyRequestSeq
+  if (append) {
+    historyLoadingMore.value = true
+  } else {
+    historyLoading.value = true
+    historyError.value = ''
+    historyItems.value = []
+    historyNextCursor.value = null
+    historyExpanded.clear()
+  }
+  try {
+    const params = new URLSearchParams({ limit: '10' })
+    if (append && historyNextCursor.value) params.set('cursor', historyNextCursor.value)
+    const data = await api(`/admin/tasks/${encodeURIComponent(taskId)}/changes?${params.toString()}`)
+    if (requestId !== historyRequestSeq || editingId.value !== taskId) return
+    const incoming = Array.isArray(data.items) ? data.items : []
+    if (append) {
+      const seen = new Set(historyItems.value.map((item) => item.id))
+      historyItems.value = [...historyItems.value, ...incoming.filter((item) => !seen.has(item.id))]
+    } else {
+      historyItems.value = incoming
+    }
+    historyNextCursor.value = data.next_cursor || null
+    historyError.value = ''
+  } catch (err) {
+    if (requestId !== historyRequestSeq || editingId.value !== taskId) return
+    historyError.value = err.message || 'Не удалось загрузить историю изменений'
+  } finally {
+    if (requestId === historyRequestSeq) {
+      historyLoading.value = false
+      historyLoadingMore.value = false
+    }
+  }
+}
+
+async function loadMoreHistory() {
+  await loadHistory({ append: true })
 }
 
 function edit(item) {
@@ -1088,6 +1218,7 @@ function edit(item) {
   form.status = item.status
   form.options = (item.options || []).map((option) => ({ ...option }))
   openDialog()
+  loadHistory()
 }
 
 async function openRequestedTask() {
@@ -1118,6 +1249,7 @@ function openCreate() {
 
 function resetForm() {
   resetOptionState()
+  resetHistory()
   editingId.value = ''
   form.statement_md = ''
   resetAnswerSpec()
@@ -1317,6 +1449,7 @@ async function save() {
   }
   formError.value = ''
   const desiredStatus = form.status
+  const wasEditing = !!editingId.value
   try {
     const payload = buildPayload()
     delete payload.status
@@ -1332,6 +1465,7 @@ async function save() {
     await deletePendingImages()
     await applyStatus(task, desiredStatus)
     await load()
+    if (wasEditing) await loadHistory()
     formSnapshot.value = snapshotForm()
     closeDialog()
   } catch (err) {
@@ -1352,6 +1486,7 @@ async function cycleItemStatus(item) {
   try {
     await api(`/admin/tasks/${item.id}/${statusEndpoints[target]}`, { method: 'POST' })
     await load()
+    if (editingId.value === item.id) await loadHistory()
   } catch (err) {
     error.value = err.message
   }
@@ -2147,6 +2282,72 @@ onMounted(async () => {
             <button type="button" class="secondary" @click="addOption">Добавить вариант</button>
           </fieldset>
         </form>
+
+        <section
+          v-if="editingId"
+          class="task-history"
+          aria-labelledby="task-history-title"
+          :aria-busy="historyLoading || historyLoadingMore"
+        >
+          <h4 id="task-history-title" class="task-history__title">История изменений</h4>
+          <p v-if="historyLoading" class="admin-hint" role="status">Загрузка истории…</p>
+          <p v-else-if="historyError && !historyItems.length" class="admin-error" role="alert">{{ historyError }}</p>
+          <p v-else-if="!historyItems.length" class="admin-hint">История изменений пока пуста.</p>
+          <template v-else>
+            <ol class="task-history__list">
+              <li v-for="entry in historyItems" :key="entry.id" class="task-history__entry">
+                <div class="task-history__meta">
+                  <span class="task-history__time">{{ historyTime(entry.created_at) }}</span>
+                  <span
+                    class="task-history__author"
+                    :class="{ 'task-history__author--missing': !entry.actor_email }"
+                  >{{ historyAuthor(entry) }}</span>
+                  <span class="admin-badge">{{ historyActionLabel(entry.action) }}</span>
+                </div>
+                <ul v-if="entry.changes && entry.changes.length" class="task-history__changes">
+                  <li
+                    v-for="(change, index) in entry.changes"
+                    :key="historyChangeKey(entry, change, index)"
+                    class="task-history__change"
+                  >
+                    <div class="task-history__field">{{ change.label }}</div>
+                    <div class="task-history__pair">
+                      <div class="task-history__side task-history__side--before">
+                        <span class="task-history__caption">Было</span>
+                        <pre class="task-history__value">{{ historyValue(change.before, isHistoryExpanded(historyChangeKey(entry, change, index))) }}</pre>
+                      </div>
+                      <div class="task-history__side task-history__side--after">
+                        <span class="task-history__caption">Стало</span>
+                        <pre class="task-history__value">{{ historyValue(change.after, isHistoryExpanded(historyChangeKey(entry, change, index))) }}</pre>
+                      </div>
+                    </div>
+                    <button
+                      v-if="isHistoryChangeLong(change)"
+                      type="button"
+                      class="secondary task-history__toggle"
+                      :aria-expanded="isHistoryExpanded(historyChangeKey(entry, change, index))"
+                      @click="toggleHistoryChange(historyChangeKey(entry, change, index))"
+                    >
+                      {{ isHistoryExpanded(historyChangeKey(entry, change, index)) ? 'Свернуть' : 'Показать полностью' }}
+                    </button>
+                  </li>
+                </ul>
+              </li>
+            </ol>
+            <div class="task-history__footer">
+              <p v-if="historyError" class="admin-error" role="alert">{{ historyError }}</p>
+              <button
+                v-if="historyNextCursor"
+                type="button"
+                class="secondary task-history__more"
+                :disabled="historyLoadingMore"
+                @click="loadMoreHistory"
+              >
+                {{ historyLoadingMore ? 'Загрузка...' : 'Показать ещё' }}
+              </button>
+            </div>
+          </template>
+        </section>
       </div>
 
       <footer class="task-dialog__footer">

@@ -16,7 +16,7 @@ func TestDraftTaskUsage(t *testing.T) {
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 		service.SetUsageChecker(&fakeUsage{task: Usage{SessionItems: 1}}, nil)
 
-		_, err := service.DraftTask(context.Background(), taskID)
+		_, err := service.DraftTask(context.Background(), taskID, nil)
 		var conflict *DeleteConflictError
 		if !errors.As(err, &conflict) {
 			t.Fatalf("ожидался конфликт, получено %v", err)
@@ -33,7 +33,7 @@ func TestDraftTaskUsage(t *testing.T) {
 		repo.blockers = []RelatedObject{{Kind: RelatedVariants, Filter: "task_id", ID: taskID, Count: 1}}
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-		task, err := service.DraftTask(context.Background(), taskID)
+		task, err := service.DraftTask(context.Background(), taskID, nil)
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -49,7 +49,7 @@ func TestDraftTaskUsage(t *testing.T) {
 		repo.blockers = []RelatedObject{{Kind: RelatedImportItems, Filter: "task_id", ID: taskID, Count: 1}}
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 
-		task, err := service.DraftTask(context.Background(), taskID)
+		task, err := service.DraftTask(context.Background(), taskID, nil)
 		if err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
@@ -64,7 +64,7 @@ func TestDraftTaskUsage(t *testing.T) {
 		service := NewService(repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 		service.SetUsageChecker(&fakeUsage{task: Usage{SessionItems: 2}}, nil)
 
-		_, err := service.DraftTask(context.Background(), taskID)
+		_, err := service.DraftTask(context.Background(), taskID, nil)
 		var conflict *DeleteConflictError
 		if !errors.As(err, &conflict) {
 			t.Fatalf("ожидался конфликт, получено %v", err)

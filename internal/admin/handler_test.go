@@ -38,7 +38,9 @@ func newAdminRouterWithStore(user *auth.User, contentAdmin ContentAdmin, service
 	handler := NewHandler(contentAdmin, service, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		auth.WithUser(c, user)
+		if user != nil {
+			auth.WithUser(c, user)
+		}
 		c.Next()
 	})
 

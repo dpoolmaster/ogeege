@@ -14,12 +14,19 @@ import (
 
 type importMismatchRepo struct {
 	*importTestRepo
-	exam    *Exam
-	kim     *KimNumber
-	topic   *Topic
-	kimLink *KimTopic
-	created bool
-	options bool
+	exam          *Exam
+	kim           *KimNumber
+	topic         *Topic
+	kimLink       *KimTopic
+	created       bool
+	options       bool
+	changeRecords int
+}
+
+func (r *importMismatchRepo) InsertTaskChange(_ context.Context, _ db.Querier, _ *TaskChange) error {
+	r.changeRecords++
+
+	return nil
 }
 
 func (r *importMismatchRepo) GetExam(_ context.Context, _ db.Querier, id uuid.UUID) (*Exam, error) {

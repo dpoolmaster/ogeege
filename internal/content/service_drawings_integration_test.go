@@ -81,7 +81,7 @@ func TestDrawingReferencesIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать задание: %v", err)
 	}
-	if _, err := service.PublishTask(ctx, task.ID); err != nil {
+	if _, err := service.PublishTask(ctx, task.ID, nil); err != nil {
 		t.Fatalf("опубликовать задание: %v", err)
 	}
 	if _, err := service.UpdateTask(ctx, task.ID, TaskInput{
@@ -94,7 +94,7 @@ func TestDrawingReferencesIntegration(t *testing.T) {
 			{ID: optionID, Position: 1, ContentMD: "Новый вариант", IsCorrect: true},
 			{ID: otherOptionID, Position: 2, ContentMD: "Другой вариант"},
 		},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("обновить задание: %v", err)
 	}
 

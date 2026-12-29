@@ -1612,6 +1612,165 @@ body {
   width: auto;
 }
 
+.task-history {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 12rem;
+  max-height: 22rem;
+  margin-top: 0.25rem;
+  padding: 0.75rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-card-background-color);
+}
+
+.task-history__title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.task-history__list,
+.task-history__changes {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-history__list {
+  gap: 0.75rem;
+}
+
+.task-history__changes {
+  gap: 0.5rem;
+}
+
+.task-history__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.task-history__entry:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.task-history__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.task-history__time,
+.task-history__author {
+  overflow-wrap: anywhere;
+}
+
+.task-history__author {
+  color: var(--pico-muted-color);
+}
+
+.task-history__author--missing {
+  color: var(--admin-status-draft-color);
+}
+
+.task-history__change {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.task-history__field {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.task-history__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.task-history__side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+}
+
+.task-history__side--before {
+  background: var(--pico-form-element-background-color);
+}
+
+.task-history__side--after {
+  background: var(--admin-answer-bg);
+}
+
+.task-history__caption {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--pico-muted-color);
+}
+
+.task-history__value {
+  margin: 0;
+  padding: 0;
+  color: var(--pico-color);
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.task-history__toggle,
+.task-history__more {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+}
+
+.task-history__toggle {
+  align-self: flex-start;
+}
+
+.task-history__footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.task-history button:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  .task-history__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .review-dialog .review-draft,
 .review-dialog .review-grid,
 .review-dialog .review-work__head {

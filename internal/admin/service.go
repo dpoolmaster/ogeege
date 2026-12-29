@@ -79,21 +79,22 @@ type ContentAdmin interface {
 	CountTasks(ctx context.Context, filter content.TaskFilter) (int, error)
 	GetTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
 	CreateTask(ctx context.Context, in content.TaskInput) (*content.Task, error)
-	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput) (*content.Task, error)
+	UpdateTask(ctx context.Context, id uuid.UUID, in content.TaskInput, actor *content.TaskChangeActor) (*content.Task, error)
 	GetTaskTopicData(ctx context.Context, taskID uuid.UUID) (*content.TaskTopicData, error)
 	GetTaskTopicFormData(ctx context.Context, examYearID uuid.UUID, answerType content.AnswerType) (*content.TaskTopicFormData, error)
 	BuildTaskSolutionContext(ctx context.Context, in content.TaskSolutionInput) (*content.TaskSolutionContext, error)
 	GetActiveRubric(ctx context.Context, kimNumberID, examYearID uuid.UUID) (*content.Rubric, error)
 	ListTopicFopBranches(ctx context.Context, examYearID, topicID uuid.UUID) ([]content.TopicFopBranch, error)
 	IsTopicLinkedToKim(ctx context.Context, kimNumberID, topicID uuid.UUID) (bool, error)
-	SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID) (*content.Task, error)
-	ReassignTasksTopic(ctx context.Context, in content.ReassignTasksInput) (*content.ReassignTasksResult, error)
-	PublishTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
-	ArchiveTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
-	DraftTask(ctx context.Context, id uuid.UUID) (*content.Task, error)
+	SetTaskTopic(ctx context.Context, taskID, topicID uuid.UUID, actor *content.TaskChangeActor) (*content.Task, error)
+	ReassignTasksTopic(ctx context.Context, in content.ReassignTasksInput, actor *content.TaskChangeActor) (*content.ReassignTasksResult, error)
+	PublishTask(ctx context.Context, id uuid.UUID, actor *content.TaskChangeActor) (*content.Task, error)
+	ArchiveTask(ctx context.Context, id uuid.UUID, actor *content.TaskChangeActor) (*content.Task, error)
+	DraftTask(ctx context.Context, id uuid.UUID, actor *content.TaskChangeActor) (*content.Task, error)
 	DeleteTask(ctx context.Context, id uuid.UUID) error
 	ImportTasks(ctx context.Context, items []content.ImportItem) (*content.ImportReport, error)
 	ListTaskVersions(ctx context.Context, taskID uuid.UUID) ([]content.TaskVersion, error)
+	ListTaskChanges(ctx context.Context, taskID uuid.UUID, cursor *content.TaskChangeCursor, limit int) ([]content.TaskChange, error)
 	ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]content.TaskAttachment, error)
 	AddTaskAttachment(ctx context.Context, taskID uuid.UUID, in content.TaskAttachmentInput) (*content.TaskAttachment, error)
 	ImageReferences(ctx context.Context, key string) ([]content.ImageReference, error)
@@ -1088,7 +1089,7 @@ func (s *Service) UpdateTask(ctx context.Context, actor Actor, id uuid.UUID, in 
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.content.UpdateTask(ctx, id, in)
+	task, err := s.content.UpdateTask(ctx, id, in, taskChangeActor(actor))
 	if err != nil {
 		return nil, err
 	}
@@ -1103,7 +1104,7 @@ func (s *Service) ReassignTasksTopic(ctx context.Context, actor Actor, in conten
 		return nil, err
 	}
 
-	result, err := s.content.ReassignTasksTopic(ctx, in)
+	result, err := s.content.ReassignTasksTopic(ctx, in, taskChangeActor(actor))
 	if err != nil {
 		return nil, err
 	}
@@ -1123,7 +1124,7 @@ func (s *Service) PublishTask(ctx context.Context, actor Actor, id uuid.UUID) (*
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.content.PublishTask(ctx, id)
+	task, err := s.content.PublishTask(ctx, id, taskChangeActor(actor))
 	if err != nil {
 		return nil, err
 	}
@@ -1142,7 +1143,7 @@ func (s *Service) ArchiveTask(ctx context.Context, actor Actor, id uuid.UUID) (*
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.content.ArchiveTask(ctx, id)
+	task, err := s.content.ArchiveTask(ctx, id, taskChangeActor(actor))
 	if err != nil {
 		return nil, err
 	}
@@ -1161,13 +1162,57 @@ func (s *Service) DraftTask(ctx context.Context, actor Actor, id uuid.UUID) (*co
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.content.DraftTask(ctx, id)
+	task, err := s.content.DraftTask(ctx, id, taskChangeActor(actor))
 	if err != nil {
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "draft", "task", &id, before, task)
 
 	return task, nil
+}
+
+// ListTaskChanges возвращает историю изменений задания с email авторов.
+func (s *Service) ListTaskChanges(ctx context.Context, actor Actor, taskID uuid.UUID, cursor *content.TaskChangeCursor, limit int) ([]TaskChange, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	changes, err := s.content.ListTaskChanges(ctx, taskID, cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	emails := make(map[uuid.UUID]string)
+	result := make([]TaskChange, 0, len(changes))
+	for _, change := range changes {
+		email, ok := emails[change.ActorID]
+		if !ok {
+			email = s.taskChangeActorEmail(ctx, change.ActorID)
+			emails[change.ActorID] = email
+		}
+		result = append(result, TaskChange{
+			ID:         change.ID,
+			CreatedAt:  change.CreatedAt,
+			Action:     string(change.Action),
+			ActorID:    change.ActorID,
+			ActorRole:  change.ActorRole,
+			ActorEmail: email,
+			Changes:    change.Changes,
+		})
+	}
+
+	return result, nil
+}
+
+func (s *Service) taskChangeActorEmail(ctx context.Context, id uuid.UUID) string {
+	if s.users == nil {
+		return ""
+	}
+	user, err := s.users.GetUser(ctx, id)
+	if err != nil || user == nil || user.Status == auth.StatusAnonymized {
+		return ""
+	}
+
+	return user.Email
 }
 
 // DeleteTask удаляет задание и пишет аудит.
@@ -1888,6 +1933,10 @@ func (s *Service) RecordAudit(ctx context.Context, actor Actor, action, entity s
 	}
 
 	return nil
+}
+
+func taskChangeActor(actor Actor) *content.TaskChangeActor {
+	return &content.TaskChangeActor{ID: actor.ID, Role: string(actor.Role)}
 }
 
 func requireContent(actor Actor) error {

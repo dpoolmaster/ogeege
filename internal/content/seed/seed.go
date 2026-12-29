@@ -337,13 +337,13 @@ func ensureTasks(ctx context.Context, service *content.Service, code string, exa
 		}
 
 		if task.Status != content.StatusPublished {
-			task, err = service.PublishTask(ctx, task.ID)
+			task, err = service.PublishTask(ctx, task.ID, nil)
 			if err != nil {
 				return nil, fmt.Errorf("опубликовать задание №%d: %w", kim.Number, err)
 			}
 		}
 		if reference != "" && task.ReferenceSolutionMD == "" {
-			task, err = service.UpdateTask(ctx, task.ID, taskInput(*task, reference))
+			task, err = service.UpdateTask(ctx, task.ID, taskInput(*task, reference), nil)
 			if err != nil {
 				return nil, fmt.Errorf("добавить эталон заданию №%d: %w", kim.Number, err)
 			}
@@ -408,7 +408,7 @@ func ensureChoiceTask(ctx context.Context, service *content.Service, examYearID 
 	}
 
 	if task.Status != content.StatusPublished {
-		task, err = service.PublishTask(ctx, task.ID)
+		task, err = service.PublishTask(ctx, task.ID, nil)
 		if err != nil {
 			return nil, fmt.Errorf("опубликовать задание с выбором ответа: %w", err)
 		}
