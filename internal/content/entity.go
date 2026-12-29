@@ -174,6 +174,7 @@ type KimNumber struct {
 	AnswerType      AnswerType
 	MaxPrimaryScore int
 	Title           string
+	Description     string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
@@ -213,6 +214,7 @@ type TopicKimNumber struct {
 	KimNumberID uuid.UUID
 	Number      int
 	AnswerType  AnswerType
+	Description string
 }
 
 // TopicFopBranchNode — узел ветки ФОП от целевого элемента содержания.
@@ -575,6 +577,7 @@ type KimNumberInput struct {
 	AnswerType      AnswerType
 	MaxPrimaryScore int
 	Title           string
+	Description     string
 }
 
 // TopicInput содержит данные темы.

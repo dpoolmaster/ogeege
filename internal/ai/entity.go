@@ -465,6 +465,7 @@ type DetermineTaskTopicInput struct {
 	ExamYear            int
 	KimNumber           int
 	KimAnswerType       string
+	KimDescription      string
 	StatementMD         string
 	Options             []string
 	AnswerDisplay       string
@@ -514,6 +515,7 @@ type DetermineTaskKimInput struct {
 	TopicCode           string
 	TopicTitle          string
 	Branches            []DetermineTaskKimBranch
+	KimDescriptions     map[int]string
 }
 
 // DetermineTaskKimResult — выбранные моделью ветка ФОП и номер КИМ.
@@ -538,25 +540,26 @@ type GenerateTaskSolutionImage struct {
 // GenerateTaskSolutionInput — человекочитаемые данные задания для генерации
 // эталонного решения по активному шаблону из БД.
 type GenerateTaskSolutionInput struct {
-	UserID        uuid.UUID
-	Subject       string
-	AnswerKind    string
-	TrackTitle    string
-	SubjectTitle  string
-	ExamYear      string
-	Grade         string
-	TopicPath     string
-	KimNumber     int
-	KimTitle      string
-	KimPart       int
-	KimAnswerType string
-	Difficulty    string
-	StatementMD   string
-	Options       []string
-	Images        []GenerateTaskSolutionImage
-	AnswerDisplay string
-	AnswerRules   string
-	Correction    string
+	UserID         uuid.UUID
+	Subject        string
+	AnswerKind     string
+	TrackTitle     string
+	SubjectTitle   string
+	ExamYear       string
+	Grade          string
+	TopicPath      string
+	KimNumber      int
+	KimTitle       string
+	KimDescription string
+	KimPart        int
+	KimAnswerType  string
+	Difficulty     string
+	StatementMD    string
+	Options        []string
+	Images         []GenerateTaskSolutionImage
+	AnswerDisplay  string
+	AnswerRules    string
+	Correction     string
 }
 
 // GenerateTaskSolutionResult — результат генерации эталонного решения.

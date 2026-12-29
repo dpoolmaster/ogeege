@@ -139,6 +139,7 @@ func taskTopicPromptValues(in DetermineTaskTopicInput) map[string]string {
 		"exam_year":       fmt.Sprintf("%d", in.ExamYear),
 		"kim_number":      fmt.Sprintf("%d", in.KimNumber),
 		"kim_answer_type": in.KimAnswerType,
+		"kim_description": valueOrNotSpecified(in.KimDescription),
 		"statement":       redactPII(in.StatementMD),
 		"options":         taskOptionsPrompt(options),
 		"answer":          redactPII(in.AnswerDisplay),
@@ -149,6 +150,15 @@ func taskTopicPromptValues(in DetermineTaskTopicInput) map[string]string {
 		"section_title":   in.SectionTitle,
 		"candidates":      taskTopicCandidatesPrompt(candidates),
 	}
+}
+
+func valueOrNotSpecified(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "не указано"
+	}
+
+	return value
 }
 
 func taskOptionsPrompt(options []string) string {

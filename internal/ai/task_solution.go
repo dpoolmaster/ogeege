@@ -174,10 +174,7 @@ func taskSolutionPromptValues(in GenerateTaskSolutionInput) map[string]string {
 			options = append(options, option)
 		}
 	}
-	kimTitle := strings.TrimSpace(in.KimTitle)
-	if kimTitle == "" {
-		kimTitle = "не указано"
-	}
+	kimTitle := valueOrNotSpecified(in.KimTitle)
 
 	return map[string]string{
 		"track":           in.TrackTitle,
@@ -187,6 +184,7 @@ func taskSolutionPromptValues(in GenerateTaskSolutionInput) map[string]string {
 		"topic_path":      in.TopicPath,
 		"kim_number":      strconv.Itoa(in.KimNumber),
 		"kim_title":       kimTitle,
+		"kim_description": valueOrNotSpecified(in.KimDescription),
 		"kim_part":        strconv.Itoa(in.KimPart),
 		"kim_answer_type": in.KimAnswerType,
 		"difficulty":      in.Difficulty,

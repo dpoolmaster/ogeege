@@ -542,6 +542,75 @@ func TestDetermineTaskTopicFormTwoStep(t *testing.T) {
 	}
 }
 
+func TestDetermineTaskTopicFormPassesKimDescription(t *testing.T) {
+	yearID := uuid.Must(uuid.NewV7())
+	fixture := newTaskTopicFormFixture(yearID)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist}
+
+	tests := []struct {
+		name            string
+		kimNumberID     *uuid.UUID
+		kim             *content.KimNumber
+		wantDescription string
+	}{
+		{
+			name: "номер выбран и описание заполнено",
+			kimNumberID: func() *uuid.UUID {
+				id := uuid.Must(uuid.NewV7())
+				return &id
+			}(),
+			kim: &content.KimNumber{
+				ID: uuid.Must(uuid.NewV7()), ExamYearID: yearID, Number: 20,
+				AnswerType: content.AnswerTypeShort, Description: "Проверяет проценты",
+			},
+			wantDescription: "Проверяет проценты",
+		},
+		{
+			name:            "номер не выбран",
+			wantDescription: "",
+		},
+		{
+			name: "номер выбран с пустым описанием",
+			kimNumberID: func() *uuid.UUID {
+				id := uuid.Must(uuid.NewV7())
+				return &id
+			}(),
+			kim: &content.KimNumber{
+				ID: uuid.Must(uuid.NewV7()), ExamYearID: yearID, Number: 20,
+				AnswerType: content.AnswerTypeShort, Description: "   ",
+			},
+			wantDescription: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kim := tt.kim
+			if kim != nil && tt.kimNumberID != nil {
+				kim.ID = *tt.kimNumberID
+			}
+			contentAdmin := &taskTopicContent{formData: fixture.data, kimNumber: kim}
+			determiner := &taskTopicAI{
+				branchResult:   &ai.DetermineTaskTopicResult{TopicCode: "1", Model: "section-model"},
+				subtopicResult: &ai.DetermineTaskTopicResult{TopicCode: "1.2.2", Model: "topic-model"},
+			}
+			service, _ := newTaskTopicService(contentAdmin, determiner)
+
+			if _, err := service.DetermineTaskTopicForm(context.Background(), actor, TaskTopicFormInput{
+				ExamYearID: yearID, KimNumberID: tt.kimNumberID, StatementMD: "Найдите 20% от 40",
+			}); err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if determiner.branchInput.KimDescription != tt.wantDescription ||
+				determiner.subtopicInput.KimDescription != tt.wantDescription {
+				t.Fatalf("описание в AI-входах = %q / %q, ожидалось %q",
+					determiner.branchInput.KimDescription, determiner.subtopicInput.KimDescription,
+					tt.wantDescription)
+			}
+		})
+	}
+}
+
 func TestDetermineTaskTopicFormSectionWithLeafTopic(t *testing.T) {
 	yearID := uuid.Must(uuid.NewV7())
 	fixture := newTaskTopicFormFixture(yearID)
@@ -591,7 +660,7 @@ func TestDetermineTaskTopicFormChoosesKimByLLM(t *testing.T) {
 			{
 				ContentCode: "146.4.3.4",
 				KimNumbers: []content.TopicKimNumber{
-					{KimNumberID: kim1, Number: 1}, {KimNumberID: kim12, Number: 12},
+					{KimNumberID: kim1, Number: 1}, {KimNumberID: kim12, Number: 12, Description: "Проверяет формулы"},
 				},
 				Nodes: []content.TopicFopBranchNode{
 					{Depth: 0, Text: "Буквенные выражения"},
@@ -601,8 +670,8 @@ func TestDetermineTaskTopicFormChoosesKimByLLM(t *testing.T) {
 			{
 				ContentCode: "146.5.2.2",
 				KimNumbers: []content.TopicKimNumber{
-					{KimNumberID: kim1, Number: 1}, {KimNumberID: kim12, Number: 12},
-					{KimNumberID: kim20, Number: 20},
+					{KimNumberID: kim1, Number: 1}, {KimNumberID: kim12, Number: 12, Description: "Проверяет формулы"},
+					{KimNumberID: kim20, Number: 20, Description: "Проверяет вычисления по формулам"},
 				},
 				Nodes: []content.TopicFopBranchNode{
 					{Depth: 0, Text: "Алгебраические выражения"},
@@ -641,6 +710,11 @@ func TestDetermineTaskTopicFormChoosesKimByLLM(t *testing.T) {
 		kimInput.TopicCode != "1.2.2" || kimInput.TopicTitle != "Проценты" ||
 		len(kimInput.Branches) != 2 {
 		t.Fatalf("вход выбора КИМ = %+v", kimInput)
+	}
+	if len(kimInput.KimDescriptions) != 3 || kimInput.KimDescriptions[1] != "" ||
+		kimInput.KimDescriptions[12] != "Проверяет формулы" ||
+		kimInput.KimDescriptions[20] != "Проверяет вычисления по формулам" {
+		t.Fatalf("описания кандидатов КИМ = %+v", kimInput.KimDescriptions)
 	}
 	firstBranch := kimInput.Branches[0]
 	if firstBranch.ContentCode != "146.4.3.4" || len(firstBranch.KimNumbers) != 2 ||

@@ -94,6 +94,7 @@ func newTaskSolutionFixture() *taskSolutionFixture {
 	f.repo.kim = &KimNumber{
 		ID: f.kimID, ExamYearID: f.yearID, Number: 19, Part: 2,
 		AnswerType: AnswerTypeExtended, MaxPrimaryScore: 2, Title: "Задание 19",
+		Description: "Проверяет умение решать квадратные уравнения.",
 	}
 	f.repo.topics[f.sectionID] = &Topic{
 		ID: f.sectionID, ExamID: f.examID, Code: "2", Title: "Алгебра", NodeType: NodeSection,
@@ -151,7 +152,8 @@ func TestBuildTaskSolutionContextSuccess(t *testing.T) {
 	if result.TopicPath != "Алгебра > Уравнения > Квадратные уравнения" {
 		t.Fatalf("путь тем = %q", result.TopicPath)
 	}
-	if result.KimNumber != 19 || result.KimTitle != "Задание 19" || result.KimPart != 2 ||
+	if result.KimNumber != 19 || result.KimTitle != "Задание 19" ||
+		result.KimDescription != "Проверяет умение решать квадратные уравнения." || result.KimPart != 2 ||
 		result.KimAnswerType != "развёрнутый ответ" || result.Difficulty != "среднее" {
 		t.Fatalf("параметры КИМ = %+v", result)
 	}
@@ -168,6 +170,19 @@ func TestBuildTaskSolutionContextSuccess(t *testing.T) {
 			strings.Contains(result.SubjectTitle, code) {
 			t.Fatalf("в контекст попал код %q: %+v", code, result)
 		}
+	}
+}
+
+func TestBuildTaskSolutionContextWithoutDescription(t *testing.T) {
+	f := newTaskSolutionFixture()
+	f.repo.kim.Description = "   "
+
+	result, err := f.service.BuildTaskSolutionContext(context.Background(), f.input())
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if result.KimDescription != "" {
+		t.Fatalf("описание = %q, ожидалась пустая строка", result.KimDescription)
 	}
 }
 

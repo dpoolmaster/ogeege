@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -398,6 +399,17 @@ func (s *Service) DeleteExamYear(ctx context.Context, id uuid.UUID) error {
 	return s.repo.DeleteExamYear(ctx, s.db, id)
 }
 
+const kimDescriptionMaxLength = 4000
+
+func normalizeKimDescription(description string) (string, error) {
+	value := strings.TrimSpace(description)
+	if utf8.RuneCountInString(value) > kimDescriptionMaxLength {
+		return "", invalid("description", "описание номера КИМ не должно быть длиннее 4000 символов")
+	}
+
+	return value, nil
+}
+
 // CreateKimNumber создаёт номер КИМ.
 func (s *Service) CreateKimNumber(ctx context.Context, in KimNumberInput) (*KimNumber, error) {
 	if _, err := s.repo.GetExamYear(ctx, s.db, in.ExamYearID); err != nil {
@@ -415,6 +427,10 @@ func (s *Service) CreateKimNumber(ctx context.Context, in KimNumberInput) (*KimN
 	if in.MaxPrimaryScore < 0 {
 		return nil, invalid("max_primary_score", "максимальный балл не может быть отрицательным")
 	}
+	description, err := normalizeKimDescription(in.Description)
+	if err != nil {
+		return nil, err
+	}
 
 	id, err := ids.New()
 	if err != nil {
@@ -429,6 +445,7 @@ func (s *Service) CreateKimNumber(ctx context.Context, in KimNumberInput) (*KimN
 		AnswerType:      in.AnswerType,
 		MaxPrimaryScore: in.MaxPrimaryScore,
 		Title:           strings.TrimSpace(in.Title),
+		Description:     description,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -453,6 +470,10 @@ func (s *Service) UpdateKimNumber(ctx context.Context, id uuid.UUID, in KimNumbe
 	}
 	if in.MaxPrimaryScore < 0 {
 		return nil, invalid("max_primary_score", "максимальный балл не может быть отрицательным")
+	}
+	description, err := normalizeKimDescription(in.Description)
+	if err != nil {
+		return nil, err
 	}
 
 	number, err := s.repo.GetKimNumber(ctx, s.db, id)
@@ -479,6 +500,7 @@ func (s *Service) UpdateKimNumber(ctx context.Context, id uuid.UUID, in KimNumbe
 		current.AnswerType = in.AnswerType
 		current.MaxPrimaryScore = in.MaxPrimaryScore
 		current.Title = strings.TrimSpace(in.Title)
+		current.Description = description
 		current.UpdatedAt = s.clock.Now()
 		if err := s.repo.UpdateKimNumber(ctx, q, current); err != nil {
 			return err
@@ -489,6 +511,27 @@ func (s *Service) UpdateKimNumber(ctx context.Context, id uuid.UUID, in KimNumbe
 	}); err != nil {
 		return nil, err
 	}
+
+	return number, nil
+}
+
+// UpdateKimNumberDescription изменяет только описание номера КИМ и время
+// обновления, не проверяя и не перезаписывая остальные поля номера.
+func (s *Service) UpdateKimNumberDescription(ctx context.Context, id uuid.UUID, description string) (*KimNumber, error) {
+	normalized, err := normalizeKimDescription(description)
+	if err != nil {
+		return nil, err
+	}
+	number, err := s.repo.GetKimNumber(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	if err := s.repo.UpdateKimNumberDescription(ctx, s.db, id, normalized, now); err != nil {
+		return nil, err
+	}
+	number.Description = normalized
+	number.UpdatedAt = now
 
 	return number, nil
 }
@@ -854,6 +897,7 @@ func (s *Service) ListTopicFopBranches(ctx context.Context, examYearID, topicID 
 			KimNumberID: number.ID,
 			Number:      number.Number,
 			AnswerType:  number.AnswerType,
+			Description: number.Description,
 		}
 	}
 	type branchKey struct {

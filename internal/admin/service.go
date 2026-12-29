@@ -48,6 +48,7 @@ type ContentAdmin interface {
 	GetKimNumber(ctx context.Context, id uuid.UUID) (*content.KimNumber, error)
 	CreateKimNumber(ctx context.Context, in content.KimNumberInput) (*content.KimNumber, error)
 	UpdateKimNumber(ctx context.Context, id uuid.UUID, in content.KimNumberInput) (*content.KimNumber, error)
+	UpdateKimNumberDescription(ctx context.Context, id uuid.UUID, description string) (*content.KimNumber, error)
 	DeleteKimNumber(ctx context.Context, id uuid.UUID) error
 	ListKimTopics(ctx context.Context, kimNumberID uuid.UUID) ([]content.KimTopic, error)
 	ListKimTopicCodes(ctx context.Context, examYearID *uuid.UUID) ([]content.KimTopicCode, error)
@@ -764,6 +765,25 @@ func (s *Service) UpdateKimNumber(ctx context.Context, actor Actor, id uuid.UUID
 		return nil, err
 	}
 	number, err := s.content.UpdateKimNumber(ctx, id, in)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "update", "kim_number", &id, before, number)
+
+	return number, nil
+}
+
+// UpdateKimNumberDescription изменяет только описание номера КИМ и пишет аудит.
+func (s *Service) UpdateKimNumberDescription(ctx context.Context, actor Actor, id uuid.UUID, description string) (*content.KimNumber, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+
+	before, err := s.content.GetKimNumber(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	number, err := s.content.UpdateKimNumberDescription(ctx, id, description)
 	if err != nil {
 		return nil, err
 	}

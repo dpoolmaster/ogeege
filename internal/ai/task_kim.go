@@ -114,20 +114,21 @@ func taskKimPromptValues(in DetermineTaskKimInput) map[string]string {
 	}
 
 	return map[string]string{
-		"track":           in.TrackTitle,
-		"subject":         in.Subject,
-		"exam_year":       fmt.Sprintf("%d", in.ExamYear),
-		"kim_answer_type": in.KimAnswerType,
-		"statement":       redactPII(in.StatementMD),
-		"options":         taskOptionsPrompt(options),
-		"answer":          redactPII(in.AnswerDisplay),
-		"reference":       redactPII(in.ReferenceSolutionMD),
-		"section_code":    in.SectionCode,
-		"section_title":   in.SectionTitle,
-		"topic_code":      in.TopicCode,
-		"topic_title":     in.TopicTitle,
-		"candidate_kims":  taskKimNumbersPrompt(kimNumbersFromBranches(in.Branches)),
-		"branches":        taskKimBranchesPrompt(in.Branches),
+		"track":            in.TrackTitle,
+		"subject":          in.Subject,
+		"exam_year":        fmt.Sprintf("%d", in.ExamYear),
+		"kim_answer_type":  in.KimAnswerType,
+		"statement":        redactPII(in.StatementMD),
+		"options":          taskOptionsPrompt(options),
+		"answer":           redactPII(in.AnswerDisplay),
+		"reference":        redactPII(in.ReferenceSolutionMD),
+		"section_code":     in.SectionCode,
+		"section_title":    in.SectionTitle,
+		"topic_code":       in.TopicCode,
+		"topic_title":      in.TopicTitle,
+		"candidate_kims":   taskKimNumbersPrompt(kimNumbersFromBranches(in.Branches)),
+		"kim_descriptions": taskKimDescriptionsPrompt(in),
+		"branches":         taskKimBranchesPrompt(in.Branches),
 	}
 }
 
@@ -158,6 +159,20 @@ func taskKimNumbersPrompt(numbers []int) string {
 	}
 
 	return strings.Join(parts, ", ")
+}
+
+func taskKimDescriptionsPrompt(in DetermineTaskKimInput) string {
+	numbers := kimNumbersFromBranches(in.Branches)
+	if len(numbers) == 0 {
+		return "нет"
+	}
+
+	var builder strings.Builder
+	for _, number := range numbers {
+		fmt.Fprintf(&builder, "- %d — %s\n", number, valueOrNotSpecified(in.KimDescriptions[number]))
+	}
+
+	return strings.TrimRight(builder.String(), "\n")
 }
 
 func taskKimBranchesPrompt(branches []DetermineTaskKimBranch) string {

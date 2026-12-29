@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,14 +22,15 @@ const kimNumberColumns = `
     answer_type,
     max_primary_score::int,
     COALESCE(title, ''),
+    COALESCE(description, ''),
     created_at,
     updated_at
 `
 
 const createKimNumberQuery = `
 INSERT INTO content.kim_numbers (
-    id, exam_year_id, number, part, answer_type, max_primary_score, title, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $8)
+    id, exam_year_id, number, part, answer_type, max_primary_score, title, description, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $9)
 `
 
 const updateKimNumberQuery = `
@@ -38,7 +40,15 @@ SET number = $2,
     answer_type = $4,
     max_primary_score = $5,
     title = NULLIF($6, ''),
-    updated_at = $7
+    description = NULLIF($7, ''),
+    updated_at = $8
+WHERE id = $1
+`
+
+const updateKimNumberDescriptionQuery = `
+UPDATE content.kim_numbers
+SET description = NULLIF($2, ''),
+    updated_at = $3
 WHERE id = $1
 `
 
@@ -79,7 +89,7 @@ WHERE exam_year_id = $1
 func (r *PgRepository) CreateKimNumber(ctx context.Context, q db.Querier, number *KimNumber) error {
 	if _, err := q.Exec(ctx, createKimNumberQuery,
 		number.ID, number.ExamYearID, number.Number, number.Part, string(number.AnswerType),
-		number.MaxPrimaryScore, number.Title, number.CreatedAt,
+		number.MaxPrimaryScore, number.Title, number.Description, number.CreatedAt,
 	); err != nil {
 		return wrapWriteError("создать номер КИМ", err)
 	}
@@ -91,9 +101,20 @@ func (r *PgRepository) CreateKimNumber(ctx context.Context, q db.Querier, number
 func (r *PgRepository) UpdateKimNumber(ctx context.Context, q db.Querier, number *KimNumber) error {
 	if _, err := q.Exec(ctx, updateKimNumberQuery,
 		number.ID, number.Number, number.Part, string(number.AnswerType),
-		number.MaxPrimaryScore, number.Title, number.UpdatedAt,
+		number.MaxPrimaryScore, number.Title, number.Description, number.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить номер КИМ", err)
+	}
+
+	return nil
+}
+
+// UpdateKimNumberDescription изменяет только описание номера КИМ и время обновления.
+func (r *PgRepository) UpdateKimNumberDescription(
+	ctx context.Context, q db.Querier, id uuid.UUID, description string, now time.Time,
+) error {
+	if _, err := q.Exec(ctx, updateKimNumberDescriptionQuery, id, description, now); err != nil {
+		return wrapWriteError("обновить описание номера КИМ", err)
 	}
 
 	return nil
@@ -692,6 +713,7 @@ func scanKimNumber(row rowScanner) (*KimNumber, error) {
 		&number.AnswerType,
 		&number.MaxPrimaryScore,
 		&number.Title,
+		&number.Description,
 		&number.CreatedAt,
 		&number.UpdatedAt,
 	)

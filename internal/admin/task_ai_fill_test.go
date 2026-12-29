@@ -52,6 +52,7 @@ type taskAIFillContentFake struct {
 
 	formData       *content.TaskTopicFormData
 	branches       []content.TopicFopBranch
+	kimDescription string
 	topicFormCalls int
 }
 
@@ -282,7 +283,7 @@ func (f *taskAIFillContentFake) GetKimNumber(_ context.Context, id uuid.UUID) (*
 	}
 	return &content.KimNumber{
 		ID: id, ExamYearID: f.formData.ExamYear.ID, Number: 1,
-		AnswerType: content.AnswerTypeShort,
+		AnswerType: content.AnswerTypeShort, Description: f.kimDescription,
 	}, nil
 }
 
@@ -316,8 +317,10 @@ func (f *taskAIFillContentFake) configureTopicSuggestion(task *content.Task, top
 		ContentCode: "fop-code",
 		KimNumbers: []content.TopicKimNumber{{
 			KimNumberID: kimID, Number: kimNumber, AnswerType: content.AnswerTypeShort,
+			Description: "Проверяет умение работать с дробями",
 		}},
 	}}
+	f.kimDescription = "Проверяет умение работать с дробями"
 }
 
 func taskAIFillTestTask(statement string) *content.Task {
@@ -390,6 +393,12 @@ func TestTaskAIFillWorkerRunsStepsInOrderAndOverwritesPair(t *testing.T) {
 	newKimID := uuid.Must(uuid.NewV7())
 	suggestedTopicID := uuid.Must(uuid.NewV7())
 	contentAdmin.configureTopicSuggestion(task, suggestedTopicID, newKimID, 2)
+	contentAdmin.mu.Lock()
+	contentAdmin.branches[0].KimNumbers = append(contentAdmin.branches[0].KimNumbers, content.TopicKimNumber{
+		KimNumberID: uuid.Must(uuid.NewV7()), Number: 3, AnswerType: content.AnswerTypeShort,
+		Description: "Другое описание",
+	})
+	contentAdmin.mu.Unlock()
 	contentAdmin.setCandidates(task)
 
 	topicAI := &taskTopicAI{
@@ -469,6 +478,14 @@ func TestTaskAIFillWorkerRunsStepsInOrderAndOverwritesPair(t *testing.T) {
 
 	if len(generator.inputs) != 1 || len(topicAI.branchInputs) != 1 || len(topicAI.subtopicInputs) != 1 {
 		t.Fatalf("вызовы AI: решение %d, раздел %d, подтема %d", len(generator.inputs), len(topicAI.branchInputs), len(topicAI.subtopicInputs))
+	}
+	if topicAI.branchInputs[0].KimDescription != "Проверяет умение работать с дробями" ||
+		topicAI.subtopicInputs[0].KimDescription != "Проверяет умение работать с дробями" {
+		t.Fatalf("описание КИМ в AI-заполнении = %q / %q",
+			topicAI.branchInputs[0].KimDescription, topicAI.subtopicInputs[0].KimDescription)
+	}
+	if topicAI.kimInput.KimDescriptions[2] != "Проверяет умение работать с дробями" {
+		t.Fatalf("описания кандидатов КИМ в AI-заполнении = %+v", topicAI.kimInput.KimDescriptions)
 	}
 
 	previousSeq := final.Log[len(final.Log)-2].Seq

@@ -47,6 +47,11 @@ type kimNumberRequest struct {
 	AnswerType      string `json:"answer_type" form:"answer_type"`
 	MaxPrimaryScore int    `json:"max_primary_score" form:"max_primary_score"`
 	Title           string `json:"title" form:"title"`
+	Description     string `json:"description" form:"description"`
+}
+
+type kimNumberDescriptionRequest struct {
+	Description string `json:"description"`
 }
 
 type kimTopicRequest struct {
@@ -469,6 +474,7 @@ type kimNumberResponse struct {
 	AnswerType      string                 `json:"answer_type"`
 	MaxPrimaryScore int                    `json:"max_primary_score"`
 	Title           string                 `json:"title"`
+	Description     string                 `json:"description"`
 	TopicLinks      []kimTopicLinkResponse `json:"topic_links"`
 	FopCodes        []kimFopCodeResponse   `json:"fop_codes"`
 	CreatedAt       time.Time              `json:"created_at"`
@@ -756,7 +762,8 @@ func toKimNumberResponse(number *content.KimNumber) kimNumberResponse {
 	return kimNumberResponse{
 		ID: number.ID, ExamYearID: number.ExamYearID, Number: number.Number, Part: number.Part,
 		AnswerType: string(number.AnswerType), MaxPrimaryScore: number.MaxPrimaryScore, Title: number.Title,
-		TopicLinks: []kimTopicLinkResponse{}, FopCodes: []kimFopCodeResponse{},
+		Description: number.Description,
+		TopicLinks:  []kimTopicLinkResponse{}, FopCodes: []kimFopCodeResponse{},
 		CreatedAt: number.CreatedAt, UpdatedAt: number.UpdatedAt,
 	}
 }

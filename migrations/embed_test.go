@@ -12,8 +12,75 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 65 {
-		t.Fatalf("версия = %d, ожидалась 65", version)
+	if version != 68 {
+		t.Fatalf("версия = %d, ожидалась 68", version)
+	}
+}
+
+func TestKimNumberDescriptionMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000066_content_kim_number_description.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	if !strings.Contains(string(up), "ADD COLUMN description text") {
+		t.Fatalf("UP-миграция не добавляет колонку description: %s", up)
+	}
+	down, err := fs.ReadFile(FS, "000066_content_kim_number_description.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DROP COLUMN IF EXISTS description") {
+		t.Fatalf("DOWN-миграция не удаляет колонку description: %s", down)
+	}
+}
+
+func TestDetermineTaskKimDescriptionsMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000068_ai_determine_task_kim_descriptions.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"'determine_task_kim'", "{{kim_descriptions}}", "Описания номеров КИМ-кандидатов",
+		"учитывая описания", "'archived'", "'active'", "'01900000-0000-7000-8000-000000000028'",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция выбора КИМ не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000068_ai_determine_task_kim_descriptions.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.prompt_templates") ||
+		!strings.Contains(string(down), "'01900000-0000-7000-8000-000000000028'") ||
+		!strings.Contains(string(down), "SET status = 'active'") {
+		t.Fatalf("DOWN-миграция не восстанавливает прежнюю версию шаблона: %s", down)
+	}
+}
+
+func TestKimDescriptionTemplatesMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000067_ai_kim_description_templates.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"'determine_task_topic'", "'determine_task_topic_branch'", "'determine_task_topic_subtopic'",
+		"'generate_task_solution'", "{{kim_description}}", "'archived'", "'active'",
+		"'01900000-0000-7000-8000-000000000024'", "'01900000-0000-7000-8000-000000000025'",
+		"'01900000-0000-7000-8000-000000000026'", "'01900000-0000-7000-8000-000000000027'",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция шаблонов не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000067_ai_kim_description_templates.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "DELETE FROM ai.prompt_templates") ||
+		!strings.Contains(string(down), "'01900000-0000-7000-8000-000000000027'") ||
+		!strings.Contains(string(down), "SET status = 'active'") {
+		t.Fatalf("DOWN-миграция не восстанавливает прежние версии шаблонов: %s", down)
 	}
 }
 
@@ -317,6 +384,9 @@ func TestNoCrossSchemaReferences(t *testing.T) {
 		{name: "ai-model-supports-images", file: "000060_ai_model_supports_images.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "ai-generate-task-solution-images-template", file: "000061_ai_generate_task_solution_images_template.up.sql", allowed: map[string]bool{"ai": true}},
 		{name: "content-task-changes", file: "000064_content_task_changes.up.sql", allowed: map[string]bool{"content": true}},
+		{name: "content-kim-number-description", file: "000066_content_kim_number_description.up.sql", allowed: map[string]bool{"content": true}},
+		{name: "ai-kim-description-templates", file: "000067_ai_kim_description_templates.up.sql", allowed: map[string]bool{"ai": true}},
+		{name: "ai-determine-task-kim-descriptions", file: "000068_ai_determine_task_kim_descriptions.up.sql", allowed: map[string]bool{"ai": true}},
 	}
 
 	referencePattern := regexp.MustCompile(`(?i)REFERENCES\s+([a-z_]+)\.[a-z_]+`)

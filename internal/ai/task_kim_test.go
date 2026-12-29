@@ -26,7 +26,7 @@ func taskKimTemplate() *Template {
 		UserPrompt: "Трек: {{track}} ({{subject}})\nГод: {{exam_year}}\n" +
 			"Раздел: {{section_code}} — {{section_title}}\nТема: {{topic_code}} — {{topic_title}}\n" +
 			"Условие:\n{{statement}}\n\nВарианты:\n{{options}}\n\nОтвет: {{answer}}\nЭталон:\n{{reference}}\n\n" +
-			"Кандидаты: {{candidate_kims}}\n\nВетки:\n{{branches}}",
+			"Кандидаты: {{candidate_kims}}\n\nОписания кандидатов:\n{{kim_descriptions}}\n\nВетки:\n{{branches}}",
 		ResponseSchema: json.RawMessage(`{"type":"object","required":["fop_code","kim_number"]}`),
 	}
 }
@@ -45,6 +45,11 @@ func taskKimInput() DetermineTaskKimInput {
 		SectionTitle:        "Алгебраические выражения",
 		TopicCode:           "2.1.6",
 		TopicTitle:          "Формулы и выражение переменной из формулы",
+		KimDescriptions: map[int]string{
+			1:  "Проверяет вычисления по формулам",
+			12: "Проверяет преобразование выражений",
+			20: "   ",
+		},
 		Branches: []DetermineTaskKimBranch{
 			{
 				ContentCode: "146.4.3.4",
@@ -106,6 +111,10 @@ func TestDetermineTaskKimRendersPromptAndJournals(t *testing.T) {
 		"Мощность тока вычисляется по формуле", "1. первый вариант", "2. второй вариант",
 		"Ответ: 4", "2 + 2 = 4",
 		"Кандидаты: 1, 2, 12, 20",
+		"- 1 — Проверяет вычисления по формулам",
+		"- 2 — не указано",
+		"- 12 — Проверяет преобразование выражений",
+		"- 20 — не указано",
 		"Ветка 146.4.3.4 (КИМ: 1, 2, 12)",
 		"- Буквенные выражения",
 		"  - Применение букв для записи выражений",
@@ -131,6 +140,31 @@ func TestDetermineTaskKimRendersPromptAndJournals(t *testing.T) {
 	}
 	if strings.Contains(string(request.Payload), "student@example.ru") {
 		t.Fatalf("в payload журнала попал email: %s", request.Payload)
+	}
+}
+
+func TestDetermineTaskKimDescriptionsFallback(t *testing.T) {
+	repo := newFakeRepo()
+	repo.templates[TemplateDetermineTaskKim] = taskKimTemplate()
+	var received recordedRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		if err := json.Unmarshal(body, &received); err != nil {
+			t.Errorf("разобрать запрос: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"fop_code\":\"146.5.2.2\",\"kim_number\":12}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
+	}))
+	defer server.Close()
+	service := testService(t, repo, server.URL, config.AIConfig{Enabled: true})
+
+	input := taskKimInput()
+	input.KimDescriptions = nil
+	if _, err := service.DetermineTaskKim(context.Background(), input); err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if len(received.Messages) != 2 || !strings.Contains(received.Messages[1].Content, "- 12 — не указано") ||
+		!strings.Contains(received.Messages[1].Content, "- 20 — не указано") {
+		t.Fatalf("промпт без описаний = %+v", received.Messages)
 	}
 }
 

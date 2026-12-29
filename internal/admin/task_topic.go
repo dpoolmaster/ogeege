@@ -55,7 +55,10 @@ type taskTopicFormCandidate struct {
 	ParentContext string
 }
 
-func taskTopicFormAIInput(actor Actor, data *content.TaskTopicFormData, in TaskTopicFormInput, answerType content.AnswerType) ai.DetermineTaskTopicInput {
+func taskTopicFormAIInput(
+	actor Actor, data *content.TaskTopicFormData, in TaskTopicFormInput,
+	answerType content.AnswerType, kimDescription string,
+) ai.DetermineTaskTopicInput {
 	options := make([]string, 0, len(in.Options))
 	for _, option := range in.Options {
 		if option = strings.TrimSpace(option); option != "" {
@@ -69,6 +72,7 @@ func taskTopicFormAIInput(actor Actor, data *content.TaskTopicFormData, in TaskT
 		TrackTitle:          data.Exam.Title,
 		ExamYear:            data.ExamYear.Year,
 		KimAnswerType:       string(answerType),
+		KimDescription:      strings.TrimSpace(kimDescription),
 		StatementMD:         strings.TrimSpace(in.StatementMD),
 		Options:             options,
 		AnswerDisplay:       in.AnswerDisplay,
@@ -184,11 +188,15 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 	if s.topicAI == nil {
 		return nil, errors.New("определение темы не настроено")
 	}
-	answerType, err := s.taskTopicFormAnswerType(ctx, in)
+	answerType, kim, err := s.taskTopicFormAnswerType(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	audit.AnswerType = string(answerType)
+	kimDescription := ""
+	if kim != nil {
+		kimDescription = kim.Description
+	}
 	data, err := s.content.GetTaskTopicFormData(ctx, in.ExamYearID, answerType)
 	if err != nil {
 		return nil, err
@@ -234,7 +242,7 @@ func (s *Service) DetermineTaskTopicForm(ctx context.Context, actor Actor, in Ta
 		return nil, fmt.Errorf("%w: тип ответа «%s»", ErrNoCompatibleTopics, taskTopicFormAnswerTypeTitle(answerType))
 	}
 
-	aiInput := taskTopicFormAIInput(actor, data, in, answerType)
+	aiInput := taskTopicFormAIInput(actor, data, in, answerType, kimDescription)
 	excluded := make(map[uuid.UUID]struct{})
 	for {
 		audit.SectionCode = ""
@@ -376,22 +384,25 @@ func taskTopicFormFilterCandidates(candidates []taskTopicFormCandidate, excluded
 
 // taskTopicFormAnswerType определяет ожидаемый тип ответа: по выбранному
 // в форме номеру КИМ этого учебного года, а без него — по виду проверки.
-func (s *Service) taskTopicFormAnswerType(ctx context.Context, in TaskTopicFormInput) (content.AnswerType, error) {
+// Возвращает уже прочитанный номер КИМ, чтобы не запрашивать его повторно.
+func (s *Service) taskTopicFormAnswerType(
+	ctx context.Context, in TaskTopicFormInput,
+) (content.AnswerType, *content.KimNumber, error) {
 	if in.KimNumberID == nil {
-		return content.RequiredKimAnswerType(in.AnswerKind), nil
+		return content.RequiredKimAnswerType(in.AnswerKind), nil, nil
 	}
 	kim, err := s.content.GetKimNumber(ctx, *in.KimNumberID)
 	if err != nil {
 		if errors.Is(err, content.ErrNotFound) {
-			return "", &content.ValidationError{Field: "kim_number_id", Message: "номер КИМ не найден"}
+			return "", nil, &content.ValidationError{Field: "kim_number_id", Message: "номер КИМ не найден"}
 		}
-		return "", fmt.Errorf("прочитать номер КИМ: %w", err)
+		return "", nil, fmt.Errorf("прочитать номер КИМ: %w", err)
 	}
 	if kim == nil || kim.ExamYearID != in.ExamYearID {
-		return "", &content.ValidationError{Field: "kim_number_id", Message: "номер КИМ принадлежит другому учебному году"}
+		return "", nil, &content.ValidationError{Field: "kim_number_id", Message: "номер КИМ принадлежит другому учебному году"}
 	}
 
-	return content.RequiredKimAnswerType(string(kim.AnswerType)), nil
+	return content.RequiredKimAnswerType(string(kim.AnswerType)), kim, nil
 }
 
 func taskTopicFormAnswerTypeTitle(answerType content.AnswerType) string {
@@ -472,6 +483,10 @@ func (s *Service) determineTaskTopicFormKim(
 			ContentCode: branch.ContentCode, KimNumbers: numbers, Nodes: nodes,
 		})
 	}
+	kimDescriptions := make(map[int]string, len(kimByNumber))
+	for number, kim := range kimByNumber {
+		kimDescriptions[number] = kim.Description
+	}
 	kimResult, err := s.topicAI.DetermineTaskKim(ctx, ai.DetermineTaskKimInput{
 		UserID:              actor.ID,
 		Subject:             data.Exam.Subject,
@@ -487,6 +502,7 @@ func (s *Service) determineTaskTopicFormKim(
 		TopicCode:           topic.Topic.Code,
 		TopicTitle:          topic.Topic.Title,
 		Branches:            aiBranches,
+		KimDescriptions:     kimDescriptions,
 	})
 	if err != nil {
 		return nil, "", err
@@ -559,6 +575,7 @@ func (s *Service) DetermineTaskTopic(ctx context.Context, actor Actor, taskID uu
 		ExamYear:            data.ExamYear.Year,
 		KimNumber:           data.KimNumber.Number,
 		KimAnswerType:       string(data.KimNumber.AnswerType),
+		KimDescription:      data.KimNumber.Description,
 		StatementMD:         data.Task.StatementMD,
 		Options:             options,
 		AnswerDisplay:       data.Task.AnswerDisplay,

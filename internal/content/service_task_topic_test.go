@@ -294,8 +294,8 @@ func TestListTopicFopBranches(t *testing.T) {
 		{ContentCode: "146.9.9", FopDocumentID: docID, Depth: 0, NodeType: "section", Code: "146.9.9", Text: "Без связей КИМ"},
 	}
 	repo.examKimNumbers = []KimNumber{
-		{ID: kim20ID, Number: 20, AnswerType: AnswerTypeExtended},
-		{ID: kim12ID, Number: 12, AnswerType: AnswerTypeShort},
+		{ID: kim20ID, Number: 20, AnswerType: AnswerTypeExtended, Description: "Развёрнутый ответ"},
+		{ID: kim12ID, Number: 12, AnswerType: AnswerTypeShort, Description: "Краткий ответ"},
 	}
 	repo.kimElements = []KimContentElement{
 		{FopDocumentID: docID, ContentCode: "146.5.2.2", KimNumber: 20},
@@ -316,8 +316,10 @@ func TestListTopicFopBranches(t *testing.T) {
 		branch.Nodes[0].Text != "Алгебраические выражения" || branch.Nodes[1].Depth != 1 ||
 		len(branch.KimNumbers) != 2 || branch.KimNumbers[0].Number != 12 ||
 		branch.KimNumbers[0].KimNumberID != kim12ID || branch.KimNumbers[0].AnswerType != AnswerTypeShort ||
+		branch.KimNumbers[0].Description != "Краткий ответ" ||
 		branch.KimNumbers[1].Number != 20 || branch.KimNumbers[1].KimNumberID != kim20ID ||
-		branch.KimNumbers[1].AnswerType != AnswerTypeExtended {
+		branch.KimNumbers[1].AnswerType != AnswerTypeExtended ||
+		branch.KimNumbers[1].Description != "Развёрнутый ответ" {
 		t.Fatalf("ветка = %+v", branch)
 	}
 	if repo.branchNodeCalls != 1 || repo.branchYearID != yearID || repo.branchTopicID != topicID {

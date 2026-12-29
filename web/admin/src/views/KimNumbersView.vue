@@ -13,6 +13,10 @@ const actionError = ref('')
 const actionDetails = ref([])
 const actionMessage = ref('')
 const attachingRows = ref(new Set())
+const descriptionDrafts = reactive({})
+const descriptionSaving = reactive({})
+const descriptionSuccess = reactive({})
+const descriptionErrors = reactive({})
 const filter = reactive({ exam_year_id: '' })
 const topicsDialog = ref(null)
 const topicsKim = ref(null)
@@ -48,14 +52,63 @@ const examYearLabels = computed(() => {
   return map
 })
 
+function syncDescriptionState(list) {
+  const ids = new Set()
+  for (const item of list) {
+    ids.add(item.id)
+    if (!(item.id in descriptionDrafts)) {
+      descriptionDrafts[item.id] = item.description || ''
+    }
+  }
+  for (const id of Object.keys(descriptionDrafts)) {
+    if (ids.has(id)) continue
+    delete descriptionDrafts[id]
+    delete descriptionSaving[id]
+    delete descriptionSuccess[id]
+    delete descriptionErrors[id]
+  }
+}
+
 async function load() {
   error.value = ''
   try {
     const query = filter.exam_year_id ? `?exam_year_id=${filter.exam_year_id}&limit=200` : '?limit=200'
     const data = await api('/admin/kim-numbers' + query)
-    items.value = data.items || []
+    const list = data.items || []
+    syncDescriptionState(list)
+    items.value = list
   } catch (err) {
     error.value = err.message
+  }
+}
+
+function descriptionChanged(item) {
+  return (descriptionDrafts[item.id] ?? '') !== (item.description ?? '')
+}
+
+function onDescriptionInput(item) {
+  descriptionSuccess[item.id] = ''
+  descriptionErrors[item.id] = ''
+}
+
+async function saveDescription(item) {
+  if (descriptionSaving[item.id] || !descriptionChanged(item)) return
+  const id = item.id
+  descriptionSaving[id] = true
+  descriptionSuccess[id] = ''
+  descriptionErrors[id] = ''
+  try {
+    const data = await api(`/admin/kim-numbers/${id}/description`, {
+      method: 'PATCH',
+      body: JSON.stringify({ description: descriptionDrafts[id] ?? '' })
+    })
+    item.description = data.description || ''
+    descriptionDrafts[id] = item.description
+    descriptionSuccess[id] = 'Сохранено'
+  } catch (err) {
+    descriptionErrors[id] = (err.fields && err.fields.description) || err.message || 'Не удалось сохранить описание'
+  } finally {
+    descriptionSaving[id] = false
   }
 }
 
@@ -312,7 +365,7 @@ onMounted(() => {
   <div class="admin-table-scroll">
     <table>
       <thead>
-        <tr><th>Номер</th><th>Год</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Темы</th><th></th></tr>
+        <tr><th>Номер</th><th>Год</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Описание</th><th>Темы</th><th></th></tr>
       </thead>
       <tbody>
         <template v-for="item in items" :key="item.id">
@@ -339,6 +392,39 @@ onMounted(() => {
             <td>{{ item.part }}</td>
             <td>{{ item.answer_type }}</td>
             <td>{{ item.max_primary_score }}</td>
+            <td class="kim-description-cell" @click.stop>
+              <textarea
+                v-model="descriptionDrafts[item.id]"
+                class="kim-description-input"
+                rows="3"
+                :disabled="descriptionSaving[item.id]"
+                :aria-label="`Описание номера КИМ №${item.number}`"
+                :aria-invalid="descriptionErrors[item.id] ? 'true' : 'false'"
+                @click.stop
+                @input="onDescriptionInput(item)"
+              ></textarea>
+              <div class="kim-description-actions">
+                <button
+                  type="button"
+                  class="secondary"
+                  :aria-label="`Сохранить описание номера КИМ №${item.number}`"
+                  :disabled="descriptionSaving[item.id] || !descriptionChanged(item)"
+                  :aria-busy="descriptionSaving[item.id] ? 'true' : 'false'"
+                  @click.stop="saveDescription(item)"
+                >
+                  {{ descriptionSaving[item.id] ? 'Сохранение...' : 'Сохранить' }}
+                </button>
+                <span
+                  v-if="descriptionSuccess[item.id]"
+                  class="admin-hint kim-description-status"
+                  role="status"
+                  aria-live="polite"
+                >{{ descriptionSuccess[item.id] }}</span>
+              </div>
+              <p v-if="descriptionErrors[item.id]" class="admin-field-error kim-description-error" role="alert">
+                {{ descriptionErrors[item.id] }}
+              </p>
+            </td>
             <td>
               <button type="button" class="secondary" @click.stop="openTopics(item)">Темы</button>
               <div v-if="item.topic_links?.length" class="kim-topic-links">
@@ -373,7 +459,7 @@ onMounted(() => {
             </td>
           </tr>
           <tr v-if="isExpanded(item.id)" class="kim-number-details-row">
-            <td colspan="7">
+            <td colspan="8">
               <div v-if="item.fop_codes?.length" class="kim-fop-hierarchy">
                 <div v-for="fopCode in item.fop_codes" :key="fopCode.code" class="kim-fop-hierarchy__code">
                   <ol

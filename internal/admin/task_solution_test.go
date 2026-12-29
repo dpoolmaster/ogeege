@@ -39,7 +39,8 @@ func (f *taskSolutionTestContent) BuildTaskSolutionContext(_ context.Context, in
 		ExamSubject: "math", AnswerType: "extended", AnswerKind: "extended",
 		TrackTitle: "ОГЭ математика", SubjectTitle: "Математика", ExamYear: "2025/2026",
 		Grade: "9", TopicPath: "Алгебра > Уравнения", KimNumber: 19, KimTitle: "Задание 19",
-		KimPart: 2, KimAnswerType: "развёрнутый ответ", Difficulty: "среднее",
+		KimDescription: "Проверяет квадратные уравнения",
+		KimPart:        2, KimAnswerType: "развёрнутый ответ", Difficulty: "среднее",
 		StatementMD: in.StatementMD, Options: []string{"Первый вариант", "Второй вариант"},
 		AnswerDisplay: in.AnswerDisplay, AnswerRules: "Тип проверки: развёрнутый ответ.",
 	}, nil
@@ -122,7 +123,8 @@ func TestGenerateTaskSolutionSuccessAndAudit(t *testing.T) {
 	aiInput := generator.inputs[0]
 	if aiInput.UserID != actor.ID || aiInput.Subject != "math" || aiInput.AnswerKind != "extended" ||
 		aiInput.SubjectTitle != "Математика" || aiInput.TrackTitle != "ОГЭ математика" ||
-		aiInput.TopicPath != "Алгебра > Уравнения" || aiInput.AnswerRules == "" {
+		aiInput.TopicPath != "Алгебра > Уравнения" || aiInput.AnswerRules == "" ||
+		aiInput.KimDescription != "Проверяет квадратные уравнения" {
 		t.Fatalf("вход AI = %+v", aiInput)
 	}
 	if contentAdmin.contextInput.ExamYearID != input.ExamYearID ||

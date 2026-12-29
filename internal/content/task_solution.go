@@ -30,24 +30,25 @@ type TaskSolutionInput struct {
 // подстановок не входят: коды хранятся только во внутренних полях выбора
 // шаблона.
 type TaskSolutionContext struct {
-	ExamSubject   string
-	AnswerType    string
-	AnswerKind    string
-	TrackTitle    string
-	SubjectTitle  string
-	ExamYear      string
-	Grade         string
-	TopicPath     string
-	KimNumber     int
-	KimTitle      string
-	KimPart       int
-	KimAnswerType string
-	Difficulty    string
-	StatementMD   string
-	Options       []string
-	Images        []TaskSolutionImage
-	AnswerDisplay string
-	AnswerRules   string
+	ExamSubject    string
+	AnswerType     string
+	AnswerKind     string
+	TrackTitle     string
+	SubjectTitle   string
+	ExamYear       string
+	Grade          string
+	TopicPath      string
+	KimNumber      int
+	KimTitle       string
+	KimDescription string
+	KimPart        int
+	KimAnswerType  string
+	Difficulty     string
+	StatementMD    string
+	Options        []string
+	Images         []TaskSolutionImage
+	AnswerDisplay  string
+	AnswerRules    string
 }
 
 type taskSolutionSpec struct {
@@ -151,24 +152,25 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 	}
 
 	return &TaskSolutionContext{
-		ExamSubject:   exam.Subject,
-		AnswerType:    string(kim.AnswerType),
-		AnswerKind:    kind,
-		TrackTitle:    exam.Title,
-		SubjectTitle:  subjectTitle(exam.Subject),
-		ExamYear:      year.AcademicYearLabel(),
-		Grade:         grade,
-		TopicPath:     topicPath(chain),
-		KimNumber:     kim.Number,
-		KimTitle:      strings.TrimSpace(kim.Title),
-		KimPart:       kim.Part,
-		KimAnswerType: answerTypeLabel(kim.AnswerType),
-		Difficulty:    difficultyLabel(in.Difficulty),
-		StatementMD:   strings.TrimSpace(statementMD),
-		Options:       orderedOptionContents(transformedOptions),
-		Images:        images,
-		AnswerDisplay: strings.TrimSpace(in.AnswerDisplay),
-		AnswerRules:   rules,
+		ExamSubject:    exam.Subject,
+		AnswerType:     string(kim.AnswerType),
+		AnswerKind:     kind,
+		TrackTitle:     exam.Title,
+		SubjectTitle:   subjectTitle(exam.Subject),
+		ExamYear:       year.AcademicYearLabel(),
+		Grade:          grade,
+		TopicPath:      topicPath(chain),
+		KimNumber:      kim.Number,
+		KimTitle:       strings.TrimSpace(kim.Title),
+		KimDescription: strings.TrimSpace(kim.Description),
+		KimPart:        kim.Part,
+		KimAnswerType:  answerTypeLabel(kim.AnswerType),
+		Difficulty:     difficultyLabel(in.Difficulty),
+		StatementMD:    strings.TrimSpace(statementMD),
+		Options:        orderedOptionContents(transformedOptions),
+		Images:         images,
+		AnswerDisplay:  strings.TrimSpace(in.AnswerDisplay),
+		AnswerRules:    rules,
 	}, nil
 }
 

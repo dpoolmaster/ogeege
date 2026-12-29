@@ -3592,6 +3592,50 @@ body {
   background: var(--pico-form-element-background-color);
 }
 
+.kim-description-cell {
+  min-width: 16rem;
+  vertical-align: top;
+}
+
+.kim-description-input {
+  width: 100%;
+  min-height: 4.5rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.kim-description-input:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
+.kim-description-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.kim-description-actions button {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+}
+
+.kim-description-actions button:focus-visible {
+  outline: 2px solid var(--pico-primary-focus);
+  outline-offset: 2px;
+}
+
+.kim-description-status {
+  margin: 0;
+}
+
+.kim-description-error {
+  margin: 0.25rem 0 0;
+}
+
 .kim-fop-hierarchy {
   display: flex;
   flex-direction: column;

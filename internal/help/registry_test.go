@@ -52,9 +52,24 @@ func TestRegistryCompleteness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("прочитать справку заданий: %v", err)
 	}
-	for _, fragment := range []string{"Описание изображения", "alt", "внешние URL", "История изменений", "Было", "Стало", "Показать ещё", "автор недоступен"} {
+	for _, fragment := range []string{
+		"Описание изображения", "alt", "внешние URL", "История изменений", "Было", "Стало", "Показать ещё", "автор недоступен",
+		"описание выбранного в форме номера КИМ", "описание номера КИМ", "не указано",
+		"описания всех номеров-кандидатов",
+	} {
 		if !strings.Contains(string(tasksDoc), fragment) {
 			t.Fatalf("справка заданий не описывает %q", fragment)
+		}
+	}
+	kimNumbersDoc, err := fs.ReadFile(Docs(), "docs/admin-kim-numbers.md")
+	if err != nil {
+		t.Fatalf("прочитать справку номеров КИМ: %v", err)
+	}
+	for _, fragment := range []string{
+		"**Описание**", "4000", "не показывается ученикам", "Сохранить", "ошибке валидации", "описание",
+	} {
+		if !strings.Contains(string(kimNumbersDoc), fragment) {
+			t.Fatalf("справка номеров КИМ не описывает %q", fragment)
 		}
 	}
 	if section, ok := Lookup("admin-ai-models"); !ok {

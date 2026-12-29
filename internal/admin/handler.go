@@ -58,6 +58,7 @@ func (h *Handler) Register(group *gin.RouterGroup) {
 	group.POST("/kim-numbers", h.createKimNumber)
 	group.GET("/kim-numbers/:id", h.getKimNumber)
 	group.PATCH("/kim-numbers/:id", h.updateKimNumber)
+	group.PATCH("/kim-numbers/:id/description", h.updateKimNumberDescription)
 	group.DELETE("/kim-numbers/:id", h.deleteKimNumber)
 	group.GET("/kim-numbers/:id/topics", h.listKimTopics)
 	group.PUT("/kim-numbers/:id/topics", h.setKimTopics)
@@ -561,6 +562,27 @@ func (h *Handler) updateKimNumber(c *gin.Context) {
 		return
 	}
 	number, err := h.service.UpdateKimNumber(c.Request.Context(), actor, id, input)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toKimNumberResponse(number))
+}
+
+func (h *Handler) updateKimNumberDescription(c *gin.Context) {
+	id, ok := h.pathID(c)
+	if !ok {
+		return
+	}
+	var req kimNumberDescriptionRequest
+	if !h.bind(c, &req) {
+		return
+	}
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	number, err := h.service.UpdateKimNumberDescription(c.Request.Context(), actor, id, req.Description)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -2470,6 +2492,7 @@ func (h *Handler) kimNumberInput(c *gin.Context, req kimNumberRequest) (content.
 	return content.KimNumberInput{
 		ExamYearID: examYearID, Number: req.Number, Part: req.Part,
 		AnswerType: content.AnswerType(req.AnswerType), MaxPrimaryScore: req.MaxPrimaryScore, Title: req.Title,
+		Description: req.Description,
 	}, true
 }
 
