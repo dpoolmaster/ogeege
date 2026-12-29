@@ -498,8 +498,8 @@ func normalizeOperators(value string) string {
 var identifierMap = map[string]string{
 	"π": `\pi `, "α": `\alpha `, "β": `\beta `, "γ": `\gamma `, "δ": `\delta `,
 	"θ": `\theta `, "λ": `\lambda `, "μ": `\mu `, "σ": `\sigma `, "φ": `\varphi `,
-	"ω": `\omega `, "sin": `\sin`, "cos": `\cos`, "tan": `\tan`, "log": `\log`,
-	"ln": `\ln`, "max": `\max`, "min": `\min`, "lim": `\lim`,
+	"ω": `\omega `, "sin": `\sin `, "cos": `\cos `, "tan": `\tan `, "log": `\log `,
+	"ln": `\ln `, "max": `\max `, "min": `\min `, "lim": `\lim `,
 }
 
 var operatorMap = map[string]string{
