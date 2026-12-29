@@ -107,7 +107,12 @@ const topicError = ref('')
 const formTopicBusy = ref(false)
 const formTopicError = ref('')
 const formTopicHint = ref('')
+const formTopicKimDescription = ref('')
 let formTopicRequestSeq = 0
+const topicKimDescription = computed(() => {
+  const number = kimNumbers.value.find((item) => item.id === topicTask.value?.kim_number_id)
+  return (number?.description || '').trim()
+})
 const solutionGenerating = ref(false)
 const solutionError = ref('')
 const solutionHint = ref('')
@@ -628,6 +633,7 @@ function onFormAnswerTypeChange(event) {
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
+  formTopicKimDescription.value = ''
   formAutoClearHint.value = ''
   if (next === 'extended') {
     answerSpec.kind = 'extended'
@@ -877,6 +883,7 @@ function onFormYearChange() {
   form.topic_id = ''
   formTopicError.value = ''
   formTopicHint.value = ''
+  formTopicKimDescription.value = ''
   formAutoClearHint.value = ''
 }
 
@@ -995,6 +1002,7 @@ async function determineFormTopic() {
   formTopicBusy.value = true
   formTopicError.value = ''
   formTopicHint.value = ''
+  formTopicKimDescription.value = ''
   formAutoClearHint.value = ''
   try {
     const data = await api('/admin/tasks/determine-topic', {
@@ -1033,6 +1041,11 @@ async function determineFormTopic() {
       }
     }
     form.topic_id = data.topic_id
+    const currentKim = nextKim || kimNumbers.value.find((item) => item.id === form.kim_number_id)
+    const kimDescription = (currentKim?.description || '').trim()
+    if (kimDescription) {
+      formTopicKimDescription.value = `Описание КИМ №${currentKim.number}: ${kimDescription}`
+    }
     if (nextKim) {
       form.kim_number_id = nextKim.id
       formTopicHint.value = `Определена тема: ${data.code}. ${data.title}. Назначен КИМ №${data.kim_number}. Тип ответа не изменён: ${answerTypeLabels[expectedAnswerType] || expectedAnswerType}.`
@@ -1542,6 +1555,7 @@ function openDialog() {
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
+  formTopicKimDescription.value = ''
   formFilterMode.value = 'reset'
   formAutoClearHint.value = ''
   resetSolutionState()
@@ -1586,6 +1600,7 @@ function onDialogClose() {
   formTopicBusy.value = false
   formTopicError.value = ''
   formTopicHint.value = ''
+  formTopicKimDescription.value = ''
   resetOptionState()
   resetHistory()
   clearTaskIdQuery()
@@ -2389,6 +2404,7 @@ onBeforeUnmount(() => {
         <p v-if="topicError" class="admin-error" role="alert">{{ topicError }}</p>
         <div v-if="topicSuggestion" class="admin-field">
           <p><strong>Предложенная тема:</strong> {{ topicSuggestion.code }}. {{ topicSuggestion.title }}</p>
+          <p v-if="topicKimDescription"><strong>Описание номера КИМ:</strong> {{ topicKimDescription }}</p>
           <p v-if="topicSuggestion.model" class="admin-hint">Модель: {{ topicSuggestion.model }}</p>
           <div class="admin-actions">
             <button type="button" :disabled="topicAccepting || topicBusy" @click="acceptTopic">
@@ -2782,6 +2798,7 @@ onBeforeUnmount(() => {
             <span v-if="formTopicBusy" class="admin-hint" role="status" aria-live="polite">Запрос к AI выполняется...</span>
             <p v-if="formTopicError" class="admin-error" role="alert">{{ formTopicError }}</p>
             <p v-if="formTopicHint" class="admin-success" role="status">{{ formTopicHint }}</p>
+            <p v-if="formTopicKimDescription" class="admin-hint" role="status">{{ formTopicKimDescription }}</p>
             <p v-if="formTopicFilterHint" id="task-form-topic-filter-hint" class="admin-hint">
               {{ formTopicFilterHint }}
             </p>

@@ -365,7 +365,7 @@ onMounted(() => {
   <div class="admin-table-scroll">
     <table>
       <thead>
-        <tr><th>Номер</th><th>Год</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Описание</th><th>Темы</th><th></th></tr>
+        <tr><th>Номер</th><th>Год</th><th>Часть</th><th>Ответ</th><th>Балл</th><th>Темы</th><th></th></tr>
       </thead>
       <tbody>
         <template v-for="item in items" :key="item.id">
@@ -374,7 +374,7 @@ onMounted(() => {
             :class="{ 'kim-number-row--expanded': isExpanded(item.id) }"
             @click="toggleExpanded(item.id)"
           >
-            <td class="kim-number-cell">
+            <td class="kim-number-cell" rowspan="2">
               <div class="kim-number-head">
                 <button
                   type="button"
@@ -392,17 +392,54 @@ onMounted(() => {
             <td>{{ item.part }}</td>
             <td>{{ item.answer_type }}</td>
             <td>{{ item.max_primary_score }}</td>
-            <td class="kim-description-cell" @click.stop>
-              <textarea
-                v-model="descriptionDrafts[item.id]"
-                class="kim-description-input"
-                rows="3"
-                :disabled="descriptionSaving[item.id]"
-                :aria-label="`Описание номера КИМ №${item.number}`"
-                :aria-invalid="descriptionErrors[item.id] ? 'true' : 'false'"
-                @click.stop
-                @input="onDescriptionInput(item)"
-              ></textarea>
+            <td rowspan="2">
+              <button type="button" class="secondary" @click.stop="openTopics(item)">Темы</button>
+              <div v-if="item.topic_links?.length" class="kim-topic-links">
+                <router-link
+                  v-for="link in item.topic_links"
+                  :key="link.topic_id"
+                  class="kim-topic-link"
+                  :class="topicLinkClass(link)"
+                  :to="{ path: '/theory', query: { topic_id: link.topic_id } }"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="topicLinkTitle(link)"
+                  @click.stop
+                >
+                  {{ link.code }}
+                </router-link>
+              </div>
+            </td>
+            <td class="admin-actions" rowspan="2">
+              <button
+                type="button"
+                class="secondary kim-topics-attach-button"
+                title="Привязать темы"
+                :aria-label="`Привязать темы для номера КИМ №${item.number}`"
+                :disabled="isAttaching(item.id)"
+                :aria-busy="isAttaching(item.id) ? 'true' : 'false'"
+                @click.stop="attachTopicsFromFop(item)"
+              >
+                {{ isAttaching(item.id) ? '…' : 'ПТ' }}
+              </button>
+              <button type="button" class="secondary" @click.stop="remove(item)">Удалить</button>
+            </td>
+          </tr>
+          <tr class="kim-description-row">
+            <td colspan="4" class="kim-description-cell" @click.stop>
+              <label class="kim-description-field">
+                <span class="kim-description-label">Описание</span>
+                <textarea
+                  v-model="descriptionDrafts[item.id]"
+                  class="kim-description-input"
+                  rows="3"
+                  :disabled="descriptionSaving[item.id]"
+                  :aria-label="`Описание номера КИМ №${item.number}`"
+                  :aria-invalid="descriptionErrors[item.id] ? 'true' : 'false'"
+                  @click.stop
+                  @input="onDescriptionInput(item)"
+                ></textarea>
+              </label>
               <div class="kim-description-actions">
                 <button
                   type="button"
@@ -425,41 +462,9 @@ onMounted(() => {
                 {{ descriptionErrors[item.id] }}
               </p>
             </td>
-            <td>
-              <button type="button" class="secondary" @click.stop="openTopics(item)">Темы</button>
-              <div v-if="item.topic_links?.length" class="kim-topic-links">
-                <router-link
-                  v-for="link in item.topic_links"
-                  :key="link.topic_id"
-                  class="kim-topic-link"
-                  :class="topicLinkClass(link)"
-                  :to="{ path: '/theory', query: { topic_id: link.topic_id } }"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  :title="topicLinkTitle(link)"
-                  @click.stop
-                >
-                  {{ link.code }}
-                </router-link>
-              </div>
-            </td>
-            <td class="admin-actions">
-              <button
-                type="button"
-                class="secondary kim-topics-attach-button"
-                title="Привязать темы"
-                :aria-label="`Привязать темы для номера КИМ №${item.number}`"
-                :disabled="isAttaching(item.id)"
-                :aria-busy="isAttaching(item.id) ? 'true' : 'false'"
-                @click.stop="attachTopicsFromFop(item)"
-              >
-                {{ isAttaching(item.id) ? '…' : 'ПТ' }}
-              </button>
-              <button type="button" class="secondary" @click.stop="remove(item)">Удалить</button>
-            </td>
           </tr>
           <tr v-if="isExpanded(item.id)" class="kim-number-details-row">
-            <td colspan="8">
+            <td colspan="7">
               <div v-if="item.fop_codes?.length" class="kim-fop-hierarchy">
                 <div v-for="fopCode in item.fop_codes" :key="fopCode.code" class="kim-fop-hierarchy__code">
                   <ol
