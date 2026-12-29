@@ -1663,10 +1663,18 @@ body {
   cursor: pointer;
 }
 
-/* В диалоге задания кнопка статуса равна по высоте полю отображаемого ответа. */
-.admin-pair__top .admin-status-toggle {
-  min-height: 2.75rem;
-  height: 2.75rem;
+/* В подвале диалога задания кнопка статуса стоит перед «Отменой».
+   Отступ 50px задаётся с учётом column-gap подвала (0.75rem). */
+.task-dialog__footer-status {
+  margin-right: calc(50px - 0.75rem);
+}
+
+.task-dialog__footer .admin-status-toggle {
+  align-self: center;
+  /* Pico даёт кнопкам подвала нижний отступ; без него кнопка статуса
+     смещается ниже остальных при выравнивании по центру. */
+  margin-bottom: var(--pico-spacing);
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

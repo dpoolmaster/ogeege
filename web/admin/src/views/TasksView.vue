@@ -2647,19 +2647,6 @@ onBeforeUnmount(() => {
                 Отображаемый ответ
                 <input v-model="form.answer_display" placeholder="Отображаемый ответ" />
               </label>
-              <div class="admin-status-field">
-                <span class="admin-status-field__label">Статус</span>
-                <button
-                  type="button"
-                  class="admin-status-toggle"
-                  :class="`admin-status-toggle--${form.status}`"
-                  :title="`Следующий статус: ${nextStatusLabel()}`"
-                  :aria-label="`Статус: ${statusLabel(form.status)}. Нажмите, чтобы переключить на «${nextStatusLabel()}».`"
-                  @click="cycleStatus"
-                >
-                  {{ statusLabel(form.status) }}
-                </button>
-              </div>
               <button
                 type="button"
                 class="admin-solution-generate"
@@ -2973,6 +2960,16 @@ onBeforeUnmount(() => {
       </div>
 
       <footer class="task-dialog__footer">
+        <button
+          type="button"
+          class="admin-status-toggle task-dialog__footer-status"
+          :class="`admin-status-toggle--${form.status}`"
+          :title="`Следующий статус: ${nextStatusLabel()}`"
+          :aria-label="`Статус: ${statusLabel(form.status)}. Нажмите, чтобы переключить на «${nextStatusLabel()}».`"
+          @click="cycleStatus"
+        >
+          {{ statusLabel(form.status) }}
+        </button>
         <button type="button" class="secondary" @click="requestClose">Отмена</button>
         <button type="submit" form="task-form" :disabled="saveDisabled">
           {{
