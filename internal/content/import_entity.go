@@ -296,10 +296,16 @@ type ImportJobFilter struct {
 	Unfinished bool
 }
 
+// ImportItemCursor — позиция курсора списка элементов по последнему изменению.
+type ImportItemCursor struct {
+	UpdatedAt time.Time
+	ID        uuid.UUID
+}
+
 // ImportItemFilter — фильтр списка элементов.
 type ImportItemFilter struct {
 	JobID         uuid.UUID
-	Cursor        uuid.UUID
+	Cursor        *ImportItemCursor
 	Limit         int
 	Status        *ImportItemStatus
 	Source        string

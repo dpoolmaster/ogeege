@@ -12,8 +12,33 @@ func TestLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
-	if version != 68 {
-		t.Fatalf("версия = %d, ожидалась 68", version)
+	if version != 69 {
+		t.Fatalf("версия = %d, ожидалась 69", version)
+	}
+}
+
+func TestImportItemsImageAltMigration(t *testing.T) {
+	up, err := fs.ReadFile(FS, "000069_content_import_items_image_alt.up.sql")
+	if err != nil {
+		t.Fatalf("прочитать UP-миграцию: %v", err)
+	}
+	for _, fragment := range []string{
+		"UPDATE content.import_items",
+		"replace(statement_md, '![]('",
+		"'{content_md}'",
+		"'{alt}'",
+		"'Изображение к заданию'",
+	} {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("UP-миграция не содержит %q", fragment)
+		}
+	}
+	down, err := fs.ReadFile(FS, "000069_content_import_items_image_alt.down.sql")
+	if err != nil {
+		t.Fatalf("прочитать DOWN-миграцию: %v", err)
+	}
+	if !strings.Contains(string(down), "SELECT 1") {
+		t.Fatalf("DOWN-миграция должна быть безопасной заглушкой: %s", down)
 	}
 }
 

@@ -12,6 +12,9 @@ const router = useRouter()
 const role = ref('')
 const jobs = ref([])
 const items = ref([])
+const itemsNextCursor = ref('')
+const itemsLoadingMore = ref(false)
+const loadedItemPages = ref(1)
 const examYears = ref([])
 const exams = ref([])
 const loading = ref(true)
@@ -33,6 +36,7 @@ const cloneResult = ref(null)
 const cloning = ref(false)
 const refreshing = ref(false)
 let pollTimer = null
+let itemsRequestSeq = 0
 const pollInterval = 5000
 
 const jobFilters = reactive({ status: '', kind: '', exam_year_id: '', unfinished: true })
@@ -176,6 +180,8 @@ async function loadJobs(silent = false) {
           if (err.status === 404) {
             selectedJob.value = null
             items.value = []
+            itemsNextCursor.value = ''
+            loadedItemPages.value = 1
           }
         }
       }
@@ -307,6 +313,8 @@ async function removeJob(job) {
     if (selectedJob.value?.id === job.id) {
       selectedJob.value = null
       items.value = []
+      itemsNextCursor.value = ''
+      loadedItemPages.value = 1
     }
     await loadJobs()
   } catch (err) {
@@ -314,26 +322,89 @@ async function removeJob(job) {
   }
 }
 
+async function fetchItemsPage(jobID, cursor = '') {
+  const params = new URLSearchParams({ limit: '200' })
+  if (cursor) params.set('cursor', cursor)
+  if (itemFilters.status) params.set('status', itemFilters.status)
+  if (itemFilters.source) params.set('source', itemFilters.source)
+  if (itemFilters.min_score) params.set('min_score', itemFilters.min_score)
+  if (itemFilters.incomplete) params.set('incomplete', 'true')
+  const data = await api(`/admin/import/jobs/${jobID}/items?` + params.toString())
+  return { items: data.items || [], nextCursor: data.next_cursor || '' }
+}
+
 async function loadItems(silent = false) {
   if (!selectedJob.value) {
     return
   }
+  const jobID = selectedJob.value.id
+  const requestId = ++itemsRequestSeq
+  const targetPages = silent ? Math.max(1, loadedItemPages.value) : 1
   if (!silent) {
     itemsLoading.value = true
     error.value = ''
   }
   try {
-    const params = new URLSearchParams({ limit: '200' })
-    if (itemFilters.status) params.set('status', itemFilters.status)
-    if (itemFilters.source) params.set('source', itemFilters.source)
-    if (itemFilters.min_score) params.set('min_score', itemFilters.min_score)
-    if (itemFilters.incomplete) params.set('incomplete', 'true')
-    const data = await api(`/admin/import/jobs/${selectedJob.value.id}/items?` + params.toString())
-    items.value = data.items || []
+    const collected = []
+    const seen = new Set()
+    let cursor = ''
+    let pages = 0
+    let hasMore = false
+    for (let index = 0; index < targetPages; index += 1) {
+      const page = await fetchItemsPage(jobID, cursor)
+      if (requestId !== itemsRequestSeq || selectedJob.value?.id !== jobID) {
+        return
+      }
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        collected.push(item)
+      }
+      pages += 1
+      hasMore = Boolean(page.nextCursor)
+      cursor = page.nextCursor
+      if (!cursor) {
+        break
+      }
+    }
+    if (requestId !== itemsRequestSeq || selectedJob.value?.id !== jobID) {
+      return
+    }
+    items.value = collected
+    itemsNextCursor.value = hasMore ? cursor : ''
+    loadedItemPages.value = pages
   } catch (err) {
-    error.value = err.message
+    if (requestId === itemsRequestSeq) {
+      error.value = err.message
+    }
   } finally {
     itemsLoading.value = false
+  }
+}
+
+async function loadMoreItems() {
+  if (!selectedJob.value || !itemsNextCursor.value || itemsLoadingMore.value) {
+    return
+  }
+  const jobID = selectedJob.value.id
+  const requestId = ++itemsRequestSeq
+  itemsLoadingMore.value = true
+  error.value = ''
+  try {
+    const page = await fetchItemsPage(jobID, itemsNextCursor.value)
+    if (requestId !== itemsRequestSeq || selectedJob.value?.id !== jobID) {
+      return
+    }
+    const seen = new Set(items.value.map((item) => item.id))
+    items.value = [...items.value, ...page.items.filter((item) => !seen.has(item.id))]
+    itemsNextCursor.value = page.nextCursor
+    loadedItemPages.value += 1
+  } catch (err) {
+    if (requestId === itemsRequestSeq) {
+      error.value = err.message
+    }
+  } finally {
+    itemsLoadingMore.value = false
   }
 }
 
@@ -618,6 +689,8 @@ watch(
       if (selectedJob.value) {
         selectedJob.value = null
         items.value = []
+        itemsNextCursor.value = ''
+        loadedItemPages.value = 1
       }
       return
     }
@@ -862,11 +935,13 @@ onUnmounted(() => {
     <p v-if="itemsLoading" aria-busy="true">Загрузка...</p>
     <p v-else-if="items.length === 0">Элементов с такими условиями нет.</p>
     <template v-else>
+      <p class="review-work__meta">Показано: {{ items.length }} из {{ selectedJob.total }}</p>
       <p class="admin-hint">Синим подсвечены неполные элементы, красным — элементы с ошибкой обработки.</p>
       <table>
-        <thead><tr><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
+        <thead><tr><th>№</th><th>Источник</th><th>Статус</th><th>Тип</th><th>Причина</th><th></th></tr></thead>
         <tbody>
-          <tr v-for="item in items" :key="item.id" :class="{ 'admin-row--staged': item.incomplete, 'admin-row--error': item.status === 'failed' }">
+          <tr v-for="(item, index) in items" :key="item.id" :class="{ 'admin-row--staged': item.incomplete, 'admin-row--error': item.status === 'failed' }">
+            <td>{{ index + 1 }}</td>
             <td>
               {{ item.source }} ·
               <a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.source_url }}</a>
@@ -896,6 +971,11 @@ onUnmounted(() => {
           </tr>
         </tbody>
       </table>
+      <p v-if="itemsNextCursor" class="admin-actions">
+        <button type="button" class="secondary" :disabled="itemsLoadingMore" @click="loadMoreItems">
+          {{ itemsLoadingMore ? 'Загрузка...' : 'Показать ещё' }}
+        </button>
+      </p>
     </template>
   </section>
 

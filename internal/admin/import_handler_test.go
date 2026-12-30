@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -29,6 +30,7 @@ type fakeImportContent struct {
 	created  content.ImportJobInput
 	preset   *content.ImportPreset
 	clone    *content.ExamYearCloneReport
+	filter   content.ImportItemFilter
 }
 
 func (f *fakeImportContent) CreateImportJob(_ context.Context, in content.ImportJobInput) (*content.ImportJob, error) {
@@ -99,7 +101,8 @@ func (f *fakeImportContent) DeleteImportJob(_ context.Context, id uuid.UUID) err
 	return nil
 }
 
-func (f *fakeImportContent) ListImportItems(context.Context, content.ImportItemFilter) ([]content.ImportQueueItem, error) {
+func (f *fakeImportContent) ListImportItems(_ context.Context, filter content.ImportItemFilter) ([]content.ImportQueueItem, error) {
+	f.filter = filter
 	if f.item == nil {
 		return nil, nil
 	}
@@ -415,6 +418,47 @@ func TestAdminRetryImportItem(t *testing.T) {
 	}
 	if len(repo.entries) != 1 || repo.entries[0].Action != "retry" {
 		t.Fatalf("аудит = %+v", repo.entries)
+	}
+}
+
+func TestAdminImportItemsCursor(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	contentAdmin := newImportContent()
+	contentAdmin.item.UpdatedAt = time.Date(2026, time.December, 30, 12, 0, 0, 123456000, time.UTC)
+	service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+	router := newAdminRouter(methodist, contentAdmin, service)
+	basePath := "/api/admin/import/jobs/" + contentAdmin.job.ID.String() + "/items"
+
+	rec := perform(t, router, http.MethodGet, basePath+"?limit=1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		NextCursor any `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	cursor, ok := body.NextCursor.(string)
+	if !ok || cursor == "" {
+		t.Fatalf("курсор = %#v", body.NextCursor)
+	}
+	if contentAdmin.filter.Cursor != nil {
+		t.Fatalf("курсор первой страницы = %+v", contentAdmin.filter.Cursor)
+	}
+
+	rec = perform(t, router, http.MethodGet, basePath+"?limit=1&cursor="+cursor, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+	}
+	if contentAdmin.filter.Cursor == nil || contentAdmin.filter.Cursor.ID != contentAdmin.item.ID ||
+		!contentAdmin.filter.Cursor.UpdatedAt.Equal(contentAdmin.item.UpdatedAt) {
+		t.Fatalf("переданный курсор = %+v", contentAdmin.filter.Cursor)
+	}
+
+	rec = perform(t, router, http.MethodGet, basePath+"?cursor=bad", "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
 	}
 }
 

@@ -3411,6 +3411,50 @@ func parseTaskChangeCursor(c *gin.Context) (*content.TaskChangeCursor, bool) {
 	return &content.TaskChangeCursor{CreatedAt: time.Unix(0, nanoseconds).UTC(), ID: id}, true
 }
 
+func encodeImportItemCursor(cursor content.ImportItemCursor) string {
+	raw := strconv.FormatInt(cursor.UpdatedAt.UTC().UnixNano(), 10) + "|" + cursor.ID.String()
+
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func parseImportItemCursor(c *gin.Context) (*content.ImportItemCursor, bool) {
+	raw := strings.TrimSpace(c.Query("cursor"))
+	if raw == "" {
+		return nil, true
+	}
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+	parts := strings.Split(string(data), "|")
+	if len(parts) != 2 {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+	nanoseconds, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+	id, err := uuid.Parse(parts[1])
+	if err != nil {
+		httpserver.AbortWithFields(c, http.StatusUnprocessableEntity, "validation_failed", "Проверьте заполнение полей", map[string]string{"cursor": "некорректный курсор"})
+		return nil, false
+	}
+
+	return &content.ImportItemCursor{UpdatedAt: time.Unix(0, nanoseconds).UTC(), ID: id}, true
+}
+
+func nextImportItemCursor(items []content.ImportQueueItem, limit int) any {
+	if len(items) == 0 || len(items) < limit {
+		return nil
+	}
+	last := items[len(items)-1]
+
+	return encodeImportItemCursor(content.ImportItemCursor{UpdatedAt: last.UpdatedAt, ID: last.ID})
+}
+
 func parseLimit(c *gin.Context) int {
 	value := strings.TrimSpace(c.Query("limit"))
 	if value == "" {
@@ -3788,9 +3832,13 @@ func (h *Handler) listImportItems(c *gin.Context) {
 	if !ok {
 		return
 	}
+	cursor, ok := parseImportItemCursor(c)
+	if !ok {
+		return
+	}
 	filter := content.ImportItemFilter{
 		JobID:      jobID,
-		Cursor:     parseCursor(c),
+		Cursor:     cursor,
 		Limit:      parseLimit(c),
 		Source:     strings.TrimSpace(c.Query("source")),
 		Incomplete: c.Query("incomplete") == "true",
@@ -3806,7 +3854,7 @@ func (h *Handler) listImportItems(c *gin.Context) {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": toImportItemResponses(items), "next_cursor": nextCursor(len(items), filter.Limit, importItemIDs(items))})
+	c.JSON(http.StatusOK, gin.H{"items": toImportItemResponses(items), "next_cursor": nextImportItemCursor(items, filter.Limit)})
 }
 
 func (h *Handler) getImportItem(c *gin.Context) {
@@ -3970,15 +4018,6 @@ func parseScore(value string) (float64, bool) {
 }
 
 func importJobIDs(items []content.ImportJob) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, item.ID)
-	}
-
-	return ids
-}
-
-func importItemIDs(items []content.ImportQueueItem) []uuid.UUID {
 	ids := make([]uuid.UUID, 0, len(items))
 	for _, item := range items {
 		ids = append(ids, item.ID)
