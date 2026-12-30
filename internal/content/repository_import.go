@@ -345,14 +345,14 @@ const listImportItemsQuery = `
 SELECT ` + importItemColumns + `
 FROM content.import_items
 WHERE job_id = $1
-  AND ($2::timestamptz IS NULL OR (content.import_items.updated_at, content.import_items.id) < ($2::timestamptz, $3::uuid))
-  AND ($4::text IS NULL OR status = $4)
-  AND ($5::text = '' OR source = $5)
-  AND ($6::numeric IS NULL OR EXISTS (
+  AND ($2::uuid IS NULL OR id > $2)
+  AND ($3::text IS NULL OR status = $3)
+  AND ($4::text = '' OR source = $4)
+  AND ($5::numeric IS NULL OR EXISTS (
       SELECT 1 FROM content.external_task_matches m
-      WHERE m.import_item_id = content.import_items.id AND m.score >= $6
+      WHERE m.import_item_id = content.import_items.id AND m.score >= $5
   ))
-  AND (NOT $8::boolean OR content.import_items.status = 'needs_review' OR EXISTS (
+  AND (NOT $7::boolean OR content.import_items.status = 'needs_review' OR EXISTS (
       SELECT 1
       FROM content.tasks t
       WHERE t.id = content.import_items.task_id
@@ -373,8 +373,8 @@ WHERE job_id = $1
             )
         )
   ))
-ORDER BY content.import_items.updated_at DESC, content.import_items.id DESC
-LIMIT $7
+ORDER BY id
+LIMIT $6
 `
 
 const listPendingImportItemsQuery = `
@@ -459,16 +459,8 @@ func (r *PgRepository) GetImportItemByExternal(ctx context.Context, q db.Querier
 
 // ListImportItems возвращает страницу элементов очереди.
 func (r *PgRepository) ListImportItems(ctx context.Context, q db.Querier, filter ImportItemFilter) ([]ImportQueueItem, error) {
-	var (
-		cursorUpdatedAt any
-		cursorID        any
-	)
-	if filter.Cursor != nil {
-		cursorUpdatedAt = filter.Cursor.UpdatedAt
-		cursorID = filter.Cursor.ID
-	}
 	rows, err := q.Query(ctx, listImportItemsQuery,
-		filter.JobID, cursorUpdatedAt, cursorID, nullableImportItemStatus(filter.Status),
+		filter.JobID, nullableUUID(filter.Cursor), nullableImportItemStatus(filter.Status),
 		filter.Source, filter.MinMatchScore, normalizeLimit(filter.Limit), filter.Incomplete,
 	)
 	if err != nil {

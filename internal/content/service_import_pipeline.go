@@ -1240,7 +1240,7 @@ type ImportReasonCount struct {
 func (s *Service) ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]ImportReasonCount, error) {
 	status := ImportItemNeedsReview
 	counts := make(map[string]int)
-	var cursor *ImportItemCursor
+	var cursor uuid.UUID
 	for {
 		items, err := s.repo.ListImportItems(ctx, s.db, ImportItemFilter{
 			JobID: jobID, Cursor: cursor, Status: &status, Limit: 200,
@@ -1258,8 +1258,7 @@ func (s *Service) ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]Im
 		if len(items) < 200 {
 			break
 		}
-		last := items[len(items)-1]
-		cursor = &ImportItemCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}
+		cursor = items[len(items)-1].ID
 	}
 
 	report := make([]ImportReasonCount, 0, len(counts))
