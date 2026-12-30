@@ -121,6 +121,19 @@ func (f *fakeImportContent) RetryImportItem(context.Context, uuid.UUID) (*conten
 	return f.item, nil
 }
 
+func (f *fakeImportContent) CreateTaskDraftFromImportItem(_ context.Context, id uuid.UUID, _ *uuid.UUID) (*content.ImportQueueItem, error) {
+	if f.item == nil || f.item.ID != id {
+		return nil, content.ErrNotFound
+	}
+	if f.item.KimNumberID == nil || f.item.TopicID == nil || f.item.AnswerType == "" {
+		return nil, &content.ValidationError{Field: "mapping", Message: "элемент не сопоставлен с номером КИМ и темой"}
+	}
+	taskID := uuid.Must(uuid.NewV7())
+	f.item.TaskID = &taskID
+	f.item.Status = content.ImportItemImported
+	return f.item, nil
+}
+
 func (f *fakeImportContent) UpdateImportItemMapping(_ context.Context, id uuid.UUID, in content.ImportItemMappingInput) (*content.ImportQueueItem, error) {
 	if f.item == nil || f.item.ID != id {
 		return nil, content.ErrNotFound
@@ -391,6 +404,101 @@ func TestAdminImportItemCardAndMatchDecision(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("статус = %d", rec.Code)
 	}
+}
+
+func TestAdminCreateImportItemDraft(t *testing.T) {
+	methodist := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "methodist@example.ru", Role: auth.RoleMethodist, Status: auth.StatusActive}
+	student := &auth.User{ID: uuid.Must(uuid.NewV7()), Email: "student@example.ru", Role: auth.RoleStudent, Status: auth.StatusActive}
+
+	t.Run("методист создаёт черновик", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		contentAdmin.item.Status = content.ImportItemNeedsReview
+		contentAdmin.item.AnswerType = string(content.AnswerTypeShort)
+		contentAdmin.item.KimNumberID = uuidPtr(uuid.Must(uuid.NewV7()))
+		contentAdmin.item.TopicID = uuidPtr(uuid.Must(uuid.NewV7()))
+		repo := &fakeAuditRepo{}
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/draft", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		var item importItemResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		if item.TaskID == nil || item.Status != string(content.ImportItemImported) {
+			t.Fatalf("ответ = %+v, ожидался task_id и imported", item)
+		}
+		if len(repo.entries) != 1 || repo.entries[0].Action != "create_draft" ||
+			repo.entries[0].Entity != "import_item" || repo.entries[0].ActorID != methodist.ID {
+			t.Fatalf("аудит = %+v", repo.entries)
+		}
+		if !strings.Contains(string(repo.entries[0].After), item.TaskID.String()) {
+			t.Fatalf("в аудите нет task_id: %s", repo.entries[0].After)
+		}
+	})
+
+	t.Run("без сопоставления ошибка", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		contentAdmin.item.Status = content.ImportItemNeedsReview
+		repo := &fakeAuditRepo{}
+		service := newAdminService(contentAdmin, newFakeUsers(), repo)
+		router := newAdminRouter(methodist, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/draft", "")
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if contentAdmin.item.TaskID != nil || len(repo.entries) != 0 {
+			t.Fatalf("элемент или аудит изменены при ошибке: %+v", contentAdmin.item)
+		}
+	})
+
+	t.Run("ученику запрещено", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		contentAdmin.item.Status = content.ImportItemNeedsReview
+		contentAdmin.item.AnswerType = string(content.AnswerTypeShort)
+		contentAdmin.item.KimNumberID = uuidPtr(uuid.Must(uuid.NewV7()))
+		contentAdmin.item.TopicID = uuidPtr(uuid.Must(uuid.NewV7()))
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		router := newAdminRouter(student, contentAdmin, service)
+
+		rec := perform(t, router, http.MethodPost, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/draft", "")
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		if contentAdmin.item.TaskID != nil {
+			t.Fatal("черновик создан при отказе доступа")
+		}
+	})
+
+	t.Run("требуется CSRF", func(t *testing.T) {
+		contentAdmin := newImportContent()
+		service := newAdminService(contentAdmin, newFakeUsers(), &fakeAuditRepo{})
+		gin.SetMode(gin.TestMode)
+		handler := NewHandler(contentAdmin, service, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		csrf := httpserver.NewCSRF("secret", false, nil)
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			auth.WithUser(c, methodist)
+			c.Next()
+		})
+		router.Use(csrf.Middleware())
+		handler.Register(router.Group("/api/admin"))
+
+		request := httptest.NewRequest(http.MethodPost, "/api/admin/import/items/"+contentAdmin.item.ID.String()+"/draft", nil)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("статус = %d, ожидался 403 без CSRF-токена", recorder.Code)
+		}
+	})
+}
+
+func uuidPtr(id uuid.UUID) *uuid.UUID {
+	return &id
 }
 
 func TestAdminRetryImportItem(t *testing.T) {

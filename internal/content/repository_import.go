@@ -292,15 +292,20 @@ const importItemColumns = `
             SELECT 1
             FROM content.tasks t
             WHERE t.id = content.import_items.task_id
-              AND t.answer_spec ->> 'kind' = 'extended'
               AND (
-                  COALESCE(t.reference_solution_md, '') = ''
-                  OR NOT EXISTS (
-                      SELECT 1
-                      FROM content.rubrics r
-                      WHERE r.kim_number_id = t.kim_number_id
-                        AND r.exam_year_id = t.exam_year_id
-                        AND r.status = 'published'
+                  COALESCE(t.answer_spec ->> 'kind', '') = ''
+                  OR (
+                      t.answer_spec ->> 'kind' = 'extended'
+                      AND (
+                          COALESCE(t.reference_solution_md, '') = ''
+                          OR NOT EXISTS (
+                              SELECT 1
+                              FROM content.rubrics r
+                              WHERE r.kim_number_id = t.kim_number_id
+                                AND r.exam_year_id = t.exam_year_id
+                                AND r.status = 'published'
+                          )
+                      )
                   )
               )
         )
@@ -351,15 +356,20 @@ WHERE job_id = $1
       SELECT 1
       FROM content.tasks t
       WHERE t.id = content.import_items.task_id
-        AND t.answer_spec ->> 'kind' = 'extended'
         AND (
-            COALESCE(t.reference_solution_md, '') = ''
-            OR NOT EXISTS (
-                SELECT 1
-                FROM content.rubrics r
-                WHERE r.kim_number_id = t.kim_number_id
-                  AND r.exam_year_id = t.exam_year_id
-                  AND r.status = 'published'
+            COALESCE(t.answer_spec ->> 'kind', '') = ''
+            OR (
+                t.answer_spec ->> 'kind' = 'extended'
+                AND (
+                    COALESCE(t.reference_solution_md, '') = ''
+                    OR NOT EXISTS (
+                        SELECT 1
+                        FROM content.rubrics r
+                        WHERE r.kim_number_id = t.kim_number_id
+                          AND r.exam_year_id = t.exam_year_id
+                          AND r.status = 'published'
+                    )
+                )
             )
         )
   ))
@@ -498,6 +508,25 @@ func (r *PgRepository) UpdateImportItem(ctx context.Context, q db.Querier, item 
 		item.ReviewReason, item.UpdatedAt,
 	); err != nil {
 		return wrapWriteError("обновить элемент импорта", err)
+	}
+
+	return nil
+}
+
+const syncImportItemTaskMappingQuery = `
+UPDATE content.import_items
+SET kim_number_id = $2,
+    topic_id = $3
+WHERE task_id = $1
+`
+
+// SyncImportItemTaskMapping обновляет сохранённое сопоставление элемента
+// импорта после изменения темы или номера КИМ связанного задания.
+func (r *PgRepository) SyncImportItemTaskMapping(
+	ctx context.Context, q db.Querier, taskID, kimNumberID uuid.UUID, topicID *uuid.UUID,
+) error {
+	if _, err := q.Exec(ctx, syncImportItemTaskMappingQuery, taskID, kimNumberID, topicID); err != nil {
+		return wrapWriteError("обновить сопоставление элемента импорта", err)
 	}
 
 	return nil

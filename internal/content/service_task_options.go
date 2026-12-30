@@ -33,16 +33,39 @@ func buildTaskOptions(taskID uuid.UUID, inputs []TaskOptionInput) ([]TaskOption,
 	return options, nil
 }
 
+// answerSpecRulesNotSet сообщает, что правила проверки ответа не заданы:
+// answer_spec пустой или в нём отсутствует непустой kind.
+func answerSpecRulesNotSet(spec json.RawMessage) bool {
+	if strings.TrimSpace(string(spec)) == "" {
+		return true
+	}
+	kind, err := answerSpecKind(spec)
+	if err != nil {
+		return false
+	}
+
+	return strings.TrimSpace(kind) == ""
+}
+
+// AnswerSpecRulesNotSet сообщает, что правила проверки ответа не заданы.
+func AnswerSpecRulesNotSet(spec json.RawMessage) bool {
+	return answerSpecRulesNotSet(spec)
+}
+
 func validateTaskOptions(answerSpec json.RawMessage, inputs []TaskOptionInput) error {
 	if len(inputs) == 0 {
 		return nil
 	}
 
-	kind, err := answerSpecKind(answerSpec)
-	if err != nil {
-		return invalid("answer_spec", "правила проверки должны быть корректным JSON")
+	var kind string
+	if !answerSpecRulesNotSet(answerSpec) {
+		parsedKind, err := answerSpecKind(answerSpec)
+		if err != nil {
+			return invalid("answer_spec", "правила проверки должны быть корректным JSON")
+		}
+		kind = parsedKind
 	}
-	if kind != "choice" {
+	if kind != "choice" && kind != "" {
 		return invalid("options", "варианты допустимы только для типа choice")
 	}
 
@@ -69,6 +92,12 @@ func validateTaskOptions(answerSpec json.RawMessage, inputs []TaskOptionInput) e
 		if input.IsCorrect {
 			correct[input.ID.String()] = struct{}{}
 		}
+	}
+	// Черновик без правил проверки может хранить варианты выбора без
+	// отмеченного правильного: полнота проверяется после выбора типа choice
+	// и при публикации.
+	if kind == "" {
+		return nil
 	}
 	if len(inputs) < 2 {
 		return invalid("options", "для choice нужно не менее двух вариантов")

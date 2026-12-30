@@ -68,6 +68,16 @@ func TestIncompleteTasksFilterIntegration(t *testing.T) {
 		t.Fatalf("создать полное задание: %v", err)
 	}
 	shortTask := createTask(t, ctx, service, year.ID, shortKim.ID, topic.ID, "Короткое задание")
+	draftNoAnswer := &Task{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: year.ID, KimNumberID: shortKim.ID, TopicID: &topic.ID,
+		Difficulty: DifficultyMedium, StatementMD: "Черновик без ответа",
+		AnswerSpec: json.RawMessage(`{}`), Source: "fipi", Status: StatusDraft, Version: 1,
+		ContentHash: TaskContentHash("Черновик без ответа", nil),
+		CreatedAt:   clock.New().Now(), UpdatedAt: clock.New().Now(),
+	}
+	if err := service.repo.CreateTask(ctx, tx, draftNoAnswer); err != nil {
+		t.Fatalf("создать черновик без правил: %v", err)
+	}
 
 	rubric, err := service.CreateRubric(ctx, RubricInput{
 		KimNumberID: withRubricKim.ID, ExamYearID: year.ID,
@@ -99,6 +109,9 @@ func TestIncompleteTasksFilterIntegration(t *testing.T) {
 	}
 	if found[shortTask.ID] {
 		t.Fatal("задание с кратким ответом попало в список неполных")
+	}
+	if !found[draftNoAnswer.ID] {
+		t.Fatal("черновик без правил проверки не попал в список неполных")
 	}
 
 	all, err := service.ListTasks(ctx, TaskFilter{ExamYearID: &year.ID, Limit: 50})

@@ -275,6 +275,11 @@ func (s *Service) processTaskAIFillTask(
 			Skipped: true, SkipReason: fmt.Sprintf("статус задания «%s», обрабатываются только черновики", task.Status),
 		}, "", nil
 	}
+	if content.AnswerSpecRulesNotSet(task.AnswerSpec) {
+		return taskAIFillProcessOutcome{
+			Skipped: true, SkipReason: "не заданы правила проверки ответа — AI-заполнение недоступно",
+		}, "", nil
+	}
 	if !content.TaskNeedsAIFill(*task) {
 		return taskAIFillProcessOutcome{Skipped: true, SkipReason: "задание уже заполнено"}, "", nil
 	}

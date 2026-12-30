@@ -424,6 +424,7 @@ const formDetermineAnswerTypeLabel = computed(
 )
 
 const shortKinds = ['number', 'text', 'digits', 'interval', 'choice']
+const acceptedKinds = ['number', 'text', 'digits', 'interval']
 
 const kindLabels = {
   number: 'Число (number)',
@@ -482,12 +483,21 @@ const kindOptions = computed(() => {
 })
 
 const kindSelectDisabled = computed(
-  () => !form.kim_number_id || formAnswerTypeChoice.value === 'extended',
+  () => !form.kim_number_id || (formAnswerTypeChoice.value === 'extended' && answerSpec.kind === 'extended'),
 )
 
 const unknownKeyList = computed(() => Object.keys(unknownKeys.value))
 
-const showOptions = computed(() => answerSpec.kind === 'choice')
+const showOptions = computed(
+  () => answerSpec.kind === 'choice' || (answerSpec.kind === '' && form.options.length > 0),
+)
+
+const choiceAnswerError = computed(() => {
+  if (answerSpec.kind !== 'choice') return ''
+  if (form.options.length < 2) return 'Для типа «Выбор варианта» добавьте не менее двух вариантов ответа.'
+  if (!form.options.some((option) => option.is_correct)) return 'Отметьте хотя бы один правильный вариант ответа.'
+  return ''
+})
 
 const optionUploading = computed(() =>
   form.options.some((option) => (optionUploads[option.id] || 0) > 0),
@@ -522,9 +532,11 @@ function loadAnswerSpec(raw) {
       parsed = {}
     }
   }
-  const parsedKind = typeof parsed.kind === 'string' ? parsed.kind : ''
+  const parsedKind = typeof parsed.kind === 'string' ? parsed.kind.trim() : ''
   const knownKind = Object.prototype.hasOwnProperty.call(kindLabels, parsedKind)
-  answerSpec.kind = knownKind ? parsedKind : (kindOptions.value[0] || 'number')
+  answerSpec.kind = parsedKind === ''
+    ? ''
+    : (knownKind ? parsedKind : (kindOptions.value[0] || 'number'))
   answerSpec.accepted =
     Array.isArray(parsed.accepted) && parsed.accepted.length
       ? parsed.accepted.map((item) => String(item))
@@ -558,9 +570,17 @@ function resetAnswerSpec() {
   unknownKeys.value = {}
 }
 
+function fillAcceptedFromDisplay(kind) {
+  if (!acceptedKinds.includes(kind)) return
+  if (cleanList(answerSpec.accepted).length > 0) return
+  const display = (form.answer_display || '').trim()
+  if (display) answerSpec.accepted = [display]
+}
+
 function onKindChange(event) {
   const next = event.target.value
-  if (answerSpec.kind === 'choice' && next !== 'choice') {
+  const hasChoiceOptions = answerSpec.kind === 'choice' || (answerSpec.kind === '' && form.options.length > 0)
+  if (hasChoiceOptions && next !== 'choice') {
     if (!window.confirm('Переключение с типа «Выбор варианта» удалит варианты ответа. Продолжить?')) {
       event.target.value = answerSpec.kind
       return
@@ -568,6 +588,7 @@ function onKindChange(event) {
     form.options = []
   }
   answerSpec.kind = next
+  fillAcceptedFromDisplay(next)
 }
 
 function cleanList(list) {
@@ -575,6 +596,9 @@ function cleanList(list) {
 }
 
 function buildAnswerSpec() {
+  if (!answerSpec.kind) {
+    return { ...unknownKeys.value }
+  }
   const result = { ...unknownKeys.value, kind: answerSpec.kind }
   switch (answerSpec.kind) {
     case 'number':
@@ -619,7 +643,8 @@ function buildAnswerSpec() {
 function onFormAnswerTypeChange(event) {
   const next = normalizeAnswerType(event.target.value)
   if (next === formAnswerTypeChoice.value) return
-  if (answerSpec.kind === 'choice' && next === 'extended') {
+  const hasChoiceOptions = answerSpec.kind === 'choice' || (answerSpec.kind === '' && form.options.length > 0)
+  if (hasChoiceOptions && next === 'extended') {
     if (!window.confirm('Переключение с типа «Выбор варианта» удалит варианты ответа. Продолжить?')) {
       event.target.value = formAnswerTypeChoice.value
       return
@@ -640,6 +665,7 @@ function onFormAnswerTypeChange(event) {
   } else if (!shortKinds.includes(answerSpec.kind)) {
     answerSpec.kind = 'number'
   }
+  fillAcceptedFromDisplay(answerSpec.kind)
 }
 
 const formTopics = computed(() => {
@@ -726,7 +752,11 @@ const solutionAvailability = computed(() => {
 const canGenerateSolution = computed(() => !solutionAvailability.value)
 
 const saveDisabled = computed(
-  () => formUploading.value || solutionGenerating.value || solutionIllustrationsBusy.value,
+  () =>
+    formUploading.value ||
+    solutionGenerating.value ||
+    solutionIllustrationsBusy.value ||
+    !!choiceAnswerError.value,
 )
 
 const reassignKimNumbers = computed(() => {
@@ -820,6 +850,9 @@ function answerKindLabel(item) {
 
 function incompleteReasons(item) {
   const spec = answerKind(item)
+  if (!spec) {
+    return ['ответ не задан']
+  }
   if (spec !== 'extended') {
     return []
   }
@@ -905,6 +938,14 @@ function solutionRequestPayload() {
   }
 }
 
+function applyGeneratedAnswer(answer) {
+  const value = (answer || '').trim()
+  if (!value) return false
+  form.answer_display = value
+  fillAcceptedFromDisplay(answerSpec.kind)
+  return true
+}
+
 function resetSolutionState() {
   solutionRequestSeq += 1
   solutionGenerating.value = false
@@ -947,18 +988,18 @@ async function generateSolution() {
       solutionError.value = 'Модель вернула пустой ответ.'
       return
     }
-    if (answer) {
-      form.answer_display = answer
-    }
+    const answerUpdated = applyGeneratedAnswer(answer)
     if ((form.reference_solution_md || '').trim()) {
-      pendingSolution.value = { content, answerUpdated: !!answer }
-      solutionHint.value = answer
-        ? 'Ответ вставлен в поле «Отображаемый ответ». Подтвердите замену поля «Эталонное решение».'
+      pendingSolution.value = { content, answerUpdated }
+      solutionHint.value = answerUpdated
+        ? 'Ответ вставлен в поле «Отображаемый ответ» (и в допустимые ответы, если они были пусты). Подтвердите замену поля «Эталонное решение».'
         : ''
     } else {
       form.reference_solution_md = content
       solutionHint.value = `${
-        answer ? 'Ответ вставлен в поле «Отображаемый ответ», эталонное' : 'Эталонное'
+        answerUpdated
+          ? 'Ответ вставлен в поле «Отображаемый ответ» (и в допустимые ответы, если они были пусты), эталонное'
+          : 'Эталонное'
       } решение вставлено в поле «Эталонное решение». Задание не сохранено — проверьте текст перед сохранением.`
     }
   } catch (err) {
@@ -966,6 +1007,7 @@ async function generateSolution() {
     solutionError.value =
       err?.fields?.statement_md ||
       err?.fields?.options ||
+      err?.fields?.answer_spec ||
       err?.fields?.reference_solution_md ||
       err?.message ||
       'Не удалось сгенерировать решение'
@@ -1971,6 +2013,10 @@ function buildPayload() {
 }
 
 async function save() {
+  if (choiceAnswerError.value) {
+    formError.value = choiceAnswerError.value
+    return
+  }
   if (saveDisabled.value) {
     return
   }
@@ -2220,7 +2266,7 @@ onBeforeUnmount(() => {
                 class="admin-badge"
                 :class="{ 'admin-badge--extended': answerKind(item) === 'extended' }"
               >{{ answerKindLabel(item) }}</span>
-              <span v-else>—</span>
+              <span v-else class="admin-hint">Ответ не задан</span>
             </td>
             <td>
               <a v-if="item.external_url" :href="item.external_url" target="_blank" rel="noopener noreferrer">{{ item.external_id || item.external_url }}</a>
@@ -2896,6 +2942,7 @@ onBeforeUnmount(() => {
             <label>
               Тип проверки (kind)
               <select :value="answerSpec.kind" :disabled="kindSelectDisabled" @change="onKindChange">
+                <option v-if="!answerSpec.kind" value="" disabled>Ответ не задан — выберите тип проверки</option>
                 <option v-for="kind in kindOptions" :key="kind" :value="kind">{{ kindLabels[kind] }}</option>
               </select>
             </label>
@@ -2905,6 +2952,11 @@ onBeforeUnmount(() => {
             <p v-else-if="kindSelectDisabled" class="admin-hint">
               Для развёрнутого ответа используется только тип extended.
             </p>
+            <p v-if="!answerSpec.kind" class="admin-hint admin-hint--warn" role="status">
+              Ответ не задан: правила проверки не настроены. Выберите тип проверки, чтобы заполнить ответ,
+              или сохраните черновик как есть — опубликовать его без правил нельзя.
+            </p>
+            <p v-if="choiceAnswerError" class="admin-error" role="alert">{{ choiceAnswerError }}</p>
             <p v-if="formAnswerTypeChoice === 'short' && answerSpec.kind === 'extended'" class="answer-spec__warning" role="status">
               У номера КИМ краткий ответ, но задание настроено как развёрнутое. Проверьте номер КИМ или тип проверки.
             </p>

@@ -102,18 +102,12 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 	if strings.TrimSpace(in.StatementMD) == "" {
 		return nil, invalid("statement_md", "условие задания обязательно")
 	}
-	if err := validateAnswerSpec(in.AnswerSpec); err != nil {
-		return nil, err
-	}
-	kind, err := answerSpecKind(in.AnswerSpec)
+	kind, err := taskSolutionAnswerKind(in.AnswerSpec)
 	if err != nil {
-		return nil, invalid("answer_spec", "некорректные правила проверки ответа")
+		return nil, invalid("answer_spec", "правила проверки должны быть корректным JSON")
 	}
-	if !AnswerTypeCompatible(kind, kim.AnswerType) {
+	if kind != "" && !AnswerTypeCompatible(kind, kim.AnswerType) {
 		return nil, invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
-	}
-	if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {
-		return nil, err
 	}
 	statementMD, transformedOptions, images, err := ExtractTaskSolutionImages(in.StatementMD, in.Options)
 	if err != nil {
@@ -174,9 +168,24 @@ func (s *Service) BuildTaskSolutionContext(ctx context.Context, in TaskSolutionI
 	}, nil
 }
 
+// taskSolutionAnswerKind возвращает выбранный тип проверки или пустую строку,
+// если правила проверки ответа ещё не заданы.
+func taskSolutionAnswerKind(spec json.RawMessage) (string, error) {
+	if strings.TrimSpace(string(spec)) == "" {
+		return "", nil
+	}
+	kind, err := answerSpecKind(spec)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(kind), nil
+}
+
 // FormatTaskAnswerRules форматирует answer_spec в человекочитаемый текст для
-// подстановки в промпт. Для extended учитывает опубликованную рубрику; её
-// отсутствие даёт явную фразу и не блокирует генерацию.
+// подстановки в промпт. Отсутствующие или неполные правила не блокируют
+// генерацию: модель определяет ответ самостоятельно. Для extended учитывает
+// опубликованную рубрику; её отсутствие даёт явную фразу.
 func (s *Service) formatTaskAnswerRules(
 	ctx context.Context,
 	spec json.RawMessage,
@@ -186,8 +195,13 @@ func (s *Service) formatTaskAnswerRules(
 	year *ExamYear,
 ) (string, error) {
 	var parsed taskSolutionSpec
-	if err := json.Unmarshal(spec, &parsed); err != nil {
-		return "", invalid("answer_spec", "правила проверки должны быть корректным JSON")
+	if trimmed := strings.TrimSpace(string(spec)); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+			return "", invalid("answer_spec", "правила проверки должны быть корректным JSON")
+		}
+	}
+	if strings.TrimSpace(kind) == "" {
+		return "Правила проверки ответа не заданы — определи правильный итоговый ответ самостоятельно по условию задания, приложенным рисункам и вариантам ответа.", nil
 	}
 
 	var builder strings.Builder

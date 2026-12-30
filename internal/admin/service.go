@@ -139,6 +139,7 @@ type ContentAdmin interface {
 	RetryImportItem(ctx context.Context, id uuid.UUID) (*content.ImportQueueItem, error)
 	UpdateImportItemMapping(ctx context.Context, id uuid.UUID, in content.ImportItemMappingInput) (*content.ImportQueueItem, error)
 	ConfirmImportItemAnswer(ctx context.Context, itemID uuid.UUID, answer string, actor *uuid.UUID) (*content.ImportQueueItem, error)
+	CreateTaskDraftFromImportItem(ctx context.Context, itemID uuid.UUID, actor *uuid.UUID) (*content.ImportQueueItem, error)
 	ImportItemCounts(ctx context.Context, jobID uuid.UUID) (map[content.ImportItemStatus]int, error)
 	ImportReviewReport(ctx context.Context, jobID uuid.UUID) ([]content.ImportReasonCount, error)
 	ListExternalMatches(ctx context.Context, itemID uuid.UUID) ([]content.ExternalTaskMatch, error)
@@ -2223,6 +2224,20 @@ func (s *Service) ConfirmImportItemAnswer(ctx context.Context, actor Actor, id u
 		return nil, err
 	}
 	s.recordAudit(ctx, actor, "confirm_answer", "import_item", &id, nil, item)
+
+	return item, nil
+}
+
+// CreateTaskDraftFromImportItem создаёт неполный черновик задания из элемента импорта.
+func (s *Service) CreateTaskDraftFromImportItem(ctx context.Context, actor Actor, id uuid.UUID) (*content.ImportQueueItem, error) {
+	if err := requireContent(actor); err != nil {
+		return nil, err
+	}
+	item, err := s.content.CreateTaskDraftFromImportItem(ctx, id, &actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "create_draft", "import_item", &id, nil, item)
 
 	return item, nil
 }

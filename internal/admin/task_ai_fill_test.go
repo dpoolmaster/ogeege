@@ -523,6 +523,45 @@ func TestTaskAIFillWorkerRunsStepsInOrderAndOverwritesPair(t *testing.T) {
 	}
 }
 
+func TestTaskAIFillWorkerSkipsTaskWithoutAnswerRulesBeforeAI(t *testing.T) {
+	service, contentAdmin, _, actor := newTaskAIFillTestService(t)
+	task := taskAIFillTestTask("Задание без правил проверки")
+	task.AnswerSpec = json.RawMessage(`{}`)
+	contentAdmin.setCandidates(task)
+	topicAI := &taskTopicAI{}
+	service.SetTaskTopicDeterminer(topicAI)
+	generator := &taskSolutionAIFake{}
+	service.SetTaskSolutionGenerator(generator)
+
+	if _, err := service.StartTaskAIFill(context.Background(), actor, content.TaskFilter{}, 1); err != nil {
+		t.Fatalf("запуск AI-заполнения: %v", err)
+	}
+	waitTaskAIFillIdle(t, service)
+	final := taskAIFillStatus(t, service, actor, 0)
+	if final.Run.Status != TaskAIFillCompleted || final.Run.Counts.Skipped != 1 || final.Run.Counts.Succeeded != 0 {
+		t.Fatalf("итог = %+v", final.Run)
+	}
+	if len(generator.inputs) != 0 || len(topicAI.branchInputs) != 0 || len(topicAI.subtopicInputs) != 0 {
+		t.Fatalf("AI вызван для задания без правил: solution=%d topic=%d/%d",
+			len(generator.inputs), len(topicAI.branchInputs), len(topicAI.subtopicInputs))
+	}
+	contentAdmin.mu.Lock()
+	applyCalls := len(contentAdmin.applyCalls)
+	contentAdmin.mu.Unlock()
+	if applyCalls != 0 {
+		t.Fatalf("шаги применены к заданию без правил: %d", applyCalls)
+	}
+	foundReason := false
+	for _, entry := range final.Log {
+		if strings.Contains(entry.Message, "не заданы правила проверки ответа") {
+			foundReason = true
+		}
+	}
+	if !foundReason {
+		t.Fatalf("в журнале нет причины пропуска: %+v", final.Log)
+	}
+}
+
 func TestTaskAIFillWorkerGeneratesOnlyIllustrations(t *testing.T) {
 	service, contentAdmin, _, actor := newTaskAIFillTestService(t)
 	task := taskAIFillSubtopicTask("Только рисунки")

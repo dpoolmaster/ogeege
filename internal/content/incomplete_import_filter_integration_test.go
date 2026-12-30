@@ -56,6 +56,16 @@ func TestIncompleteImportItemsFilterIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать полное задание: %v", err)
 	}
+	draftNoAnswer := &Task{
+		ID: uuid.Must(uuid.NewV7()), ExamYearID: year.ID, KimNumberID: extendedKim.ID, TopicID: &topic.ID,
+		Difficulty: DifficultyMedium, StatementMD: "Импортированный черновик без ответа",
+		AnswerSpec: json.RawMessage(`{}`), Source: "fipi", Status: StatusDraft, Version: 1,
+		ContentHash: TaskContentHash("Импортированный черновик без ответа", nil),
+		CreatedAt:   clock.New().Now(), UpdatedAt: clock.New().Now(),
+	}
+	if err := service.repo.CreateTask(ctx, tx, draftNoAnswer); err != nil {
+		t.Fatalf("создать черновик без правил: %v", err)
+	}
 	rubric, err := service.CreateRubric(ctx, RubricInput{
 		KimNumberID: extendedKim.ID, ExamYearID: year.ID,
 		Criteria: RubricCriteria{{Code: "K1", Description: "Решение", MaxPoints: 2}},
@@ -97,6 +107,13 @@ func TestIncompleteImportItemsFilterIntegration(t *testing.T) {
 			AnswerType: string(AnswerTypeShort), KesCodes: []string{}, Images: []ImportImage{}, Options: []ImportOption{},
 			StatementMD: "Элемент без задания", ReviewReason: "ответ не подтверждён источником", CreatedAt: now,
 		},
+		{
+			ID: uuid.Must(uuid.NewV7()), JobID: job.ID, ExamYearID: year.ID, Source: "fipi",
+			ExternalID: "draft-no-answer-" + uuid.Must(uuid.NewV7()).String(), Status: ImportItemImported,
+			AnswerType: string(AnswerTypeShort), KesCodes: []string{}, Images: []ImportImage{}, Options: []ImportOption{},
+			KimNumberID: &extendedKim.ID, TaskID: &draftNoAnswer.ID,
+			StatementMD: draftNoAnswer.StatementMD, CreatedAt: now,
+		},
 	}
 	if err := service.repo.CreateImportItems(ctx, tx, items); err != nil {
 		t.Fatalf("сохранить элементы импорта: %v", err)
@@ -106,8 +123,8 @@ func TestIncompleteImportItemsFilterIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("список неполных элементов: %v", err)
 	}
-	if len(incomplete) != 2 {
-		t.Fatalf("ожидалось два неполных элемента, получено %+v", incomplete)
+	if len(incomplete) != 3 {
+		t.Fatalf("ожидалось три неполных элемента, получено %+v", incomplete)
 	}
 	foundByID := make(map[uuid.UUID]ImportQueueItem, len(incomplete))
 	for _, item := range incomplete {
@@ -119,6 +136,9 @@ func TestIncompleteImportItemsFilterIntegration(t *testing.T) {
 	if it, ok := foundByID[items[2].ID]; !ok || !it.Incomplete {
 		t.Fatal("элемент в состоянии needs_review не попал в фильтр или без признака Incomplete")
 	}
+	if it, ok := foundByID[items[3].ID]; !ok || !it.Incomplete {
+		t.Fatal("элемент с черновиком без правил не попал в фильтр или без признака Incomplete")
+	}
 	if _, ok := foundByID[items[1].ID]; ok {
 		t.Fatal("полный элемент попал в список неполных")
 	}
@@ -127,12 +147,15 @@ func TestIncompleteImportItemsFilterIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("список всех элементов: %v", err)
 	}
-	if len(all) != 3 {
-		t.Fatalf("ожидалось три элемента, получено %d", len(all))
+	if len(all) != 4 {
+		t.Fatalf("ожидалось четыре элемента, получено %d", len(all))
 	}
 	for _, item := range all {
 		if item.ID == items[1].ID && item.Incomplete {
 			t.Fatal("у полного элемента выставлен признак Incomplete")
+		}
+		if item.ID == items[3].ID && !item.Incomplete {
+			t.Fatal("у элемента с черновиком без правил не выставлен признак Incomplete")
 		}
 	}
 }

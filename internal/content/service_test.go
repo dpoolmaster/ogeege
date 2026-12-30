@@ -59,6 +59,10 @@ func (r *validationRepo) GetKimNumber(_ context.Context, _ db.Querier, id uuid.U
 	return r.kim, nil
 }
 
+func (r *validationRepo) SyncImportItemTaskMapping(context.Context, db.Querier, uuid.UUID, uuid.UUID, *uuid.UUID) error {
+	return nil
+}
+
 func (r *validationRepo) GetTopic(_ context.Context, _ db.Querier, id uuid.UUID) (*Topic, error) {
 	if r.topic == nil || r.topic.ID != id {
 		return nil, ErrNotFound
@@ -174,7 +178,7 @@ func TestValidateTask(t *testing.T) {
 		repo := base
 		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: topicID}
 		svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
-		if err := svc.validateTask(context.Background(), svc.db, valid, true); err != nil {
+		if err := svc.validateTask(context.Background(), svc.db, valid, true, false); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 	})
@@ -184,7 +188,7 @@ func TestValidateTask(t *testing.T) {
 		repo.kim = extendedKim
 		repo.kimLink = &KimTopic{KimNumberID: kimID, TopicID: topicID}
 		svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
-		if err := svc.validateTask(context.Background(), svc.db, extendedInput, true); err != nil {
+		if err := svc.validateTask(context.Background(), svc.db, extendedInput, true, false); err != nil {
 			t.Fatalf("неожиданная ошибка: %v", err)
 		}
 	})
@@ -214,7 +218,7 @@ func TestValidateTask(t *testing.T) {
 			repo := tt.repo
 			svc := NewService(&repo, nil, fakeTx{}, fixedClock{}, nil, discardLogger())
 			forPublish := tt.name == "публикация без темы" || tt.name == "тема не связана"
-			err := svc.validateTask(context.Background(), svc.db, tt.input, forPublish)
+			err := svc.validateTask(context.Background(), svc.db, tt.input, forPublish, false)
 			var validationErr *ValidationError
 			if !errors.As(err, &validationErr) {
 				t.Fatalf("ожидалась ошибка валидации, получено %v", err)

@@ -23,6 +23,13 @@ type taskChangesTestRepo struct {
 	kimLinks map[string]bool
 	changes  []*TaskChange
 	versions []*TaskVersion
+	synced   []syncedImportMapping
+}
+
+type syncedImportMapping struct {
+	taskID      uuid.UUID
+	kimNumberID uuid.UUID
+	topicID     *uuid.UUID
 }
 
 func newTaskChangesTestRepo() *taskChangesTestRepo {
@@ -48,6 +55,19 @@ func (r *taskChangesTestRepo) GetTask(_ context.Context, _ db.Querier, id uuid.U
 	copied := *task
 
 	return &copied, nil
+}
+
+func (r *taskChangesTestRepo) SyncImportItemTaskMapping(
+	_ context.Context, _ db.Querier, taskID, kimNumberID uuid.UUID, topicID *uuid.UUID,
+) error {
+	var copied *uuid.UUID
+	if topicID != nil {
+		value := *topicID
+		copied = &value
+	}
+	r.synced = append(r.synced, syncedImportMapping{taskID: taskID, kimNumberID: kimNumberID, topicID: copied})
+
+	return nil
 }
 
 func (r *taskChangesTestRepo) ListTaskOptions(_ context.Context, _ db.Querier, taskID uuid.UUID) ([]TaskOption, error) {

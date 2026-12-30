@@ -99,6 +99,37 @@ func newTaskSolutionService(contentAdmin ContentAdmin, generator TaskSolutionGen
 	return service, repo
 }
 
+func TestGenerateTaskSolutionAllowsMissingAnswerRules(t *testing.T) {
+	contentAdmin := &taskSolutionTestContent{contextData: &content.TaskSolutionContext{
+		ExamSubject: "math", AnswerType: "short", AnswerKind: "",
+		TrackTitle: "ОГЭ математика", SubjectTitle: "Математика",
+		AnswerRules: "Правила проверки ответа не заданы — определи правильный итоговый ответ самостоятельно.",
+	}}
+	generator := &taskSolutionAIFake{}
+	service, repo := newTaskSolutionService(contentAdmin, generator)
+	actor := Actor{ID: uuid.Must(uuid.NewV7()), Role: auth.RoleMethodist, IP: "127.0.0.1"}
+	input := taskSolutionFormFixture()
+	input.AnswerSpec = json.RawMessage(`{}`)
+	input.AnswerDisplay = ""
+
+	result, err := service.GenerateTaskSolution(context.Background(), actor, input)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+	if result == nil || result.Answer == "" || result.Content == "" {
+		t.Fatalf("результат = %+v", result)
+	}
+	if len(generator.inputs) != 1 || contentAdmin.contextCalls != 1 {
+		t.Fatalf("вызовов AI = %d, content = %d", len(generator.inputs), contentAdmin.contextCalls)
+	}
+	if string(contentAdmin.contextInput.AnswerSpec) != `{}` {
+		t.Fatalf("answer_spec в контексте = %s", contentAdmin.contextInput.AnswerSpec)
+	}
+	if len(repo.entries) != 1 || !strings.Contains(string(repo.entries[0].After), `"success":true`) {
+		t.Fatalf("аудит = %+v", repo.entries)
+	}
+}
+
 func TestGenerateTaskSolutionSuccessAndAudit(t *testing.T) {
 	contentAdmin := &taskSolutionTestContent{}
 	templateID := uuid.Must(uuid.NewV7())

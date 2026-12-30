@@ -39,6 +39,9 @@ func (s *Service) CreateVariant(ctx context.Context, in VariantInput) (*Variant,
 		if task.ExamYearID != in.ExamYearID {
 			return nil, invalid("task_id", "задание принадлежит другому учебному году")
 		}
+		if answerSpecRulesNotSet(task.AnswerSpec) {
+			return nil, invalid("task_id", "нельзя включить в вариант задание без правил проверки ответа")
+		}
 
 		tasks = append(tasks, VariantTask{
 			Position: i + 1,
@@ -168,6 +171,15 @@ func (s *Service) PublishVariant(ctx context.Context, id uuid.UUID) (*Variant, e
 	variant, err := s.repo.GetVariant(ctx, s.db, id)
 	if err != nil {
 		return nil, err
+	}
+	for _, position := range variant.Tasks {
+		task, err := s.repo.GetTask(ctx, s.db, position.TaskID)
+		if err != nil {
+			return nil, invalid("tasks", "задание варианта не найдено")
+		}
+		if answerSpecRulesNotSet(task.AnswerSpec) {
+			return nil, invalid("tasks", "нельзя опубликовать вариант: в нём есть задание без правил проверки ответа")
+		}
 	}
 	now := s.clock.Now()
 	if err := s.repo.SetVariantStatus(ctx, s.db, id, StatusPublished, now); err != nil {

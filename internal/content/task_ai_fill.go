@@ -116,6 +116,9 @@ func (s *Service) ApplyTaskAIFillStep(
 		if task.Status != StatusDraft {
 			return fmt.Errorf("изменить задание AI-заполнением можно только у черновика: %w", ErrConflict)
 		}
+		if answerSpecRulesNotSet(task.AnswerSpec) {
+			return invalid("answer_spec", "нельзя применить AI-заполнение: не заданы правила проверки ответа")
+		}
 		if !task.UpdatedAt.Equal(expectedUpdatedAt) {
 			return fmt.Errorf("задание изменено во время AI-заполнения: %w", ErrConflict)
 		}

@@ -27,6 +27,7 @@ const dialog = ref(null)
 const saving = ref(false)
 const confirmAnswerValue = ref('')
 const confirming = ref(false)
+const creatingDraft = ref(false)
 const kimNumbers = ref([])
 const topics = ref([])
 const mappingForm = reactive({ answer_type: 'short', kim_number_id: '', topic_id: '' })
@@ -104,6 +105,17 @@ const remaining = computed(() => {
 })
 const proposedMatches = computed(() => (card.value?.matches || []).filter((match) => match.status === 'proposed'))
 
+const draftUnavailableReason = computed(() => {
+  const item = card.value?.item
+  if (!item || item.task_id) return ''
+  if (!item.answer_type) return 'Сначала сохраните тип ответа в сопоставлении — без него черновик без ответа создать нельзя.'
+  if (!item.kim_number_id) return 'Сначала сохраните номер КИМ в сопоставлении — без него черновик без ответа создать нельзя.'
+  if (!item.topic_id) return 'Сначала сохраните тему в сопоставлении — без неё черновик без ответа создать нельзя.'
+  return ''
+})
+
+const canCreateDraft = computed(() => !draftUnavailableReason.value)
+
 const examYearLabels = computed(() => {
   const examTitles = {}
   for (const exam of exams.value) examTitles[exam.id] = exam.title
@@ -123,6 +135,26 @@ function canRetryItem(item) {
   if (!item) return false
   if (['needs_review', 'failed', 'imported', 'duplicate'].includes(item.status)) return true
   return item.status === 'verified' && !item.task_id
+}
+
+function itemReason(item) {
+  if (!item) return ''
+  // У элемента с созданным заданием причина проверки уже отработана:
+  // показываем только актуальную ошибку, если она есть.
+  if (item.task_id) return item.error || ''
+  return item.review_reason || item.error || ''
+}
+
+function itemKimLabel(item) {
+  if (!item?.kim_number_id) return '—'
+  const number = kimNumbers.value.find((row) => row.id === item.kim_number_id)
+  return number ? kimNumberLabel(number) : item.kim_number_id
+}
+
+function itemTopicLabel(item) {
+  if (!item?.topic_id) return '—'
+  const topic = topics.value.find((row) => row.id === item.topic_id)
+  return topic ? topicOptionLabel(topic) : item.topic_id
 }
 
 function canEditMapping(item) {
@@ -474,16 +506,25 @@ async function saveMapping() {
   }
 }
 
+function openTaskEditor(taskID) {
+  closeDialog()
+  return router.push({ path: '/tasks', query: { task_id: taskID } })
+}
+
 async function confirmAnswer() {
-  if (!card.value) return
+  if (!card.value || confirming.value || creatingDraft.value) return
   error.value = ''
   confirming.value = true
   try {
-    await api(`/admin/import/items/${card.value.item.id}/confirm`, {
+    const item = await api(`/admin/import/items/${card.value.item.id}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ answer: confirmAnswerValue.value })
     })
     confirmAnswerValue.value = ''
+    if (item?.task_id) {
+      await openTaskEditor(item.task_id)
+      return
+    }
     await loadItems()
     card.value = await api(`/admin/import/items/${card.value.item.id}`)
     syncMappingForm(card.value.item)
@@ -491,6 +532,26 @@ async function confirmAnswer() {
     error.value = err.message
   } finally {
     confirming.value = false
+  }
+}
+
+async function createDraft() {
+  if (!card.value || !canCreateDraft.value || creatingDraft.value || confirming.value) return
+  error.value = ''
+  creatingDraft.value = true
+  try {
+    const item = await api(`/admin/import/items/${card.value.item.id}/draft`, { method: 'POST' })
+    if (item?.task_id) {
+      await openTaskEditor(item.task_id)
+      return
+    }
+    await loadItems()
+    card.value = await api(`/admin/import/items/${card.value.item.id}`)
+    syncMappingForm(card.value.item)
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    creatingDraft.value = false
   }
 }
 
@@ -952,11 +1013,11 @@ onUnmounted(() => {
                 <span v-if="item.status === 'pending'" class="admin-spinner" aria-hidden="true"></span>
                 {{ label(itemStatusLabels, item.status) }}
               </span>
-              <span v-if="item.incomplete && item.task_id" class="admin-badge admin-badge--warn" title="У созданного задания нет эталона или опубликованной рубрики">Неполное задание</span>
+              <span v-if="item.incomplete && item.task_id" class="admin-badge admin-badge--warn" title="У созданного задания не заданы правила проверки ответа или не хватает эталона и опубликованной рубрики">Неполное задание</span>
               <span v-else-if="item.incomplete" class="admin-badge admin-badge--staged" title="Элемент импорта ещё не стал заданием">Ещё не задание</span>
             </td>
             <td>{{ item.answer_type || '—' }}</td>
-            <td>{{ item.review_reason || item.error || '—' }}</td>
+            <td>{{ itemReason(item) || '—' }}</td>
             <td class="admin-actions">
               <button @click="openItem(item)">Открыть</button>
               <router-link
@@ -965,7 +1026,7 @@ onUnmounted(() => {
                 :to="{ path: '/tasks', query: { task_id: item.task_id } }"
                 target="_blank"
                 rel="noopener noreferrer"
-              >Редактировать</router-link>
+              >Редактировать задание</router-link>
               <button v-if="canRetryItem(item)" class="secondary" @click="retryItem(item)">Повторить</button>
             </td>
           </tr>
@@ -1032,9 +1093,11 @@ onUnmounted(() => {
 
       <div class="review-dialog__intro">
         <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
-        <p v-if="card.item.review_reason" class="admin-notice">Причина: {{ card.item.review_reason }}</p>
+        <p v-if="card.item.review_reason && !card.item.task_id" class="admin-notice">
+          Причина: {{ card.item.review_reason }}
+        </p>
         <p v-if="card.item.incomplete && card.item.task_id" class="admin-notice">
-          У созданного задания нет эталонного решения или опубликованной рубрики. Доработайте задание в разделе «Задания».
+          У созданного задания не заданы правила проверки ответа или не хватает эталонного решения либо опубликованной рубрики. Доработайте задание в разделе «Задания».
         </p>
         <p v-else-if="card.item.incomplete" class="admin-notice">
           Элемент импорта ещё не стал заданием. Исправьте причину и нажмите «Повторить обработку».
@@ -1085,7 +1148,20 @@ onUnmounted(() => {
             Верный ответ
             <input v-model="confirmAnswerValue" :required="card.item.answer_type !== 'extended'" placeholder="например, 2,5 или 2" />
           </label>
-          <button type="submit" :disabled="confirming">{{ confirming ? 'Создание...' : 'Подтвердить ответ и создать задание' }}</button>
+          <p v-if="draftUnavailableReason" class="admin-hint admin-hint--warn">{{ draftUnavailableReason }}</p>
+          <div class="admin-actions">
+            <button type="submit" :disabled="confirming || creatingDraft">{{ confirming ? 'Создание...' : 'Подтвердить ответ и создать задание' }}</button>
+            <button
+              type="button"
+              class="secondary"
+              :disabled="!canCreateDraft || creatingDraft || confirming"
+              :title="draftUnavailableReason || 'Создать неполный черновик задания без подтверждённого ответа'"
+              :aria-busy="creatingDraft"
+              @click="createDraft"
+            >
+              {{ creatingDraft ? 'Создание...' : 'Создать черновик без ответа' }}
+            </button>
+          </div>
         </form>
         <p v-if="card.item.source_url || card.item.task_id" class="review-work__meta review-work__links">
           <a v-if="card.item.source_url" :href="card.item.source_url" target="_blank" rel="noopener noreferrer">Открыть на источнике</a>
@@ -1117,7 +1193,7 @@ onUnmounted(() => {
           <h4>Ответ</h4>
           <p>{{ card.item.answer_display || card.item.answer_candidate || 'не подтверждён' }}</p>
           <p class="review-work__meta">
-            КИМ: {{ card.item.kim_number_id || '—' }} · Тема: {{ card.item.topic_id || '—' }} ·
+            КИМ: {{ itemKimLabel(card.item) }} · Тема: {{ itemTopicLabel(card.item) }} ·
             Сложность: {{ card.item.difficulty || '—' }} · Балл: {{ card.item.max_primary_score }}
           </p>
           <p class="review-work__meta">

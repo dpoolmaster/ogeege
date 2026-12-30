@@ -256,6 +256,55 @@ func TestBuildTaskSolutionContextErrors(t *testing.T) {
 	}
 }
 
+func TestBuildTaskSolutionContextAllowsMissingRules(t *testing.T) {
+	tests := []struct {
+		name          string
+		spec          string
+		wantKind      string
+		wantRulesPart string
+	}{
+		{
+			name:          "правила не заданы",
+			spec:          `{}`,
+			wantKind:      "",
+			wantRulesPart: "Правила проверки ответа не заданы",
+		},
+		{
+			name:          "тип выбран, допустимые ответы пусты",
+			spec:          `{"kind":"number"}`,
+			wantKind:      "number",
+			wantRulesPart: "Допустимые ответы: не заданы",
+		},
+		{
+			name:          "выбор без правильного варианта",
+			spec:          `{"kind":"choice"}`,
+			wantKind:      "choice",
+			wantRulesPart: "правильные варианты не заданы",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := taskSolutionShortFixture()
+			in := f.input()
+			in.AnswerSpec = json.RawMessage(tt.spec)
+			in.Options = []TaskOptionInput{
+				{ID: f.optionOneID, Position: 1, ContentMD: "Первый вариант"},
+				{ID: f.optionTwoID, Position: 2, ContentMD: "Второй вариант"},
+			}
+			result, err := f.service.BuildTaskSolutionContext(context.Background(), in)
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if result.AnswerKind != tt.wantKind {
+				t.Fatalf("тип проверки = %q, ожидалось %q", result.AnswerKind, tt.wantKind)
+			}
+			if !strings.Contains(result.AnswerRules, tt.wantRulesPart) {
+				t.Fatalf("в правилах нет %q: %s", tt.wantRulesPart, result.AnswerRules)
+			}
+		})
+	}
+}
+
 func TestBuildTaskSolutionContextGradeFallback(t *testing.T) {
 	f := newTaskSolutionFixture()
 	f.repo.topics[f.topicID].TargetGrade = nil

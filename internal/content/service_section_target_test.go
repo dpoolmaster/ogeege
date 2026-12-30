@@ -35,7 +35,7 @@ func TestValidateTaskRejectsSection(t *testing.T) {
 		StatementMD: "Вычислите $1+1$",
 		AnswerSpec:  json.RawMessage(`{"kind":"number","accepted":["2"]}`),
 		Source:      "seed",
-	}, false)
+	}, false, false)
 
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) || validationErr.Field != "topic_id" {

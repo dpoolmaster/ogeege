@@ -155,6 +155,7 @@ type Repository interface {
 	ListImportItems(ctx context.Context, q db.Querier, filter ImportItemFilter) ([]ImportQueueItem, error)
 	ListPendingImportItems(ctx context.Context, q db.Querier, jobID uuid.UUID, cursor uuid.UUID, limit int) ([]ImportQueueItem, error)
 	UpdateImportItem(ctx context.Context, q db.Querier, item *ImportQueueItem) error
+	SyncImportItemTaskMapping(ctx context.Context, q db.Querier, taskID, kimNumberID uuid.UUID, topicID *uuid.UUID) error
 	CountImportItems(ctx context.Context, q db.Querier, jobID uuid.UUID) (map[ImportItemStatus]int, error)
 
 	GetKesCodifier(ctx context.Context, q db.Querier, id uuid.UUID) (*KesCodifier, error)

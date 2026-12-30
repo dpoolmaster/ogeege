@@ -161,15 +161,18 @@ WHERE ($1::uuid IS NULL OR id > $1)
             AND ii.external_id ILIKE '%' || $6 || '%'
       ))
   AND (NOT $8::boolean OR (
-      answer_spec ->> 'kind' = 'extended'
-      AND (
-          COALESCE(reference_solution_md, '') = ''
-          OR NOT EXISTS (
-              SELECT 1
-              FROM content.rubrics r
-              WHERE r.kim_number_id = content.tasks.kim_number_id
-                AND r.exam_year_id = content.tasks.exam_year_id
-                AND r.status = 'published'
+      COALESCE(answer_spec ->> 'kind', '') = ''
+      OR (
+          answer_spec ->> 'kind' = 'extended'
+          AND (
+              COALESCE(reference_solution_md, '') = ''
+              OR NOT EXISTS (
+                  SELECT 1
+                  FROM content.rubrics r
+                  WHERE r.kim_number_id = content.tasks.kim_number_id
+                    AND r.exam_year_id = content.tasks.exam_year_id
+                    AND r.status = 'published'
+              )
           )
       )
   ))
@@ -192,15 +195,18 @@ WHERE ($1::uuid IS NULL OR exam_year_id = $1)
             AND ii.external_id ILIKE '%' || $5 || '%'
       ))
   AND (NOT $6::boolean OR (
-      answer_spec ->> 'kind' = 'extended'
-      AND (
-          COALESCE(reference_solution_md, '') = ''
-          OR NOT EXISTS (
-              SELECT 1
-              FROM content.rubrics r
-              WHERE r.kim_number_id = content.tasks.kim_number_id
-                AND r.exam_year_id = content.tasks.exam_year_id
-                AND r.status = 'published'
+      COALESCE(answer_spec ->> 'kind', '') = ''
+      OR (
+          answer_spec ->> 'kind' = 'extended'
+          AND (
+              COALESCE(reference_solution_md, '') = ''
+              OR NOT EXISTS (
+                  SELECT 1
+                  FROM content.rubrics r
+                  WHERE r.kim_number_id = content.tasks.kim_number_id
+                    AND r.exam_year_id = content.tasks.exam_year_id
+                    AND r.status = 'published'
+              )
           )
       )
   ))

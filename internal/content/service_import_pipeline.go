@@ -540,6 +540,159 @@ func (s *Service) UpdateImportItemMapping(ctx context.Context, id uuid.UUID, in 
 	return item, nil
 }
 
+// CreateTaskDraftFromImportItem создаёт неполный черновик задания из
+// сопоставленного элемента импорта без подтверждённого ответа. Повторный
+// вызов для элемента с заданием возвращает существующую связь.
+func (s *Service) CreateTaskDraftFromImportItem(ctx context.Context, itemID uuid.UUID, actor *uuid.UUID) (*ImportQueueItem, error) {
+	stored, err := s.repo.GetImportItem(ctx, s.db, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if stored.TaskID != nil {
+		if _, err := s.repo.GetTask(ctx, s.db, *stored.TaskID); err != nil {
+			return nil, err
+		}
+		return stored, nil
+	}
+
+	itemCopy := *stored
+	item := &itemCopy
+	switch item.Status {
+	case ImportItemNeedsReview, ImportItemMapped, ImportItemAwaitingAnswer, ImportItemVerified:
+	default:
+		return nil, invalid("status", "черновик можно создать только из элемента на проверке, сопоставленного, ожидающего ответа или подтверждённого")
+	}
+	if item.KimNumberID == nil || item.TopicID == nil {
+		return nil, invalid("mapping", "элемент не сопоставлен с номером КИМ и темой")
+	}
+
+	answerType, err := normalizeDraftAnswerType(item.AnswerType)
+	if err != nil {
+		return nil, err
+	}
+	kim, err := s.repo.GetKimNumber(ctx, s.db, *item.KimNumberID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, invalid("kim_number_id", "номер КИМ не найден")
+		}
+		return nil, fmt.Errorf("прочитать номер КИМ: %w", err)
+	}
+	if kim.ExamYearID != item.ExamYearID {
+		return nil, invalid("kim_number_id", "номер КИМ принадлежит другому учебному году")
+	}
+	if !AnswerTypeCompatible(answerType, kim.AnswerType) {
+		return nil, invalid("answer_type", "тип ответа задания не соответствует типу ответа номера КИМ")
+	}
+
+	input, err := draftInputFromImportItem(*item, answerType, actor)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validateTask(ctx, s.db, input, false, true); err != nil {
+		return nil, err
+	}
+
+	hash := TaskContentHash(input.StatementMD, input.Options)
+	existing, err := s.repo.GetTaskByHashInYear(ctx, s.db, item.ExamYearID, hash)
+	if err == nil {
+		taskID := existing.ID
+		item.TaskID = &taskID
+		previousStatus := item.Status
+		if err := s.SaveImportItem(ctx, item, ImportItemDuplicate); err != nil {
+			return nil, err
+		}
+		if err := s.adjustImportCountersAfterDraft(ctx, item.JobID, previousStatus); err != nil {
+			return nil, err
+		}
+
+		return item, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	task, err := s.createTask(ctx, input, true)
+	if err != nil {
+		return nil, err
+	}
+	taskID := task.ID
+	item.TaskID = &taskID
+	previousStatus := item.Status
+	if err := s.SaveImportItem(ctx, item, ImportItemImported); err != nil {
+		return nil, err
+	}
+	if err := s.adjustImportCountersAfterDraft(ctx, item.JobID, previousStatus); err != nil {
+		return nil, err
+	}
+
+	return item, nil
+}
+
+func (s *Service) adjustImportCountersAfterDraft(ctx context.Context, jobID uuid.UUID, previous ImportItemStatus) error {
+	if previous != ImportItemNeedsReview {
+		return nil
+	}
+
+	return s.repo.AdjustImportJobCounters(ctx, s.db, jobID, ImportJobCounterDelta{NeedsReview: -1, Verified: 1}, s.clock.Now())
+}
+
+func normalizeDraftAnswerType(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return string(AnswerTypeShort), nil
+	}
+	switch value {
+	case string(AnswerTypeShort), string(AnswerTypeExtended), "choice":
+		return value, nil
+	default:
+		return "", invalid("answer_type", "неизвестный тип ответа")
+	}
+}
+
+func draftInputFromImportItem(item ImportQueueItem, answerType string, actor *uuid.UUID) (TaskInput, error) {
+	input := TaskInput{
+		ExamYearID:    item.ExamYearID,
+		KimNumberID:   *item.KimNumberID,
+		TopicID:       item.TopicID,
+		Difficulty:    item.Difficulty,
+		StatementMD:   item.StatementMD,
+		StatementRaw:  item.StatementRaw,
+		Source:        item.Source,
+		SourceRef:     item.SourceURL,
+		CreatedBy:     actor,
+		AnswerDisplay: "",
+	}
+	if input.Difficulty == "" {
+		input.Difficulty = DifficultyMedium
+	}
+
+	switch answerType {
+	case string(AnswerTypeExtended):
+		input.AnswerSpec = json.RawMessage(`{"kind":"extended"}`)
+		input.AnswerDisplay = strings.TrimSpace(firstNonEmpty(item.AnswerDisplay, item.AnswerCandidate))
+	case "choice":
+		input.AnswerSpec = json.RawMessage(`{}`)
+		options := make([]TaskOptionInput, 0, len(item.Options))
+		for index, option := range item.Options {
+			id, err := ids.New()
+			if err != nil {
+				return TaskInput{}, err
+			}
+			options = append(options, TaskOptionInput{
+				ID:        id,
+				Position:  index + 1,
+				ContentMD: option.ContentMD,
+				IsCorrect: false,
+			})
+		}
+		input.Options = options
+	default:
+		input.AnswerSpec = json.RawMessage(`{}`)
+	}
+
+	return input, nil
+}
+
 // ConfirmImportItemAnswer вручную подтверждает ответ элемента и создаёт из него
 // задание. Нужен для случаев, когда ответ не удаётся подтвердить ни источником,
 // ни AI: без этого элемент навсегда остаётся в «Требует проверки».
@@ -1046,9 +1199,9 @@ func canTransitionImportItem(from, to ImportItemStatus) bool {
 		ImportItemFetched:        {ImportItemParsed, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate},
 		ImportItemParsed:         {ImportItemMapped, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate},
 		ImportItemMapped:         {ImportItemAwaitingAnswer, ImportItemVerified, ImportItemFailed, ImportItemNeedsReview, ImportItemDuplicate, ImportItemImported},
-		ImportItemAwaitingAnswer: {ImportItemVerified, ImportItemNeedsReview, ImportItemFailed},
+		ImportItemAwaitingAnswer: {ImportItemVerified, ImportItemNeedsReview, ImportItemFailed, ImportItemImported, ImportItemDuplicate},
 		ImportItemVerified:       {ImportItemPending, ImportItemImported, ImportItemFailed, ImportItemDuplicate},
-		ImportItemNeedsReview:    {ImportItemVerified, ImportItemImported, ImportItemFailed},
+		ImportItemNeedsReview:    {ImportItemVerified, ImportItemImported, ImportItemFailed, ImportItemDuplicate},
 		ImportItemFailed:         {ImportItemPending},
 		ImportItemImported:       {ImportItemPending},
 	}

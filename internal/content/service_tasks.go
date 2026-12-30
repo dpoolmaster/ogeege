@@ -15,6 +15,10 @@ import (
 
 // CreateTask создаёт черновик задания.
 func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
+	return s.createTask(ctx, in, false)
+}
+
+func (s *Service) createTask(ctx context.Context, in TaskInput, allowIncomplete bool) (*Task, error) {
 	id, err := ids.New()
 	if err != nil {
 		return nil, err
@@ -53,7 +57,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (*Task, error) {
 		if err := s.repo.LockKimNumber(ctx, q, in.KimNumberID); err != nil {
 			return err
 		}
-		if err := s.validateTask(ctx, q, in, false); err != nil {
+		if err := s.validateTask(ctx, q, in, false, allowIncomplete); err != nil {
 			return err
 		}
 		if err := s.repo.CreateTask(ctx, q, task); err != nil {
@@ -116,7 +120,8 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput, ac
 		if err := s.repo.LockKimNumber(ctx, q, in.KimNumberID); err != nil {
 			return err
 		}
-		if err := s.validateTask(ctx, q, in, task.Status == StatusPublished); err != nil {
+		allowIncomplete := task.Status == StatusDraft && answerSpecRulesNotSet(task.AnswerSpec)
+		if err := s.validateTask(ctx, q, in, task.Status == StatusPublished, allowIncomplete); err != nil {
 			return err
 		}
 		if task.Status == StatusPublished {
@@ -141,6 +146,9 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, in TaskInput, ac
 			}
 		}
 		if err := s.repo.UpdateTask(ctx, q, &updated); err != nil {
+			return err
+		}
+		if err := s.repo.SyncImportItemTaskMapping(ctx, q, updated.ID, updated.KimNumberID, updated.TopicID); err != nil {
 			return err
 		}
 		if err := s.repo.ReplaceTaskOptions(ctx, q, task.ID, options); err != nil {
@@ -308,7 +316,7 @@ func (s *Service) PublishTask(ctx context.Context, id uuid.UUID, actor *TaskChan
 		if err := s.repo.LockKimNumber(ctx, q, task.KimNumberID); err != nil {
 			return err
 		}
-		if err := s.validateTask(ctx, q, in, true); err != nil {
+		if err := s.validateTask(ctx, q, in, true, false); err != nil {
 			return err
 		}
 		if err := s.repo.SetTaskStatus(ctx, q, id, StatusPublished, true, now); err != nil {
@@ -535,7 +543,7 @@ func (s *Service) ListTaskAttachments(ctx context.Context, taskID uuid.UUID) ([]
 	return s.repo.ListTaskAttachments(ctx, s.db, taskID)
 }
 
-func (s *Service) validateTask(ctx context.Context, q db.Querier, in TaskInput, forPublish bool) error {
+func (s *Service) validateTask(ctx context.Context, q db.Querier, in TaskInput, forPublish, allowIncomplete bool) error {
 	year, err := s.repo.GetExamYear(ctx, q, in.ExamYearID)
 	if err != nil {
 		return invalid("exam_year_id", "учебный год не найден")
@@ -567,18 +575,27 @@ func (s *Service) validateTask(ctx context.Context, q db.Querier, in TaskInput, 
 	if _, err := required("source", in.Source); err != nil {
 		return err
 	}
-	if err := validateAnswerSpec(in.AnswerSpec); err != nil {
-		return err
-	}
-	kind, err := answerSpecKind(in.AnswerSpec)
-	if err != nil {
-		return invalid("answer_spec", "некорректные правила проверки ответа")
-	}
-	if !AnswerTypeCompatible(kind, kim.AnswerType) {
-		return invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
-	}
-	if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {
-		return err
+	if answerSpecRulesNotSet(in.AnswerSpec) {
+		if forPublish || !allowIncomplete {
+			return invalid("answer_spec", "правила проверки ответа не заданы")
+		}
+		if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {
+			return err
+		}
+	} else {
+		if err := validateAnswerSpec(in.AnswerSpec); err != nil {
+			return err
+		}
+		kind, err := answerSpecKind(in.AnswerSpec)
+		if err != nil {
+			return invalid("answer_spec", "некорректные правила проверки ответа")
+		}
+		if !AnswerTypeCompatible(kind, kim.AnswerType) {
+			return invalid("answer_spec", "тип проверки не соответствует типу ответа номера КИМ")
+		}
+		if err := validateTaskOptions(in.AnswerSpec, in.Options); err != nil {
+			return err
+		}
 	}
 	if err := validateLaTeX(in.StatementMD); err != nil {
 		return err
