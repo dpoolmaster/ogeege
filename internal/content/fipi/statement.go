@@ -7,6 +7,11 @@ import (
 	"golang.org/x/net/html"
 )
 
+// defaultImageAlt подставляется изображениям источника без описания: банк
+// ФИПИ отдаёт рисунки через ShowPictureQ и часто без атрибута alt, а пустой
+// alt отклоняется валидацией вложений при импорте.
+const defaultImageAlt = "Изображение к заданию"
+
 func renderStatement(node *html.Node, baseURL string) (string, error) {
 	var builder strings.Builder
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -43,7 +48,7 @@ func renderMarkdown(builder *strings.Builder, node *html.Node, baseURL string) e
 	switch tag {
 	case "script":
 		for _, src := range showPictureSources(textContent(node)) {
-			builder.WriteString("![](" + resolveURL(baseURL, src) + ")")
+			builder.WriteString("![" + defaultImageAlt + "](" + resolveURL(baseURL, src) + ")")
 		}
 		return nil
 	case "style", "noscript":
@@ -68,7 +73,7 @@ func renderMarkdown(builder *strings.Builder, node *html.Node, baseURL string) e
 		if src == "" {
 			return nil
 		}
-		builder.WriteString("![" + strings.TrimSpace(attrValue(node, "alt")) + "](" + resolveURL(baseURL, src) + ")")
+		builder.WriteString("![" + imageAlt(node) + "](" + resolveURL(baseURL, src) + ")")
 		return nil
 	case "a":
 		href := attrValue(node, "href")
@@ -167,6 +172,19 @@ func renderChildren(builder *strings.Builder, node *html.Node, baseURL string) e
 	}
 
 	return nil
+}
+
+// imageAlt возвращает описание изображения из разметки источника, а при его
+// отсутствии — общее описание, чтобы импорт не отклонялся из-за пустого alt.
+func imageAlt(node *html.Node) string {
+	if alt := strings.TrimSpace(attrValue(node, "alt")); alt != "" {
+		return alt
+	}
+	if title := strings.TrimSpace(attrValue(node, "title")); title != "" {
+		return title
+	}
+
+	return defaultImageAlt
 }
 
 var multipleSpaces = regexp.MustCompile(`[ \t]{2,}`)

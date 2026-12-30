@@ -525,7 +525,11 @@ func extractImages(baseURL string, root *html.Node) []content.ImportImage {
 			return
 		}
 		seen[resolved] = struct{}{}
-		images = append(images, content.ImportImage{URL: resolved, Alt: strings.TrimSpace(alt)})
+		alt = strings.TrimSpace(alt)
+		if alt == "" {
+			alt = defaultImageAlt
+		}
+		images = append(images, content.ImportImage{URL: resolved, Alt: alt})
 	}
 	walk(root, func(node *html.Node) {
 		if node.Type != html.ElementNode {
@@ -533,7 +537,7 @@ func extractImages(baseURL string, root *html.Node) []content.ImportImage {
 		}
 		switch node.Data {
 		case "img":
-			add(attrValue(node, "src"), attrValue(node, "alt"))
+			add(attrValue(node, "src"), imageAlt(node))
 		case "script":
 			for _, src := range showPictureSources(textContent(node)) {
 				add(src, "")

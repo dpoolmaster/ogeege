@@ -235,4 +235,40 @@ func TestExtractImagesFromShowPicture(t *testing.T) {
 	if images[0].URL != want {
 		t.Fatalf("URL изображения = %q, ожидался %q", images[0].URL, want)
 	}
+	if images[0].Alt != defaultImageAlt {
+		t.Fatalf("описание изображения = %q, ожидалось %q", images[0].Alt, defaultImageAlt)
+	}
+}
+
+func TestParseBankTaskFillsMissingImageAlt(t *testing.T) {
+	raw := []byte(`<div id="q123" class="qblock">
+  <div class="cell_0">
+    <p>Выберите график.</p>
+    <p><script language="javascript">ShowPictureQ('docs/DE0E/questions/a.png');</script></p>
+    <p><img src="/images/b.png"></p>
+    <p><img src="/images/c.png" title="График функции"></p>
+  </div>
+</div>`)
+
+	task, err := ParseTask("https://oge.fipi.ru", "https://oge.fipi.ru/bank/questions.php?guid=ABC", raw)
+	if err != nil {
+		t.Fatalf("разобрать задание: %v", err)
+	}
+	if len(task.Images) != 3 {
+		t.Fatalf("изображений = %d, ожидалось 3", len(task.Images))
+	}
+	for _, image := range task.Images {
+		if strings.TrimSpace(image.Alt) == "" {
+			t.Fatalf("у изображения %s пустой alt", image.URL)
+		}
+	}
+	if task.Images[0].Alt != defaultImageAlt || task.Images[1].Alt != defaultImageAlt {
+		t.Fatalf("описания по умолчанию = %+v", task.Images[:2])
+	}
+	if task.Images[2].Alt != "График функции" {
+		t.Fatalf("описание из title = %q", task.Images[2].Alt)
+	}
+	if !strings.Contains(task.StatementMD, "!["+defaultImageAlt+"](") {
+		t.Fatalf("условие без описания изображения: %q", task.StatementMD)
+	}
 }
