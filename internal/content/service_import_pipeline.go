@@ -190,8 +190,8 @@ func (s *Service) RetryImportItem(ctx context.Context, id uuid.UUID) (*ImportQue
 	if err := s.repo.AdjustImportJobCounters(ctx, s.db, job.ID, delta, now); err != nil {
 		return nil, err
 	}
-	if job.Status == ImportJobCompleted || job.Status == ImportJobFailed {
-		if _, err := s.changeJobStatus(ctx, job.ID, []ImportJobStatus{ImportJobCompleted, ImportJobFailed}, ImportJobRunning); err != nil {
+	if job.Status == ImportJobPaused || job.Status == ImportJobCompleted || job.Status == ImportJobFailed {
+		if _, err := s.changeJobStatus(ctx, job.ID, []ImportJobStatus{ImportJobPaused, ImportJobCompleted, ImportJobFailed}, ImportJobRunning); err != nil {
 			return nil, err
 		}
 	}

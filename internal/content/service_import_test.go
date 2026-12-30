@@ -827,6 +827,33 @@ func TestRetryImportItemResetsItemAndCounters(t *testing.T) {
 	}
 }
 
+func TestRetryImportItemResumesPausedJob(t *testing.T) {
+	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
+	repo := newImportTestRepo()
+	jobID := uuid.Must(uuid.NewV7())
+	itemID := uuid.Must(uuid.NewV7())
+	repo.jobs[jobID] = &ImportJob{
+		ID: jobID, Status: ImportJobPaused,
+		Total: 5, Processed: 3, Failed: 1,
+	}
+	repo.items = []ImportQueueItem{{
+		ID: itemID, JobID: jobID, Status: ImportItemFailed, Error: "ошибка",
+	}}
+	service := newImportTestService(repo, now)
+
+	item, err := service.RetryImportItem(context.Background(), itemID)
+	if err != nil {
+		t.Fatalf("повторить элемент приостановленной работы: %v", err)
+	}
+	if item.Status != ImportItemPending {
+		t.Fatalf("статус элемента = %s", item.Status)
+	}
+	job := repo.jobs[jobID]
+	if job.Status != ImportJobRunning || job.Failed != 0 || job.Processed != 2 {
+		t.Fatalf("работа = %+v", job)
+	}
+}
+
 func TestRetryImportItemDeletesDraftAndResetsItem(t *testing.T) {
 	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC)
 	repo := newImportTestRepo()
