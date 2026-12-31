@@ -70,6 +70,14 @@ func TestConvertMathML(t *testing.T) {
 			source: `<m:math><m:mo>{</m:mo><m:mi>x</m:mi><m:mo>}</m:mo></m:math>`,
 			want:   `\{x\}`,
 		},
+		{
+			name: "таблица после скобки в mrow",
+			source: `<m:math><m:mi>y</m:mi><m:mo>=</m:mo><m:mrow><m:mo>{</m:mo><m:mrow><m:mtable>` +
+				`<m:mtr><m:mtd><m:mn>1</m:mn></m:mtd><m:mtd><m:mn>2</m:mn></m:mtd></m:mtr>` +
+				`<m:mtr><m:mtd><m:mn>3</m:mn></m:mtd><m:mtd><m:mn>4</m:mn></m:mtd></m:mtr>` +
+				`</m:mtable></m:mrow></m:mrow></m:math>`,
+			want: `y=\left\{\begin{array}{cc}1&2\\3&4\end{array}\right.`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -103,6 +111,10 @@ func TestConvertMathMLTablePassesValidateFormulas(t *testing.T) {
 		{name: "система неравенств", source: systemOfInequalitiesMathML},
 		{name: "таблица", source: matrixMathML},
 		{name: "одиночные скобки", source: `<m:math><m:mo>{</m:mo><m:mi>x</m:mi><m:mo>}</m:mo></m:math>`},
+		{
+			name:   "таблица после скобки в mrow",
+			source: `<m:math><m:mrow><m:mo>{</m:mo><m:mrow><m:mtable><m:mtr><m:mtd><m:mn>1</m:mn></m:mtd></m:mtr></m:mtable></m:mrow></m:mrow></m:math>`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

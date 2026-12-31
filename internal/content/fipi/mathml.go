@@ -80,14 +80,21 @@ func convertChildren(node *html.Node) (string, error) {
 	var builder strings.Builder
 	for child := node.FirstChild; child != nil; {
 		if isOpeningBrace(child) {
-			if table := nextElementSibling(child); table != nil && mathTag(table.Data) == "mtable" {
-				rows, err := convertTableRows(table)
-				if err != nil {
-					return "", err
+			if after := nextElementSibling(child); after != nil {
+				if table := bracedTable(after); table != nil {
+					rows, err := convertTableRows(table)
+					if err != nil {
+						return "", err
+					}
+					if mathTag(after.Data) == "mtable" && countTableColumns(table) == 1 {
+						builder.WriteString(`\begin{cases}` + rows + `\end{cases}`)
+					} else {
+						spec := tableColumnSpec(attrValue(table, "columnalign"), countTableColumns(table))
+						builder.WriteString(`\left\{\begin{array}{` + spec + `}` + rows + `\end{array}\right.`)
+					}
+					child = after.NextSibling
+					continue
 				}
-				builder.WriteString(`\begin{cases}` + rows + `\end{cases}`)
-				child = table.NextSibling
-				continue
 			}
 		}
 
@@ -100,6 +107,23 @@ func convertChildren(node *html.Node) (string, error) {
 	}
 
 	return builder.String(), nil
+}
+
+// bracedTable возвращает таблицу, которая раскрывает фигурную скобку.
+// В разметке ФИПИ таблица может быть завёрнута в дополнительный mrow.
+func bracedTable(node *html.Node) *html.Node {
+	if mathTag(node.Data) == "mtable" {
+		return node
+	}
+	if mathTag(node.Data) != "mrow" {
+		return nil
+	}
+	children := elementChildren(node)
+	if len(children) == 1 && mathTag(children[0].Data) == "mtable" {
+		return children[0]
+	}
+
+	return nil
 }
 
 func isOpeningBrace(node *html.Node) bool {

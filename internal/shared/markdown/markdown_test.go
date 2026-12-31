@@ -204,6 +204,8 @@ func TestValidateFormulas(t *testing.T) {
 		{name: "leftrightarrow не считается left", source: `$$A\leftrightarrow A_1,\qquad B\leftrightarrow B_1,\qquad C\leftrightarrow C_1.$$`},
 		{name: "rightarrow не считается right", source: `$A\rightarrow B$`},
 		{name: "сбалансированные left и right", source: `$\left( x \right)$`},
+		{name: "экранированные фигурные скобки", source: `$\left\{x\right\}$`},
+		{name: "экранированная фигурная скобка без пары", source: `$\{x$`},
 		{name: "несбалансированный right", source: `$x \right)$`, wantErr: true},
 		{name: "пустая формула", source: `$$`, wantErr: true},
 		{name: "одиночный доллар в тексте", source: `цена 5$`},

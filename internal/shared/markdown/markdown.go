@@ -762,8 +762,11 @@ func validateFormula(formula string) error {
 	}
 
 	depth := 0
-	for _, r := range formula {
-		switch r {
+	for i := 0; i < len(formula); i++ {
+		switch formula[i] {
+		case '\\':
+			// Экранированные \{ и \} — литеральные символы, а не группы.
+			i++
 		case '{':
 			depth++
 		case '}':

@@ -321,7 +321,7 @@ INSERT INTO content.import_items (
     created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, NULLIF($9, ''),
-    $10, $11, $12, NULLIF($13, ''), $14, $15,
+    COALESCE($10::text[], '{}'), $11, $12, NULLIF($13, ''), $14, $15,
     $16, $17::jsonb, $18::jsonb, NULLIF($19, ''), NULLIF($20, ''), $21,
     $22, $23, $24, $25, $26, $27, $28,
     $29, $29
@@ -391,7 +391,7 @@ const updateImportItemQuery = `
 UPDATE content.import_items
 SET status = $2,
     answer_type = NULLIF($3, ''),
-    kes_codes = $4,
+    kes_codes = COALESCE($4::text[], '{}'),
     kim_number_id = $5,
     topic_id = $6,
     difficulty = NULLIF($7, ''),
